@@ -22,7 +22,7 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     const token = localStorage.getItem('wellnexa_token');
-    if (!token) { router.push('/'); return; }
+    if (!token) { router.replace('/login'); return; }
     api.setToken(token);
     load();
   }, [load, router]);

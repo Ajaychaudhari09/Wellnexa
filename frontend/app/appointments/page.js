@@ -9,7 +9,7 @@ export default function AppointmentsPage() {
   const [form, setForm] = useState({ doctor_name: '', specialty: 'General Medicine', appointment_date: '', appointment_time: '10:00', purpose: '', appointment_type: 'IN_PERSON' });
   const [message, setMessage] = useState('');
   async function load() { try { setItems(await api.request('/appointments')); } catch (e) { setMessage(e.message); } }
-  useEffect(() => { const t = localStorage.getItem('wellnexa_token'); if (!t) { router.push('/'); return; } api.setToken(t); load(); }, [router]);
+  useEffect(() => { const t = localStorage.getItem('wellnexa_token'); if (!t) { router.replace('/login'); return; } api.setToken(t); load(); }, [router]);
   async function create(e) { e.preventDefault(); setMessage(''); try { await api.request('/appointments', { method: 'POST', body: JSON.stringify(form) }); setMessage('Appointment saved.'); await load(); } catch (e) { setMessage(e.message); } }
   async function cancel(id) { try { await api.request(`/appointments/${id}`, { method: 'DELETE' }); await load(); } catch (e) { setMessage(e.message); } }
   return <main className="container"><nav className="nav"><a href="/dashboard">Dashboard</a><a href="/notifications">Notifications</a></nav><h1>Appointments</h1>

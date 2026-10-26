@@ -8,7 +8,14 @@ export const api = {
     if (this.token) headers['Authorization'] = `Bearer ${this.token}`;
     const res = await fetch(`${API_BASE}${endpoint}`, { ...options, headers });
     const json = await res.json().catch(() => null);
-    if (!res.ok) throw new Error(json?.detail || json?.message || json?.errors?.join?.(', ') || res.statusText);
+    if (res.status === 401 && typeof window !== 'undefined') {
+      this.setToken(null);
+      if (!['/login', '/register', '/'].includes(window.location.pathname)) window.location.assign('/login');
+    }
+    if (!res.ok) {
+      const detail = Array.isArray(json?.detail) ? json.detail.map(item => item.msg || item.message).join(', ') : json?.detail;
+      throw new Error(detail || json?.message || json?.errors?.join?.(', ') || `Request failed (${res.status})`);
+    }
     return json?.data !== undefined ? json.data : json;
   },
   login(email, password) { return this.request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }); },

@@ -11,7 +11,7 @@ export default function FitnessPage() {
   const [workout, setWorkout] = useState({ title: '', activity_type: 'WALKING', duration_minutes: 30, calories_burned: 0 });
   const [message, setMessage] = useState('');
   async function load() { try { const [a,t,w] = await Promise.all([api.request('/fitness/daily-activity'),api.request('/fitness/trends'),api.request('/fitness/workouts')]); setActivity({steps:a.steps,active_minutes:a.active_minutes,water_ml:a.water_ml,sleep_hours:a.sleep_hours}); setTrends(t.trends || []); setWorkouts(w || []); } catch(e) { setMessage(e.message); } }
-  useEffect(() => { const t=localStorage.getItem('wellnexa_token'); if(!t){router.push('/');return;} api.setToken(t); load(); },[router]);
+  useEffect(() => { const t=localStorage.getItem('wellnexa_token'); if(!t){router.replace('/login');return;} api.setToken(t); load(); },[router]);
   async function saveActivity(e){e.preventDefault();try{await api.request('/fitness/daily-activity',{method:'POST',body:JSON.stringify(Object.fromEntries(Object.entries(activity).map(([k,v])=>[k,v===''?null:Number(v)])))});setMessage('Activity saved.');await load();}catch(e){setMessage(e.message);}}
   async function saveWorkout(e){e.preventDefault();try{await api.request('/fitness/workouts',{method:'POST',body:JSON.stringify({...workout,duration_minutes:Number(workout.duration_minutes),calories_burned:Number(workout.calories_burned)})});setMessage('Workout logged.');setWorkout({...workout,title:''});await load();}catch(e){setMessage(e.message);}}
   return <main className="container"><nav className="nav"><a href="/dashboard">Dashboard</a></nav><h1>Fitness and Activity</h1>

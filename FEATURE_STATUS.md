@@ -4,6 +4,7 @@ Verified locally on 2026-10-26. “API tests” are FastAPI tests using in-memor
 
 | Module | Verified behavior | Still incomplete or unverified |
 |---|---|---|
+| Landing and authentication UI | `/` is the public product landing page; `/login` and `/register` provide account forms. Landing calls to action and register route are covered by Playwright. | Password reset and email verification screens/flows are not implemented. |
 | Accounts and roles | Patient registration/login, token flows, role checks; public role escalation is denied. | Email verification and password reset are not implemented; doctor account onboarding is not a complete approval workflow. |
 | Health profile | Profile read/update works; name, phone, and emergency contact fields are encrypted at rest with AES-GCM. Legacy plaintext profile values still read. | Other clinical data tables are not comprehensively encrypted; profile schema does not match every item in the pasted specification. |
 | Documents, reports, OCR | Upload and report review/confirmation APIs pass synthetic lifecycle tests. | No real scanned-file accuracy or asynchronous OCR worker acceptance test. |
@@ -21,8 +22,8 @@ Verified locally on 2026-10-26. “API tests” are FastAPI tests using in-memor
 ## Checks run
 
 - Backend suite: **34 passed**, including API module tests, IDOR/security tests, and mocked SMTP STARTTLS tests.
-- Frontend production build: **passed**; all 13 Next.js routes compiled.
-- Playwright smoke tests: **2 passed** (landing page and notification single/bulk mark-read flow using mocked API responses).
+- Frontend production build: **passed**; all 15 Next.js routes compiled.
+- Playwright smoke tests: **3 passed** (landing/register navigation, expected 404 for unconfigured `/sw.js`, and notification single/bulk mark-read using mocked API responses).
 - Local API smoke check: startup, `/health`, `/`, and `/api/v1/health` passed against the configured local SQLite database.
 - Docker Compose/PostgreSQL, real SMTP delivery, OpenAI provider calls, and full browser workflows: **not run**. Docker was unavailable; SMTP password was intentionally left blank after it was pasted into chat.
 

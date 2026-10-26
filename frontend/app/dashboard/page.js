@@ -9,11 +9,11 @@ export default function Dashboard() {
   const [error, setError] = useState('');
   useEffect(() => {
     const t = typeof window !== 'undefined' ? localStorage.getItem('wellnexa_token') : null;
-    if (!t) { router.push('/'); return; }
+    if (!t) { router.replace('/login'); return; }
     api.setToken(t);
     api.request('/dashboard/home').then(setDashboard).catch(e => setError(e.message));
   }, [router]);
-  function logout() { api.setToken(null); router.push('/'); }
+  function logout() { api.setToken(null); router.push('/login'); }
   return (
     <div>
       <div className="nav"><strong>WellNexa AI</strong><a href="/dashboard">Dashboard</a><a href="/profile">Profile</a><a href="/reports">Reports</a><a href="/assistant">Assistant</a><a href="/notifications">Notifications</a><span style={{ marginLeft: 'auto' }}><button className="btn" onClick={logout}>Logout</button></span></div>
@@ -30,25 +30,22 @@ export default function Dashboard() {
             <div className="col card"><h3>Medicine doses</h3><p>{dashboard.medicines?.taken_count ?? 0} taken / {dashboard.medicines?.total_scheduled ?? 0}</p></div>
           </div>
         </>}
-        <div className="row" style={{ marginTop: '1rem' }}>
+        <div className="section-title"><div><span className="section-kicker">YOUR HEALTH, AT A GLANCE</span><h2>Explore your health space</h2></div></div>
+        <div className="module-grid">
           {[
-            ['Medical', dashboard?.latest_report?.has_reports ? `${dashboard.latest_report.flagged_count || 0} flagged values in latest report` : 'No reports yet'],
-            ['Nutrition', `${dashboard?.nutrition?.calories_consumed ?? 0} kcal logged today`],
-            ['Reminders', `${dashboard?.reminders?.total_due ?? 0} due today`],
-            ['Fitness', 'Track steps, workouts, sleep and water'],
-            ['Wellness', dashboard?.mood?.is_logged_today ? `Mood logged: ${dashboard.mood.mood_score}/5` : 'No mood check-in today'],
-            ['Medicines', `${dashboard?.medicines?.pending_count ?? 0} doses pending`],
-            ['Appointments', 'View and manage appointments in your health records'],
-          ].map(([x, summary]) => (
-            <article key={x} className="col card"><h3>{x}</h3><p>{summary}</p>
-              {x === 'Appointments' && <a href="/appointments">Manage appointments</a>}
-              {x === 'Nutrition' && <a href="/nutrition">Log meals</a>}
-              {x === 'Reminders' && <a href="/reminders">Manage reminders</a>}
-              {x === 'Fitness' && <a href="/fitness">Activity details</a>}
-              {x === 'Wellness' && <a href="/wellness">Mood history</a>}
-              {x === 'Medicines' && <a href="/medicines">Manage medicines</a>}
-            </article>
-          ))}
+            ['Reports', 'Keep lab results and health documents together.', '/reports', '▤'],
+            ['Health metrics', 'Record and follow your key measurements.', '/health', '⌁'],
+            ['Timeline', 'See health events in chronological order.', '/timeline', '◷'],
+            ['Medicines', `${dashboard?.medicines?.pending_count ?? 0} doses pending today.`, '/medicines', '✚'],
+            ['Reminders', `${dashboard?.reminders?.total_due ?? 0} due today.`, '/reminders', '◴'],
+            ['Nutrition', `${dashboard?.nutrition?.calories_consumed ?? 0} kcal logged today.`, '/nutrition', '◌'],
+            ['Activity', 'Track movement, water, workouts and sleep.', '/fitness', '↗'],
+            ['Wellbeing', dashboard?.mood?.is_logged_today ? `Mood check-in: ${dashboard.mood.mood_score}/5.` : 'Take a moment for a mood check-in.', '/wellness', '✳'],
+            ['Appointments', 'Organize upcoming visits and care.', '/appointments', '＋'],
+            ['AI assistant', 'Get general health education and guidance.', '/assistant', '✦'],
+            ['Privacy & sharing', 'Manage consent, sharing and your data export.', '/privacy', '⌑'],
+            ['Notifications', 'Review reminders and account activity.', '/notifications', '♧'],
+          ].map(([title, summary, href, icon], index) => <a className={`module-card module-tone-${index % 4}`} href={href} key={title}><span className="module-card-icon">{icon}</span><span className="module-card-copy"><strong>{title}</strong><small>{summary}</small></span><span className="module-card-arrow">↗</span></a>)}
         </div>
       </div>
     </div>

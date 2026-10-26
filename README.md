@@ -31,7 +31,7 @@ Install Docker Desktop with Compose and ensure `docker` is on PATH for the Postg
    docker compose up --build
    ```
 
-The API service runs `alembic upgrade head` before Uvicorn starts. PostgreSQL data persists in the `postgres_data` volume; uploads are stored under `storage/uploads`. The API liveness check is `http://localhost:8000/health`; its database health check is `http://localhost:8000/api/v1/health`. The web UI is `http://localhost:3000` and API docs are `http://localhost:8000/docs`.
+The API service runs `alembic upgrade head` before Uvicorn starts. PostgreSQL data persists in the `postgres_data` volume; uploads are stored under `storage/uploads`. The API liveness check is `http://localhost:8000/health`; its database health check is `http://localhost:8000/api/v1/health`. The public landing page is `http://localhost:3000`; sign-in and registration are at `/login` and `/register`. API docs are at `http://localhost:8000/docs`.
 
 Compose starts a real OpenAI client configuration; AI-dependent operations fail with a provider error if the key or model access is invalid. SMTP delivery similarly requires a reachable configured server. The app does not silently substitute fake provider responses.
 

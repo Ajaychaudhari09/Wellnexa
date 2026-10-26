@@ -9,7 +9,7 @@ export default function RemindersPage() {
   const [form, setForm] = useState({ title: '', reminder_type: 'CUSTOM', recurrence: 'ONCE', due_date: '', due_time: '09:00' });
   const [message, setMessage] = useState('');
   async function load() { try { setItems(await api.request('/reminders')); } catch (e) { setMessage(e.message); } }
-  useEffect(() => { const t = localStorage.getItem('wellnexa_token'); if (!t) { router.push('/'); return; } api.setToken(t); load(); }, [router]);
+  useEffect(() => { const t = localStorage.getItem('wellnexa_token'); if (!t) { router.replace('/login'); return; } api.setToken(t); load(); }, [router]);
   async function create(e) { e.preventDefault(); const body = { ...form, due_date: form.due_date || null }; try { await api.request('/reminders', { method: 'POST', body: JSON.stringify(body) }); setMessage('Reminder saved.'); setForm({ ...form, title: '' }); await load(); } catch (e) { setMessage(e.message); } }
   async function complete(id) { try { await api.request(`/reminders/${id}/action`, { method: 'POST', body: JSON.stringify({ status: 'COMPLETED' }) }); await load(); } catch (e) { setMessage(e.message); } }
   async function remove(id) { try { await api.request(`/reminders/${id}`, { method: 'DELETE' }); await load(); } catch (e) { setMessage(e.message); } }

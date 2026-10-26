@@ -6,7 +6,7 @@ import api from '../../lib/api';
 export default function NutritionPage(){
  const router=useRouter();const [summary,setSummary]=useState(null);const [foods,setFoods]=useState([]);const [query,setQuery]=useState('');const [meal,setMeal]=useState({meal_type:'BREAKFAST',food_name:'',serving_quantity:1,serving_unit:'serving',calories_kcal:0,protein_g:0,carbs_g:0,fat_g:0});const [message,setMessage]=useState('');
  async function load(){try{setSummary(await api.request('/nutrition/daily-summary'));}catch(e){setMessage(e.message);}}
- useEffect(()=>{const t=localStorage.getItem('wellnexa_token');if(!t){router.push('/');return;}api.setToken(t);load();search('');},[router]);
+ useEffect(()=>{const t=localStorage.getItem('wellnexa_token');if(!t){router.replace('/login');return;}api.setToken(t);load();search('');},[router]);
  async function search(q){try{setFoods(await api.request(`/nutrition/foods/search?query=${encodeURIComponent(q)}`));}catch(e){setMessage(e.message);}}
  async function logMeal(e){e.preventDefault();try{await api.request('/nutrition/meals',{method:'POST',body:JSON.stringify({meal_type:meal.meal_type,items:[{...meal,serving_quantity:Number(meal.serving_quantity),calories_kcal:Number(meal.calories_kcal),protein_g:Number(meal.protein_g),carbs_g:Number(meal.carbs_g),fat_g:Number(meal.fat_g)}]})});setMessage('Meal logged.');await load();}catch(e){setMessage(e.message);}}
  function choose(f){setMeal({...meal,food_item_id:f.id,food_name:f.name,serving_quantity:1,serving_unit:f.serving_unit,calories_kcal:f.calories_kcal,protein_g:f.protein_g,carbs_g:f.carbs_g,fat_g:f.fat_g});}
