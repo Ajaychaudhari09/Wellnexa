@@ -1,0 +1,129 @@
+stateDiagram-v2
+    %% Auto-generated from code enum assignments
+    [*] --> Initial
+    Initial --> id : [existing_grant and doctor]
+    Initial --> ACTIVE : [existing_grant and doctor]
+    Initial --> CANCELLED
+    Initial --> EXPIRED : [g.status == GrantStatusEnum.ACTIVE and g_exp < now]
+    Initial --> EXPIRED : [g.status == GrantStatusEnum.ACTIVE and g_exp < now]
+    Initial --> REVOKED
+    Initial --> EXPIRED : [grant.status != GrantStatusEnum.ACTIVE or grant_exp < now]
+    Initial --> category : [req.category is not None]
+    Initial --> steps : [req.steps is not None]
+    Initial --> active_minutes : [req.active_minutes is not None]
+    Initial --> calories_burned : [req.calories_burned is not None]
+    Initial --> water_ml : [req.water_ml is not None]
+    Initial --> sleep_hours : [req.sleep_hours is not None]
+    Initial --> sleep_quality : [req.sleep_quality is not None]
+    Initial --> stress_level : [req.stress_level is not None]
+    Initial --> is_completed
+    Initial --> current_streak : [habit.current_streak > habit.longest_streak]
+    Initial --> diet_type : [req.diet_type is not None]
+    Initial --> activity_level : [req.activity_level is not None]
+    Initial --> smoking_status : [req.smoking_status is not None]
+    Initial --> alcohol_status : [req.alcohol_status is not None]
+    Initial --> sleep_target_hours : [req.sleep_target_hours is not None]
+    Initial --> water_target_liters : [req.water_target_liters is not None]
+    Initial --> form : [req.form is not None]
+    Initial --> frequency : [req.frequency is not None]
+    Initial --> timing : [req.timing is not None]
+    Initial --> end_date : [req.end_date is not None]
+    Initial --> current_stock : [req.current_stock is not None]
+    Initial --> refill_threshold : [req.refill_threshold is not None]
+    Initial --> is_active : [req.is_active is not None]
+    Initial --> calorie_target_kcal
+    Initial --> protein_target_g
+    Initial --> carbs_target_g
+    Initial --> fat_target_g
+    Initial --> water_target_liters
+    Initial --> allow_ai_analysis : [req.allow_ai_analysis is not None]
+    Initial --> allow_anonymized_insights : [req.allow_anonymized_insights is not None]
+    Initial --> allow_doctor_sharing : [req.allow_doctor_sharing is not None]
+    Initial --> data_retention_days : [req.data_retention_days is not None]
+    Initial --> date_of_birth
+    Initial --> gender
+    Initial --> blood_group
+    Initial --> recurrence : [req.recurrence is not None]
+    Initial --> due_date : [req.due_date is not None]
+    Initial --> days_of_week : [req.days_of_week is not None]
+    Initial --> is_active : [req.is_active is not None]
+    Initial --> enable_in_app : [req.enable_in_app is not None]
+    Initial --> enable_email : [req.enable_email is not None]
+    Initial --> enable_push : [req.enable_push is not None]
+    Initial --> medicine_alerts : [req.medicine_alerts is not None]
+    Initial --> refill_alerts : [req.refill_alerts is not None]
+    Initial --> appointment_alerts : [req.appointment_alerts is not None]
+    Initial --> wellness_nudges : [req.wellness_nudges is not None]
+    Initial --> quiet_hours_start : [req.quiet_hours_start is not None]
+    Initial --> quiet_hours_end : [req.quiet_hours_end is not None]
+    Initial --> PROCESSING_OCR
+    Initial --> EXTRACTED
+    Initial --> CONFIRMED
+    Initial --> report_date : [req.report_date]
+    Initial --> RIGHT
+    Initial --> CENTER : [category_badge]
+    Initial --> CENTER
+    Initial --> CENTER
+    Initial --> CENTER
+    Initial --> CENTER
+    Initial --> CENTER
+    Initial --> CENTER
+    Initial --> CENTER
+    Initial --> CENTER
+    end_date --> [*]
+    alcohol_status --> [*]
+    enable_push --> [*]
+    PROCESSING_OCR --> [*]
+    allow_anonymized_insights --> [*]
+    EXTRACTED --> [*]
+    smoking_status --> [*]
+    calories_burned --> [*]
+    quiet_hours_start --> [*]
+    frequency --> [*]
+    diet_type --> [*]
+    protein_target_g --> [*]
+    fat_target_g --> [*]
+    date_of_birth --> [*]
+    calorie_target_kcal --> [*]
+    gender --> [*]
+    enable_email --> [*]
+    CENTER --> [*]
+    form --> [*]
+    current_streak --> [*]
+    refill_alerts --> [*]
+    ACTIVE --> [*]
+    timing --> [*]
+    enable_in_app --> [*]
+    REVOKED --> [*]
+    RIGHT --> [*]
+    stress_level --> [*]
+    sleep_hours --> [*]
+    carbs_target_g --> [*]
+    recurrence --> [*]
+    is_completed --> [*]
+    activity_level --> [*]
+    wellness_nudges --> [*]
+    sleep_quality --> [*]
+    EXPIRED --> [*]
+    blood_group --> [*]
+    steps --> [*]
+    refill_threshold --> [*]
+    allow_ai_analysis --> [*]
+    allow_doctor_sharing --> [*]
+    category --> [*]
+    water_target_liters --> [*]
+    CANCELLED --> [*]
+    id --> [*]
+    current_stock --> [*]
+    data_retention_days --> [*]
+    quiet_hours_end --> [*]
+    CONFIRMED --> [*]
+    water_ml --> [*]
+    days_of_week --> [*]
+    appointment_alerts --> [*]
+    report_date --> [*]
+    due_date --> [*]
+    active_minutes --> [*]
+    is_active --> [*]
+    sleep_target_hours --> [*]
+    medicine_alerts --> [*]

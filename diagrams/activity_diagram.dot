@@ -1,0 +1,18 @@
+digraph ActivityDiagram {
+    rankdir=TB;
+    fontname="Times-Roman";
+    node [fontname="Times-Roman", shape=box, style="rounded,solid", color="#000000"];
+    edge [fontname="Times-Roman", fontsize=10];
+
+    start [shape=circle, style=filled, fillcolor="#000000", label="", width=0.3];
+    end [shape=doublecircle, style=filled, fillcolor="#000000", label="", width=0.3];
+    step_0 [label="Upload Medical Document (PDF/PNG/JPG <=10MB)"];
+    start -> step_0;
+    step_1 [label="Initialize Asynchronous OCR Engine"];
+    step_0 -> step_1;
+    step_2 [label="Schedule Medication and Adherence Reminder"];
+    step_1 -> step_2;
+    step_3 [label="Generate Grounded RAG Clinical Explanation with Citations"];
+    step_2 -> step_3;
+    step_3 -> end;
+}

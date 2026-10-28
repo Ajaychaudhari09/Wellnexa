@@ -1,0 +1,2259 @@
+classDiagram
+    %% Auto-generated from codebase model
+    class py_ai_assistant_context_assembler_PatientContextAssembler ["PatientContextAssembler"] {
+        +build_context() str
+    }
+    class py_ai_assistant_engine_AIAssistantEngine ["AIAssistantEngine"] {
+        +process_query() Dict_str_ Any_
+    }
+    class py_ai_assistant_guardrails_AssistantGuardrailChecker ["AssistantGuardrailChecker"] {
+        +check_query() Dict_str_ Any_
+    }
+    class py_ai_assistant_rag_knowledge_RAGKnowledgeRetriever ["RAGKnowledgeRetriever"] {
+        +retrieve_relevant_snippets() List_Dict_str_ Any__
+    }
+    class py_ai_extraction_report_analyzer_ReportAnalyzer ["ReportAnalyzer"] {
+        +generate_explanation() Dict_str_ Any_
+        +compare_reports() List_Dict_str_ Any__
+    }
+    class py_ai_mental_wellness_safety_checker_CrisisSafetyChecker ["CrisisSafetyChecker"] {
+        +evaluate_text() Dict_str_ Any_
+    }
+    class py_ai_ocr_engine_OCREngine ["OCREngine"] {
+        +extract_text_from_file() str
+    }
+    class py_ai_ocr_extractor_LabReportExtractor ["LabReportExtractor"] {
+        +extract_fields() List_Dict_str_ Any__
+        +infer_report_type() ReportTypeEnum
+    }
+    class py_ai_recommendation_meal_planner_AIMealPlanner ["AIMealPlanner"] {
+        +generate_day_plan() Dict_str_ Any_
+        +derive_grocery_list() List_Dict_str_ Any__
+    }
+    class py_ai_snapshot_health_snapshot_HealthSnapshotEngine ["HealthSnapshotEngine"] {
+        +generate_snapshot() Dict_str_ Any_
+    }
+    class py_backend_app_core_config_Settings ["Settings"] {
+        +str ENVIRONMENT
+        +bool DEBUG
+        +str APP_NAME
+        +str API_V1_STR
+        +str SECRET_KEY
+        +str JWT_ALGORITHM
+        +int ACCESS_TOKEN_EXPIRE_MINUTES
+        +int REFRESH_TOKEN_EXPIRE_DAYS
+        +Union_List_str__ str_ ALLOWED_ORIGINS
+        +str POSTGRES_SERVER
+        +int POSTGRES_PORT
+        +str POSTGRES_USER
+        +str POSTGRES_PASSWORD
+        +str POSTGRES_DB
+        +str DATABASE_URL
+        +str SYNC_DATABASE_URL
+        +str STORAGE_BACKEND
+        +str UPLOAD_DIR
+        +int MAX_UPLOAD_SIZE_BYTES
+        +str LLM_PROVIDER
+        +str OPENAI_API_KEY
+        +str LLM_MODEL
+        +str GEMINI_API_KEY
+        +str OLLAMA_BASE_URL
+        +str EMBEDDING_MODEL
+        +int EMBEDDING_DIMENSION
+        +str OCR_ENGINE
+        +str ENCRYPTION_KEY
+        +str SMTP_HOST
+        +int SMTP_PORT
+        +str SMTP_USER
+        +str SMTP_PASSWORD
+        +str SMTP_FROM
+        +bool SMTP_USE_TLS
+        +Union_bool_ None_ EMAIL_SECURE
+        +str EMAIL_FROM_NAME
+        +str SUPPORT_EMAIL
+        +any model_config
+        +assemble_cors_origins() List_str_
+        +SQLALCHEMY_DATABASE_URI() str
+    }
+    class py_backend_app_core_exceptions_WellNexaException ["WellNexaException"] {
+        +__init__() void
+    }
+    class py_backend_app_core_exceptions_NotFoundException ["NotFoundException"] {
+        +__init__() void
+    }
+    py_backend_app_core_exceptions_WellNexaException <|-- py_backend_app_core_exceptions_NotFoundException
+    class py_backend_app_core_exceptions_UnauthorizedException ["UnauthorizedException"] {
+        +__init__() void
+    }
+    py_backend_app_core_exceptions_WellNexaException <|-- py_backend_app_core_exceptions_UnauthorizedException
+    class py_backend_app_core_exceptions_ForbiddenException ["ForbiddenException"] {
+        +__init__() void
+    }
+    py_backend_app_core_exceptions_WellNexaException <|-- py_backend_app_core_exceptions_ForbiddenException
+    class py_backend_app_core_exceptions_PermissionDeniedException ["PermissionDeniedException"] {
+    }
+    py_backend_app_core_exceptions_ForbiddenException <|-- py_backend_app_core_exceptions_PermissionDeniedException
+    class py_backend_app_core_exceptions_ConflictException ["ConflictException"] {
+        +__init__() void
+    }
+    py_backend_app_core_exceptions_WellNexaException <|-- py_backend_app_core_exceptions_ConflictException
+    class py_backend_app_core_rate_limiter_RateLimiter ["RateLimiter"] {
+        +any requests_per_minute
+        +any window_seconds
+        +__init__() void
+        +__call__() void
+    }
+    class py_backend_app_core_security_headers_SecurityHeadersMiddleware ["SecurityHeadersMiddleware"] {
+        +dispatch() Response
+    }
+    class py_backend_app_models_appointment_AppointmentStatusEnum ["AppointmentStatusEnum"] {
+    }
+    class py_backend_app_models_appointment_AppointmentTypeEnum ["AppointmentTypeEnum"] {
+    }
+    class py_backend_app_models_appointment_Appointment ["Appointment"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_Optional_uuid.UUID__ doctor_id
+        +Mapped_str_ doctor_name
+        +Mapped_str_ specialty
+        +Mapped_Optional_str__ clinic_or_hospital
+        +Mapped_Optional_str__ location
+        +Mapped_date_ appointment_date
+        +Mapped_str_ appointment_time
+        +Mapped_str_ purpose
+        +Mapped_Optional_str__ notes
+        +Mapped_AppointmentStatusEnum_ status
+        +Mapped_AppointmentTypeEnum_ appointment_type
+        +Mapped_'User'_ user
+        +Mapped_Optional_'User'__ doctor
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_appointment_Appointment
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_appointment_Appointment
+    class py_backend_app_models_audit_AuditLog ["AuditLog"] {
+        +Mapped_Optional_uuid.UUID__ user_id
+        +Mapped_str_ action
+        +Mapped_str_ resource
+        +Mapped_Optional_str__ resource_id
+        +Mapped_Optional_str__ ip_address
+        +Mapped_Optional_str__ user_agent
+        +Mapped_Optional_Dict_str_ Any___ details
+        +Mapped_Optional_'User'__ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_audit_AuditLog
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_audit_AuditLog
+    class py_backend_app_models_base_UUIDMixin ["UUIDMixin"] {
+        +Mapped_uuid.UUID_ id
+    }
+    class py_backend_app_models_base_TimestampMixin ["TimestampMixin"] {
+        +Mapped_datetime_ created_at
+        +Mapped_datetime_ updated_at
+    }
+    class py_backend_app_models_chat_ChatRoleEnum ["ChatRoleEnum"] {
+    }
+    class py_backend_app_models_chat_ChatSession ["ChatSession"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_str_ title
+        +Mapped_bool_ is_archived
+        +Mapped_'User'_ user
+        +Mapped_List_'ChatMessage'__ messages
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_chat_ChatSession
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_chat_ChatSession
+    class py_backend_app_models_chat_ChatMessage ["ChatMessage"] {
+        +Mapped_uuid.UUID_ session_id
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_ChatRoleEnum_ role
+        +Mapped_str_ content
+        +Mapped_Optional_List_Dict_str_ Any____ cited_sources
+        +Mapped_Optional_str__ disclaimer
+        +Mapped_bool_ is_safety_triggered
+        +Mapped_'ChatSession'_ session
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_chat_ChatMessage
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_chat_ChatMessage
+    class py_backend_app_models_doctor_AccessScopeEnum ["AccessScopeEnum"] {
+    }
+    class py_backend_app_models_doctor_GrantStatusEnum ["GrantStatusEnum"] {
+    }
+    class py_backend_app_models_doctor_PatientAccessGrant ["PatientAccessGrant"] {
+        +Mapped_uuid.UUID_ patient_id
+        +Mapped_Optional_uuid.UUID__ doctor_id
+        +Mapped_str_ access_token
+        +Mapped_AccessScopeEnum_ access_scope
+        +Mapped_datetime_ expires_at
+        +Mapped_GrantStatusEnum_ status
+        +Mapped_Optional_str__ notes
+        +Mapped_'User'_ patient
+        +Mapped_Optional_'User'__ doctor
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_doctor_PatientAccessGrant
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_doctor_PatientAccessGrant
+    class py_backend_app_models_doctor_DoctorConsultation ["DoctorConsultation"] {
+        +Mapped_uuid.UUID_ patient_id
+        +Mapped_Optional_uuid.UUID__ doctor_id
+        +Mapped_str_ doctor_name
+        +Mapped_Optional_str__ clinic_name
+        +Mapped_date_ consultation_date
+        +Mapped_str_ chief_complaint
+        +Mapped_Optional_str__ clinical_observations
+        +Mapped_Optional_str__ recommended_actions
+        +Mapped_Optional_date__ follow_up_date
+        +Mapped_'User'_ patient
+        +Mapped_Optional_'User'__ doctor
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_doctor_DoctorConsultation
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_doctor_DoctorConsultation
+    class py_backend_app_models_document_DocumentCategoryEnum ["DocumentCategoryEnum"] {
+    }
+    class py_backend_app_models_document_DocumentStatusEnum ["DocumentStatusEnum"] {
+    }
+    class py_backend_app_models_document_MedicalDocument ["MedicalDocument"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_DocumentCategoryEnum_ category
+        +Mapped_DocumentStatusEnum_ status
+        +Mapped_str_ title
+        +Mapped_str_ file_name
+        +Mapped_str_ original_file_name
+        +Mapped_int_ file_size_bytes
+        +Mapped_str_ mime_type
+        +Mapped_str_ file_path
+        +Mapped_str_ checksum_sha256
+        +Mapped_datetime_ uploaded_at
+        +Mapped_Optional_str__ notes
+        +Mapped_Optional_Dict_str_ Any___ metadata_info
+        +Mapped_'User'_ user
+        +Mapped_Optional_'MedicalReport'__ report
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_document_MedicalDocument
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_document_MedicalDocument
+    class py_backend_app_models_fitness_ActivityTypeEnum ["ActivityTypeEnum"] {
+    }
+    class py_backend_app_models_fitness_WorkoutIntensityEnum ["WorkoutIntensityEnum"] {
+    }
+    class py_backend_app_models_fitness_WorkoutLog ["WorkoutLog"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_ActivityTypeEnum_ activity_type
+        +Mapped_str_ title
+        +Mapped_int_ duration_minutes
+        +Mapped_float_ calories_burned
+        +Mapped_WorkoutIntensityEnum_ intensity
+        +Mapped_Optional_float__ distance_km
+        +Mapped_Optional_int__ heart_rate_avg
+        +Mapped_date_ logged_date
+        +Mapped_Optional_str__ notes
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_fitness_WorkoutLog
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_fitness_WorkoutLog
+    class py_backend_app_models_fitness_DailyActivitySummary ["DailyActivitySummary"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_date_ date
+        +Mapped_int_ steps
+        +Mapped_int_ active_minutes
+        +Mapped_float_ calories_burned
+        +Mapped_int_ water_ml
+        +Mapped_float_ sleep_hours
+        +Mapped_Optional_int__ sleep_quality
+        +Mapped_Optional_int__ stress_level
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_fitness_DailyActivitySummary
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_fitness_DailyActivitySummary
+    class py_backend_app_models_fitness_Habit ["Habit"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_str_ title
+        +Mapped_Optional_str__ description
+        +Mapped_Optional_str__ category
+        +Mapped_str_ frequency
+        +Mapped_int_ current_streak
+        +Mapped_int_ longest_streak
+        +Mapped_bool_ is_active
+        +Mapped_'User'_ user
+        +Mapped_List_'HabitLog'__ logs
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_fitness_Habit
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_fitness_Habit
+    class py_backend_app_models_fitness_HabitLog ["HabitLog"] {
+        +Mapped_uuid.UUID_ habit_id
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_date_ logged_date
+        +Mapped_bool_ is_completed
+        +Mapped_Optional_str__ notes
+        +Mapped_'Habit'_ habit
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_fitness_HabitLog
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_fitness_HabitLog
+    class py_backend_app_models_health_MetricTypeEnum ["MetricTypeEnum"] {
+    }
+    class py_backend_app_models_health_MetricSourceEnum ["MetricSourceEnum"] {
+    }
+    class py_backend_app_models_health_AllergySeverityEnum ["AllergySeverityEnum"] {
+    }
+    class py_backend_app_models_health_ConditionStatusEnum ["ConditionStatusEnum"] {
+    }
+    class py_backend_app_models_health_GoalStatusEnum ["GoalStatusEnum"] {
+    }
+    class py_backend_app_models_health_HealthMetric ["HealthMetric"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_MetricTypeEnum_ metric_type
+        +Mapped_float_ value
+        +Mapped_str_ unit
+        +Mapped_datetime_ recorded_at
+        +Mapped_MetricSourceEnum_ source
+        +Mapped_Optional_str__ notes
+        +Mapped_Optional_Dict_str_ Any___ metadata_info
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_health_HealthMetric
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_health_HealthMetric
+    class py_backend_app_models_health_Allergy ["Allergy"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_str_ allergen
+        +Mapped_Optional_str__ reaction
+        +Mapped_AllergySeverityEnum_ severity
+        +Mapped_bool_ is_active
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_health_Allergy
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_health_Allergy
+    class py_backend_app_models_health_MedicalCondition ["MedicalCondition"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_str_ condition_name
+        +Mapped_Optional_date__ diagnosed_date
+        +Mapped_ConditionStatusEnum_ status
+        +Mapped_Optional_str__ notes
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_health_MedicalCondition
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_health_MedicalCondition
+    class py_backend_app_models_health_HealthGoal ["HealthGoal"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_str_ title
+        +Mapped_str_ goal_type
+        +Mapped_float_ target_value
+        +Mapped_Optional_float__ current_value
+        +Mapped_str_ unit
+        +Mapped_date_ start_date
+        +Mapped_Optional_date__ target_date
+        +Mapped_GoalStatusEnum_ status
+        +Mapped_Optional_str__ notes
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_health_HealthGoal
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_health_HealthGoal
+    class py_backend_app_models_health_LifestyleProfile ["LifestyleProfile"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_str_ diet_type
+        +Mapped_str_ activity_level
+        +Mapped_str_ smoking_status
+        +Mapped_str_ alcohol_status
+        +Mapped_float_ sleep_target_hours
+        +Mapped_float_ water_target_liters
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_health_LifestyleProfile
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_health_LifestyleProfile
+    class py_backend_app_models_medicine_MedicationFormEnum ["MedicationFormEnum"] {
+    }
+    class py_backend_app_models_medicine_FrequencyEnum ["FrequencyEnum"] {
+    }
+    class py_backend_app_models_medicine_TimingEnum ["TimingEnum"] {
+    }
+    class py_backend_app_models_medicine_DoseStatusEnum ["DoseStatusEnum"] {
+    }
+    class py_backend_app_models_medicine_Prescription ["Prescription"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_Optional_uuid.UUID__ document_id
+        +Mapped_Optional_str__ doctor_name
+        +Mapped_Optional_str__ clinic_name
+        +Mapped_date_ prescribed_date
+        +Mapped_Optional_str__ diagnosis_notes
+        +Mapped_'User'_ user
+        +Mapped_List_'Medication'__ medications
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_medicine_Prescription
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_medicine_Prescription
+    class py_backend_app_models_medicine_Medication ["Medication"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_Optional_uuid.UUID__ prescription_id
+        +Mapped_str_ name
+        +Mapped_str_ dosage
+        +Mapped_MedicationFormEnum_ form
+        +Mapped_FrequencyEnum_ frequency
+        +Mapped_TimingEnum_ timing
+        +Mapped_Optional_str__ instructions
+        +Mapped_date_ start_date
+        +Mapped_Optional_date__ end_date
+        +Mapped_int_ current_stock
+        +Mapped_int_ refill_threshold
+        +Mapped_bool_ is_active
+        +Mapped_'User'_ user
+        +Mapped_Optional_'Prescription'__ prescription
+        +Mapped_List_'MedicationSchedule'__ schedules
+        +Mapped_List_'MedicationLog'__ logs
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_medicine_Medication
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_medicine_Medication
+    class py_backend_app_models_medicine_MedicationSchedule ["MedicationSchedule"] {
+        +Mapped_uuid.UUID_ medication_id
+        +Mapped_str_ time_slot
+        +Mapped_float_ dosage_quantity
+        +Mapped_Optional_str__ days_of_week
+        +Mapped_'Medication'_ medication
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_medicine_MedicationSchedule
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_medicine_MedicationSchedule
+    class py_backend_app_models_medicine_MedicationLog ["MedicationLog"] {
+        +Mapped_uuid.UUID_ medication_id
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_datetime_ scheduled_at
+        +Mapped_DoseStatusEnum_ status
+        +Mapped_Optional_datetime__ taken_at
+        +Mapped_Optional_str__ notes
+        +Mapped_'Medication'_ medication
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_medicine_MedicationLog
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_medicine_MedicationLog
+    class py_backend_app_models_notification_NotificationTypeEnum ["NotificationTypeEnum"] {
+    }
+    class py_backend_app_models_notification_NotificationPriorityEnum ["NotificationPriorityEnum"] {
+    }
+    class py_backend_app_models_notification_Notification ["Notification"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_NotificationTypeEnum_ notification_type
+        +Mapped_str_ title
+        +Mapped_str_ body
+        +Mapped_bool_ is_read
+        +Mapped_Optional_str__ action_url
+        +Mapped_Optional_str__ reference_id
+        +Mapped_Optional_str__ reference_type
+        +Mapped_NotificationPriorityEnum_ priority
+        +Mapped_Optional_datetime__ read_at
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_notification_Notification
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_notification_Notification
+    class py_backend_app_models_nutrition_MealTypeEnum ["MealTypeEnum"] {
+    }
+    class py_backend_app_models_nutrition_DietTypeEnum ["DietTypeEnum"] {
+    }
+    class py_backend_app_models_nutrition_FoodItem ["FoodItem"] {
+        +Mapped_str_ name
+        +Mapped_float_ serving_size
+        +Mapped_str_ serving_unit
+        +Mapped_float_ calories_kcal
+        +Mapped_float_ protein_g
+        +Mapped_float_ carbs_g
+        +Mapped_float_ fat_g
+        +Mapped_float_ fiber_g
+        +Mapped_Optional_str__ category
+        +Mapped_bool_ is_custom
+        +Mapped_Optional_uuid.UUID__ user_id
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_nutrition_FoodItem
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_nutrition_FoodItem
+    class py_backend_app_models_nutrition_MealLog ["MealLog"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_MealTypeEnum_ meal_type
+        +Mapped_date_ logged_date
+        +Mapped_float_ total_calories
+        +Mapped_float_ total_protein
+        +Mapped_float_ total_carbs
+        +Mapped_float_ total_fat
+        +Mapped_Optional_str__ notes
+        +Mapped_'User'_ user
+        +Mapped_List_'MealLogItem'__ items
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_nutrition_MealLog
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_nutrition_MealLog
+    class py_backend_app_models_nutrition_MealLogItem ["MealLogItem"] {
+        +Mapped_uuid.UUID_ meal_log_id
+        +Mapped_Optional_uuid.UUID__ food_item_id
+        +Mapped_str_ food_name
+        +Mapped_float_ serving_quantity
+        +Mapped_str_ serving_unit
+        +Mapped_float_ calories_kcal
+        +Mapped_float_ protein_g
+        +Mapped_float_ carbs_g
+        +Mapped_float_ fat_g
+        +Mapped_'MealLog'_ meal_log
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_nutrition_MealLogItem
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_nutrition_MealLogItem
+    class py_backend_app_models_nutrition_NutritionTarget ["NutritionTarget"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_float_ calorie_target_kcal
+        +Mapped_float_ protein_target_g
+        +Mapped_float_ carbs_target_g
+        +Mapped_float_ fat_target_g
+        +Mapped_float_ water_target_liters
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_nutrition_NutritionTarget
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_nutrition_NutritionTarget
+    class py_backend_app_models_nutrition_MealPlan ["MealPlan"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_str_ title
+        +Mapped_str_ goal
+        +Mapped_DietTypeEnum_ diet_type
+        +Mapped_str_ cuisine_preference
+        +Mapped_float_ target_calories
+        +Mapped_Dict_str_ Any__ plan_data
+        +Mapped_'User'_ user
+        +Mapped_List_'GroceryList'__ grocery_lists
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_nutrition_MealPlan
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_nutrition_MealPlan
+    class py_backend_app_models_nutrition_GroceryList ["GroceryList"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_Optional_uuid.UUID__ meal_plan_id
+        +Mapped_str_ title
+        +Mapped_List_Dict_str_ Any___ items_data
+        +Mapped_bool_ is_completed
+        +Mapped_'User'_ user
+        +Mapped_Optional_'MealPlan'__ meal_plan
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_nutrition_GroceryList
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_nutrition_GroceryList
+    class py_backend_app_models_privacy_UserConsent ["UserConsent"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_bool_ allow_ai_analysis
+        +Mapped_bool_ allow_anonymized_insights
+        +Mapped_bool_ allow_doctor_sharing
+        +Mapped_int_ data_retention_days
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_privacy_UserConsent
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_privacy_UserConsent
+    class py_backend_app_models_privacy_AccessAuditLog ["AccessAuditLog"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_Optional_uuid.UUID__ actor_id
+        +Mapped_str_ actor_role
+        +Mapped_str_ action
+        +Mapped_str_ resource
+        +Mapped_Optional_str__ ip_address
+        +Mapped_Optional_str__ user_agent
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_privacy_AccessAuditLog
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_privacy_AccessAuditLog
+    class py_backend_app_models_profile_GenderEnum ["GenderEnum"] {
+    }
+    class py_backend_app_models_profile_BloodGroupEnum ["BloodGroupEnum"] {
+    }
+    class py_backend_app_models_profile_Profile ["Profile"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_str_ first_name
+        +Mapped_str_ last_name
+        +Mapped_Optional_str__ phone_number
+        +Mapped_Optional_date__ date_of_birth
+        +Mapped_GenderEnum_ gender
+        +Mapped_BloodGroupEnum_ blood_group
+        +Mapped_Optional_str__ emergency_contact_name
+        +Mapped_Optional_str__ emergency_contact_phone
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_profile_Profile
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_profile_Profile
+    class py_backend_app_models_reminder_ReminderTypeEnum ["ReminderTypeEnum"] {
+    }
+    class py_backend_app_models_reminder_RecurrenceTypeEnum ["RecurrenceTypeEnum"] {
+    }
+    class py_backend_app_models_reminder_ReminderStatusEnum ["ReminderStatusEnum"] {
+    }
+    class py_backend_app_models_reminder_Reminder ["Reminder"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_ReminderTypeEnum_ reminder_type
+        +Mapped_str_ title
+        +Mapped_Optional_str__ description
+        +Mapped_RecurrenceTypeEnum_ recurrence
+        +Mapped_Optional_date__ due_date
+        +Mapped_str_ due_time
+        +Mapped_Optional_str__ days_of_week
+        +Mapped_bool_ is_active
+        +Mapped_Optional_str__ reference_id
+        +Mapped_Optional_str__ reference_type
+        +Mapped_Optional_Dict_str_ Any___ metadata_info
+        +Mapped_'User'_ user
+        +Mapped_List_'ReminderLog'__ logs
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_reminder_Reminder
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_reminder_Reminder
+    class py_backend_app_models_reminder_ReminderLog ["ReminderLog"] {
+        +Mapped_uuid.UUID_ reminder_id
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_datetime_ scheduled_at
+        +Mapped_ReminderStatusEnum_ status
+        +Mapped_Optional_datetime__ completed_at
+        +Mapped_Optional_str__ notes
+        +Mapped_'Reminder'_ reminder
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_reminder_ReminderLog
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_reminder_ReminderLog
+    class py_backend_app_models_reminder_NotificationPreference ["NotificationPreference"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_bool_ enable_in_app
+        +Mapped_bool_ enable_email
+        +Mapped_bool_ enable_push
+        +Mapped_bool_ medicine_alerts
+        +Mapped_bool_ refill_alerts
+        +Mapped_bool_ appointment_alerts
+        +Mapped_bool_ wellness_nudges
+        +Mapped_Optional_str__ quiet_hours_start
+        +Mapped_Optional_str__ quiet_hours_end
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_reminder_NotificationPreference
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_reminder_NotificationPreference
+    class py_backend_app_models_report_ReportTypeEnum ["ReportTypeEnum"] {
+    }
+    class py_backend_app_models_report_ExtractionStatusEnum ["ExtractionStatusEnum"] {
+    }
+    class py_backend_app_models_report_FlagStatusEnum ["FlagStatusEnum"] {
+    }
+    class py_backend_app_models_report_MedicalReport ["MedicalReport"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_uuid.UUID_ document_id
+        +Mapped_ReportTypeEnum_ report_type
+        +Mapped_Optional_date__ report_date
+        +Mapped_Optional_str__ lab_name
+        +Mapped_ExtractionStatusEnum_ status
+        +Mapped_Optional_str__ raw_text
+        +Mapped_Optional_str__ summary_notes
+        +Mapped_Optional_Dict_str_ Any___ metadata_info
+        +Mapped_'User'_ user
+        +Mapped_'MedicalDocument'_ document
+        +Mapped_List_'ReportExtractionItem'__ extractions
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_report_MedicalReport
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_report_MedicalReport
+    class py_backend_app_models_report_ReportExtractionItem ["ReportExtractionItem"] {
+        +Mapped_uuid.UUID_ report_id
+        +Mapped_str_ test_name
+        +Mapped_Optional_MetricTypeEnum__ metric_type
+        +Mapped_float_ detected_value
+        +Mapped_Optional_float__ confirmed_value
+        +Mapped_str_ unit
+        +Mapped_Optional_float__ reference_range_low
+        +Mapped_Optional_float__ reference_range_high
+        +Mapped_FlagStatusEnum_ flag_status
+        +Mapped_bool_ is_confirmed
+        +Mapped_bool_ user_corrected
+        +Mapped_'MedicalReport'_ report
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_report_ReportExtractionItem
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_report_ReportExtractionItem
+    class py_backend_app_models_timeline_TimelineCategoryEnum ["TimelineCategoryEnum"] {
+    }
+    class py_backend_app_models_timeline_TimelineEventTypeEnum ["TimelineEventTypeEnum"] {
+    }
+    class py_backend_app_models_timeline_HealthTimelineEvent ["HealthTimelineEvent"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_TimelineCategoryEnum_ category
+        +Mapped_TimelineEventTypeEnum_ event_type
+        +Mapped_str_ title
+        +Mapped_Optional_str__ summary
+        +Mapped_datetime_ occurred_at
+        +Mapped_Optional_str__ reference_id
+        +Mapped_Optional_str__ reference_type
+        +Mapped_Optional_Dict_str_ Any___ metadata_info
+        +Mapped_bool_ is_pinned
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_timeline_HealthTimelineEvent
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_timeline_HealthTimelineEvent
+    class py_backend_app_models_token_RefreshToken ["RefreshToken"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_str_ token_hash
+        +Mapped_datetime_ expires_at
+        +Mapped_bool_ is_revoked
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_token_RefreshToken
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_token_RefreshToken
+    class py_backend_app_models_user_RoleEnum ["RoleEnum"] {
+    }
+    class py_backend_app_models_user_Role ["Role"] {
+        +Mapped_RoleEnum_ name
+        +Mapped_Optional_str__ description
+        +Mapped_List_'User'__ users
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_user_Role
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_user_Role
+    class py_backend_app_models_user_User ["User"] {
+        +Mapped_str_ email
+        +Mapped_str_ hashed_password
+        +Mapped_bool_ is_active
+        +Mapped_bool_ is_verified
+        +Mapped_List_Role__ roles
+        +Mapped_Optional_'Profile'__ profile
+        +Mapped_Optional_'LifestyleProfile'__ lifestyle
+        +Mapped_Optional_'NotificationPreference'__ notification_preferences
+        +Mapped_Optional_'NutritionTarget'__ nutrition_targets
+        +Mapped_Optional_'UserConsent'__ consent
+        +Mapped_List_'RefreshToken'__ refresh_tokens
+        +Mapped_List_'AuditLog'__ audit_logs
+        +Mapped_List_'AccessAuditLog'__ access_audit_logs
+        +Mapped_List_'HealthMetric'__ metrics
+        +Mapped_List_'Allergy'__ allergies
+        +Mapped_List_'MedicalCondition'__ conditions
+        +Mapped_List_'HealthGoal'__ goals
+        +Mapped_List_'HealthTimelineEvent'__ timeline_events
+        +Mapped_List_'MedicalDocument'__ documents
+        +Mapped_List_'MedicalReport'__ reports
+        +Mapped_List_'Prescription'__ prescriptions
+        +Mapped_List_'Medication'__ medications
+        +Mapped_List_'MedicationLog'__ medication_logs
+        +Mapped_List_'Reminder'__ reminders
+        +Mapped_List_'MealLog'__ meal_logs
+        +Mapped_List_'MealPlan'__ meal_plans
+        +Mapped_List_'GroceryList'__ grocery_lists
+        +Mapped_List_'WorkoutLog'__ workouts
+        +Mapped_List_'DailyActivitySummary'__ daily_activities
+        +Mapped_List_'Habit'__ habits
+        +Mapped_List_'MoodLog'__ mood_logs
+        +Mapped_List_'ChatSession'__ chat_sessions
+        +Mapped_List_'ChatMessage'__ chat_messages
+        +Mapped_List_'PatientAccessGrant'__ patient_grants
+        +Mapped_List_'PatientAccessGrant'__ doctor_grants
+        +Mapped_List_'DoctorConsultation'__ patient_consultations
+        +Mapped_List_'DoctorConsultation'__ doctor_consultations
+        +Mapped_List_'Notification'__ notifications
+        +has_role() bool
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_user_User
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_user_User
+    class py_backend_app_models_wellness_EmotionEnum ["EmotionEnum"] {
+    }
+    class py_backend_app_models_wellness_MoodLog ["MoodLog"] {
+        +Mapped_uuid.UUID_ user_id
+        +Mapped_int_ mood_score
+        +Mapped_EmotionEnum_ primary_emotion
+        +Mapped_Optional_List_str___ tags
+        +Mapped_Optional_str__ journal_text
+        +Mapped_Optional_str__ gratitude_note
+        +Mapped_Optional_int__ sleep_quality
+        +Mapped_date_ logged_date
+        +Mapped_bool_ crisis_flag
+        +Mapped_'User'_ user
+    }
+    py_backend_app_models_base_UUIDMixin <|-- py_backend_app_models_wellness_MoodLog
+    py_backend_app_models_base_TimestampMixin <|-- py_backend_app_models_wellness_MoodLog
+    class py_backend_app_modules_appointments_schemas_AppointmentCreateRequest ["AppointmentCreateRequest"] {
+        +str doctor_name
+        +str specialty
+        +Optional_str_ clinic_or_hospital
+        +Optional_str_ location
+        +date appointment_date
+        +str appointment_time
+        +str purpose
+        +Optional_str_ notes
+        +AppointmentTypeEnum appointment_type
+    }
+    class py_backend_app_modules_appointments_schemas_AppointmentUpdateRequest ["AppointmentUpdateRequest"] {
+        +Optional_str_ doctor_name
+        +Optional_str_ specialty
+        +Optional_str_ clinic_or_hospital
+        +Optional_str_ location
+        +Optional_date_ appointment_date
+        +Optional_str_ appointment_time
+        +Optional_str_ purpose
+        +Optional_str_ notes
+        +Optional_AppointmentStatusEnum_ status
+        +Optional_AppointmentTypeEnum_ appointment_type
+    }
+    class py_backend_app_modules_appointments_schemas_AppointmentResponse ["AppointmentResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +Optional_uuid.UUID_ doctor_id
+        +str doctor_name
+        +str specialty
+        +Optional_str_ clinic_or_hospital
+        +Optional_str_ location
+        +date appointment_date
+        +str appointment_time
+        +str purpose
+        +Optional_str_ notes
+        +AppointmentStatusEnum status
+        +AppointmentTypeEnum appointment_type
+        +datetime created_at
+        +datetime updated_at
+    }
+    class py_backend_app_modules_appointments_service_AppointmentService ["AppointmentService"] {
+        +any db
+        +__init__() void
+        +create_appointment() Appointment
+        +get_user_appointments() List_Appointment_
+        +update_appointment() Appointment
+        +cancel_appointment() Appointment
+    }
+    class py_backend_app_modules_assistant_schemas_CitedSourceItem ["CitedSourceItem"] {
+        +str title
+        +str source
+    }
+    class py_backend_app_modules_assistant_schemas_ChatMessageResponse ["ChatMessageResponse"] {
+        +uuid.UUID id
+        +uuid.UUID session_id
+        +str role
+        +str content
+        +Optional_List_CitedSourceItem__ cited_sources
+        +Optional_str_ disclaimer
+        +bool is_safety_triggered
+        +datetime created_at
+    }
+    class py_backend_app_modules_assistant_schemas_ChatSessionCreateRequest ["ChatSessionCreateRequest"] {
+        +Optional_str_ title
+    }
+    class py_backend_app_modules_assistant_schemas_ChatSessionResponse ["ChatSessionResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str title
+        +bool is_archived
+        +int messages_count
+        +datetime created_at
+        +datetime updated_at
+    }
+    class py_backend_app_modules_assistant_schemas_SendMessageRequest ["SendMessageRequest"] {
+        +str message
+    }
+    class py_backend_app_modules_assistant_schemas_ChatHistoryResponse ["ChatHistoryResponse"] {
+        +uuid.UUID session_id
+        +str title
+        +List_ChatMessageResponse_ messages
+    }
+    class py_backend_app_modules_assistant_service_AssistantService ["AssistantService"] {
+        +any db
+        +__init__() void
+        +create_session() ChatSession
+        +get_user_sessions() List_ChatSessionResponse_
+        +get_session_by_id() ChatSession
+        +build_patient_context() str
+        +send_message() ChatMessageResponse
+        +get_session_history() ChatHistoryResponse
+    }
+    class py_backend_app_modules_audit_schemas_AuditLogResponse ["AuditLogResponse"] {
+        +uuid.UUID id
+        +Optional_uuid.UUID_ user_id
+        +str action
+        +str resource
+        +Optional_str_ resource_id
+        +Optional_str_ ip_address
+        +Optional_str_ user_agent
+        +Optional_Dict_str_ Any__ details
+        +datetime created_at
+    }
+    class py_backend_app_modules_audit_schemas_PatientActivityItem ["PatientActivityItem"] {
+        +uuid.UUID id
+        +str action_label
+        +str description
+        +str resource_type
+        +Optional_str_ ip_address
+        +datetime timestamp
+    }
+    class py_backend_app_modules_audit_schemas_PatientActivitySummaryResponse ["PatientActivitySummaryResponse"] {
+        +uuid.UUID user_id
+        +int total_events
+        +List_PatientActivityItem_ activities
+    }
+    class py_backend_app_modules_audit_schemas_AdminAuditLogListResponse ["AdminAuditLogListResponse"] {
+        +int total_count
+        +int limit
+        +int offset
+        +List_AuditLogResponse_ logs
+    }
+    class py_backend_app_modules_audit_service_AuditService ["AuditService"] {
+        +any db
+        +__init__() void
+        +record_audit_event() AuditLog
+        +get_patient_activity_stream() PatientActivitySummaryResponse
+        +query_admin_audit_logs() AdminAuditLogListResponse
+    }
+    class py_backend_app_modules_auth_schemas_UserRegisterRequest ["UserRegisterRequest"] {
+        +EmailStr email
+        +str password
+        +str first_name
+        +str last_name
+        +Optional_RoleEnum_ role
+    }
+    class py_backend_app_modules_auth_schemas_UserLoginRequest ["UserLoginRequest"] {
+        +EmailStr email
+        +str password
+    }
+    class py_backend_app_modules_auth_schemas_RoleResponse ["RoleResponse"] {
+        +uuid.UUID id
+        +str name
+        +Optional_str_ description
+    }
+    class py_backend_app_modules_auth_schemas_UserResponse ["UserResponse"] {
+        +uuid.UUID id
+        +str email
+        +bool is_active
+        +bool is_verified
+        +List_str_ roles
+        +Optional_str_ first_name
+        +Optional_str_ last_name
+    }
+    class py_backend_app_modules_auth_schemas_TokenResponse ["TokenResponse"] {
+        +str access_token
+        +str refresh_token
+        +str token_type
+        +int expires_in
+        +Optional_UserResponse_ user
+    }
+    class py_backend_app_modules_auth_schemas_RefreshTokenRequest ["RefreshTokenRequest"] {
+        +str refresh_token
+    }
+    class py_backend_app_modules_auth_schemas_MessageResponse ["MessageResponse"] {
+        +str message
+    }
+    class py_backend_app_modules_auth_service_AuthService ["AuthService"] {
+        +any db
+        +__init__() void
+        +get_or_create_role() Role
+        +create_audit_log() AuditLog
+        +register() User
+        +login() Tuple_User_ TokenResponse_
+        +refresh_tokens() TokenResponse
+        +revoke_refresh_token() None
+    }
+    class py_backend_app_modules_dashboard_schemas_UserProfileHeader ["UserProfileHeader"] {
+        +uuid.UUID user_id
+        +str first_name
+        +str last_name
+        +Optional_str_ gender
+        +Optional_str_ blood_group
+    }
+    class py_backend_app_modules_dashboard_schemas_MedicineDoseSummary ["MedicineDoseSummary"] {
+        +uuid.UUID medication_id
+        +str name
+        +str dosage
+        +str timing
+        +str time_slot
+        +bool is_taken
+    }
+    class py_backend_app_modules_dashboard_schemas_TodayMedicineWidget ["TodayMedicineWidget"] {
+        +int total_scheduled
+        +int taken_count
+        +int pending_count
+        +List_MedicineDoseSummary_ doses
+    }
+    class py_backend_app_modules_dashboard_schemas_ReminderSummaryItem ["ReminderSummaryItem"] {
+        +uuid.UUID id
+        +str title
+        +str due_time
+        +str reminder_type
+        +bool is_completed
+    }
+    class py_backend_app_modules_dashboard_schemas_TodayReminderWidget ["TodayReminderWidget"] {
+        +int total_due
+        +int completed_count
+        +List_ReminderSummaryItem_ upcoming_reminders
+    }
+    class py_backend_app_modules_dashboard_schemas_VitalsMetricItem ["VitalsMetricItem"] {
+        +str metric_type
+        +str label
+        +float value
+        +str unit
+        +Optional_str_ status
+    }
+    class py_backend_app_modules_dashboard_schemas_VitalsWidget ["VitalsWidget"] {
+        +Optional_float_ bmi
+        +Optional_str_ bmi_category
+        +List_VitalsMetricItem_ latest_metrics
+    }
+    class py_backend_app_modules_dashboard_schemas_NutritionWidget ["NutritionWidget"] {
+        +float calories_consumed
+        +float calorie_target
+        +float remaining_calories
+        +int water_ml_consumed
+        +int water_ml_target
+        +int meals_logged_count
+    }
+    class py_backend_app_modules_dashboard_schemas_LatestReportWidget ["LatestReportWidget"] {
+        +bool has_reports
+        +Optional_uuid.UUID_ report_id
+        +Optional_str_ report_type
+        +Optional_str_ status
+        +Optional_date_ report_date
+        +Optional_int_ total_parameters_tested
+        +Optional_int_ flagged_count
+    }
+    class py_backend_app_modules_dashboard_schemas_MoodWidget ["MoodWidget"] {
+        +bool is_logged_today
+        +Optional_int_ mood_score
+        +Optional_str_ primary_emotion
+        +Optional_str_ gratitude_note
+    }
+    class py_backend_app_modules_dashboard_schemas_AdherenceWidget ["AdherenceWidget"] {
+        +float adherence_percentage
+        +str tier
+        +int taken_doses_this_month
+        +int total_doses_this_month
+    }
+    class py_backend_app_modules_dashboard_schemas_QuickActionItem ["QuickActionItem"] {
+        +str id
+        +str label
+        +str icon
+        +str route
+    }
+    class py_backend_app_modules_dashboard_schemas_HomeDashboardResponse ["HomeDashboardResponse"] {
+        +str greeting
+        +date current_date
+        +UserProfileHeader profile
+        +TodayMedicineWidget medicines
+        +TodayReminderWidget reminders
+        +VitalsWidget vitals
+        +NutritionWidget nutrition
+        +LatestReportWidget latest_report
+        +MoodWidget mood
+        +AdherenceWidget adherence
+        +List_QuickActionItem_ quick_actions
+    }
+    class py_backend_app_modules_dashboard_service_DashboardService ["DashboardService"] {
+        +any db
+        +any medicine_service
+        +any reminder_service
+        +any nutrition_service
+        +any wellness_service
+        +__init__() void
+        +get_home_dashboard() HomeDashboardResponse
+    }
+    class py_backend_app_modules_doctor_schemas_CreateAccessGrantRequest ["CreateAccessGrantRequest"] {
+        +str doctor_email
+        +AccessScopeEnum access_scope
+        +int duration_hours
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_doctor_schemas_AccessGrantResponse ["AccessGrantResponse"] {
+        +uuid.UUID id
+        +uuid.UUID patient_id
+        +Optional_uuid.UUID_ doctor_id
+        +str access_token
+        +str access_scope
+        +datetime expires_at
+        +str status
+        +Optional_str_ notes
+        +str share_url
+        +datetime created_at
+    }
+    class py_backend_app_modules_doctor_schemas_DoctorConsultationCreateRequest ["DoctorConsultationCreateRequest"] {
+        +str doctor_name
+        +Optional_str_ clinic_name
+        +Optional_date_ consultation_date
+        +str chief_complaint
+        +Optional_str_ clinical_observations
+        +Optional_str_ recommended_actions
+        +Optional_date_ follow_up_date
+    }
+    class py_backend_app_modules_doctor_schemas_DoctorConsultationResponse ["DoctorConsultationResponse"] {
+        +uuid.UUID id
+        +uuid.UUID patient_id
+        +Optional_uuid.UUID_ doctor_id
+        +str doctor_name
+        +Optional_str_ clinic_name
+        +date consultation_date
+        +str chief_complaint
+        +Optional_str_ clinical_observations
+        +Optional_str_ recommended_actions
+        +Optional_date_ follow_up_date
+        +datetime created_at
+    }
+    class py_backend_app_modules_doctor_schemas_SharedMedicationItem ["SharedMedicationItem"] {
+        +str name
+        +str dosage
+        +str timing
+        +str frequency
+        +Optional_str_ instructions
+    }
+    class py_backend_app_modules_doctor_schemas_SharedReportItem ["SharedReportItem"] {
+        +uuid.UUID id
+        +str report_type
+        +str status
+        +datetime created_at
+        +List_Dict_str_ Any__ extractions_summary
+    }
+    class py_backend_app_modules_doctor_schemas_PatientClinicalSummaryResponse ["PatientClinicalSummaryResponse"] {
+        +uuid.UUID patient_id
+        +str full_name
+        +Optional_str_ gender
+        +Optional_str_ blood_group
+        +List_str_ allergies
+        +List_str_ chronic_conditions
+        +List_SharedMedicationItem_ active_medications
+        +Dict_str_ Any_ recent_metrics
+        +List_SharedReportItem_ confirmed_reports
+        +List_Dict_str_ Any__ recent_timeline_events
+        +str access_scope
+        +datetime grant_expires_at
+    }
+    class py_backend_app_modules_doctor_service_DoctorService ["DoctorService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +create_access_grant() AccessGrantResponse
+        +get_patient_grants() List_AccessGrantResponse_
+        +get_doctor_grants() List_AccessGrantResponse_
+        +revoke_access_grant() None
+        +validate_grant() PatientAccessGrant
+        +validate_doctor_grant() PatientAccessGrant
+        +get_patient_clinical_summary() PatientClinicalSummaryResponse
+        -_record_doctor_view() None
+        +create_consultation_note() DoctorConsultation
+        +get_patient_consultations() List_DoctorConsultation_
+    }
+    class py_backend_app_modules_documents_schemas_DocumentResponse ["DocumentResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str category
+        +str status
+        +str title
+        +str original_file_name
+        +int file_size_bytes
+        +str mime_type
+        +str checksum_sha256
+        +datetime uploaded_at
+        +Optional_str_ notes
+        +Optional_Dict_str_ Any__ metadata_info
+    }
+    class py_backend_app_modules_documents_schemas_DocumentUpdateRequest ["DocumentUpdateRequest"] {
+        +Optional_str_ title
+        +Optional_DocumentCategoryEnum_ category
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_documents_schemas_DocumentListResponse ["DocumentListResponse"] {
+        +List_DocumentResponse_ items
+        +int total_count
+    }
+    class py_backend_app_modules_documents_service_DocumentService ["DocumentService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +upload_document() MedicalDocument
+        +get_user_documents() Tuple_List_MedicalDocument__ int_
+        +get_document_metadata() MedicalDocument
+        +get_document_file_path() Tuple_str_ str_ str_
+        +update_document() MedicalDocument
+        +delete_document() None
+    }
+    class py_backend_app_modules_fitness_schemas_WorkoutCreateRequest ["WorkoutCreateRequest"] {
+        +ActivityTypeEnum activity_type
+        +str title
+        +int duration_minutes
+        +float calories_burned
+        +WorkoutIntensityEnum intensity
+        +Optional_float_ distance_km
+        +Optional_int_ heart_rate_avg
+        +Optional_date_ logged_date
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_fitness_schemas_WorkoutResponse ["WorkoutResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str activity_type
+        +str title
+        +int duration_minutes
+        +float calories_burned
+        +str intensity
+        +Optional_float_ distance_km
+        +Optional_int_ heart_rate_avg
+        +date logged_date
+        +Optional_str_ notes
+        +datetime created_at
+    }
+    class py_backend_app_modules_fitness_schemas_DailyActivityLogRequest ["DailyActivityLogRequest"] {
+        +Optional_date_ date
+        +Optional_int_ steps
+        +Optional_int_ active_minutes
+        +Optional_float_ calories_burned
+        +Optional_int_ water_ml
+        +Optional_float_ sleep_hours
+        +Optional_int_ sleep_quality
+        +Optional_int_ stress_level
+    }
+    class py_backend_app_modules_fitness_schemas_DailyActivityResponse ["DailyActivityResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +date date
+        +int steps
+        +int active_minutes
+        +float calories_burned
+        +int water_ml
+        +float sleep_hours
+        +Optional_int_ sleep_quality
+        +Optional_int_ stress_level
+        +datetime created_at
+    }
+    class py_backend_app_modules_fitness_schemas_HabitCreateRequest ["HabitCreateRequest"] {
+        +str title
+        +Optional_str_ description
+        +Optional_str_ category
+        +Optional_str_ frequency
+    }
+    class py_backend_app_modules_fitness_schemas_HabitUpdateRequest ["HabitUpdateRequest"] {
+        +Optional_str_ title
+        +Optional_str_ description
+        +Optional_str_ category
+        +Optional_bool_ is_active
+    }
+    class py_backend_app_modules_fitness_schemas_HabitResponse ["HabitResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str title
+        +Optional_str_ description
+        +str category
+        +str frequency
+        +int current_streak
+        +int longest_streak
+        +bool is_active
+        +bool is_completed_today
+        +datetime created_at
+    }
+    class py_backend_app_modules_fitness_schemas_HabitCheckInRequest ["HabitCheckInRequest"] {
+        +Optional_date_ logged_date
+        +bool is_completed
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_fitness_schemas_HabitCheckInResponse ["HabitCheckInResponse"] {
+        +uuid.UUID habit_id
+        +date logged_date
+        +bool is_completed
+        +int current_streak
+        +int longest_streak
+        +str message
+    }
+    class py_backend_app_modules_fitness_schemas_WeeklyActivityTrendItem ["WeeklyActivityTrendItem"] {
+        +date date
+        +str day_name
+        +int steps
+        +int active_minutes
+        +float calories_burned
+        +float sleep_hours
+        +int water_ml
+        +Optional_int_ stress_level
+    }
+    class py_backend_app_modules_fitness_schemas_FitnessTrendsResponse ["FitnessTrendsResponse"] {
+        +int average_daily_steps
+        +int average_active_minutes
+        +float average_calories_burned
+        +float average_sleep_hours
+        +int average_water_ml
+        +List_WeeklyActivityTrendItem_ trends
+    }
+    class py_backend_app_modules_fitness_service_FitnessService ["FitnessService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +log_workout() WorkoutLog
+        +get_workouts() List_WorkoutLog_
+        +get_or_create_daily_activity() DailyActivitySummary
+        +log_daily_activity() DailyActivitySummary
+        +get_daily_activity() DailyActivitySummary
+        +create_habit() Habit
+        +get_user_habits() List_HabitResponse_
+        +check_in_habit() HabitCheckInResponse
+        +get_fitness_trends() FitnessTrendsResponse
+    }
+    class py_backend_app_modules_health_schemas_HealthStatus ["HealthStatus"] {
+        +str status
+        +str environment
+        +str version
+        +datetime timestamp
+        +str database
+    }
+    class py_backend_app_modules_health_schemas_MetricCreateItem ["MetricCreateItem"] {
+        +MetricTypeEnum metric_type
+        +float value
+        +str unit
+        +Optional_datetime_ recorded_at
+        +MetricSourceEnum source
+        +Optional_str_ notes
+        +Optional_Dict_str_ Any__ metadata_info
+    }
+    class py_backend_app_modules_health_schemas_MetricBatchCreateRequest ["MetricBatchCreateRequest"] {
+        +List_MetricCreateItem_ metrics
+    }
+    class py_backend_app_modules_health_schemas_MetricResponse ["MetricResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str metric_type
+        +float value
+        +str unit
+        +datetime recorded_at
+        +str source
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_health_schemas_MetricTrendPoint ["MetricTrendPoint"] {
+        +datetime timestamp
+        +float value
+        +str unit
+    }
+    class py_backend_app_modules_health_schemas_MetricTrendResponse ["MetricTrendResponse"] {
+        +str metric_type
+        +str unit
+        +Optional_float_ latest_value
+        +Optional_float_ min_value
+        +Optional_float_ max_value
+        +Optional_float_ avg_value
+        +List_MetricTrendPoint_ data_points
+    }
+    class py_backend_app_modules_health_schemas_AllergyCreateRequest ["AllergyCreateRequest"] {
+        +str allergen
+        +Optional_str_ reaction
+        +AllergySeverityEnum severity
+        +bool is_active
+    }
+    class py_backend_app_modules_health_schemas_AllergyResponse ["AllergyResponse"] {
+        +uuid.UUID id
+        +str allergen
+        +Optional_str_ reaction
+        +str severity
+        +bool is_active
+    }
+    class py_backend_app_modules_health_schemas_ConditionCreateRequest ["ConditionCreateRequest"] {
+        +str condition_name
+        +Optional_date_ diagnosed_date
+        +ConditionStatusEnum status
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_health_schemas_ConditionResponse ["ConditionResponse"] {
+        +uuid.UUID id
+        +str condition_name
+        +Optional_date_ diagnosed_date
+        +str status
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_health_schemas_GoalCreateRequest ["GoalCreateRequest"] {
+        +str title
+        +str goal_type
+        +float target_value
+        +Optional_float_ current_value
+        +str unit
+        +Optional_date_ start_date
+        +Optional_date_ target_date
+        +GoalStatusEnum status
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_health_schemas_GoalResponse ["GoalResponse"] {
+        +uuid.UUID id
+        +str title
+        +str goal_type
+        +float target_value
+        +Optional_float_ current_value
+        +str unit
+        +date start_date
+        +Optional_date_ target_date
+        +str status
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_health_schemas_LifestyleUpdateRequest ["LifestyleUpdateRequest"] {
+        +Optional_str_ diet_type
+        +Optional_str_ activity_level
+        +Optional_str_ smoking_status
+        +Optional_str_ alcohol_status
+        +Optional_float_ sleep_target_hours
+        +Optional_float_ water_target_liters
+    }
+    class py_backend_app_modules_health_schemas_LifestyleResponse ["LifestyleResponse"] {
+        +str diet_type
+        +str activity_level
+        +str smoking_status
+        +str alcohol_status
+        +float sleep_target_hours
+        +float water_target_liters
+    }
+    class py_backend_app_modules_health_schemas_UnifiedHealthSummaryResponse ["UnifiedHealthSummaryResponse"] {
+        +Optional_MetricResponse_ bmi
+        +Optional_MetricResponse_ latest_weight
+        +Optional_MetricResponse_ latest_height
+        +Optional_MetricResponse_ latest_bp_systolic
+        +Optional_MetricResponse_ latest_bp_diastolic
+        +Optional_MetricResponse_ latest_blood_glucose
+        +List_AllergyResponse_ active_allergies
+        +List_ConditionResponse_ active_conditions
+        +List_GoalResponse_ active_goals
+        +Optional_LifestyleResponse_ lifestyle
+    }
+    class py_backend_app_modules_health_service_HealthMetricService ["HealthMetricService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +log_metrics() List_HealthMetric_
+        -_calculate_and_record_bmi() Optional_HealthMetric_
+        +get_metrics() List_HealthMetric_
+        +get_metric_trends() MetricTrendResponse
+        +delete_metric() None
+    }
+    class py_backend_app_modules_health_service_HealthProfileService ["HealthProfileService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +create_allergy() Allergy
+        +get_allergies() List_Allergy_
+        +delete_allergy() None
+        +create_condition() MedicalCondition
+        +get_conditions() List_MedicalCondition_
+        +delete_condition() None
+        +create_goal() HealthGoal
+        +get_goals() List_HealthGoal_
+        +delete_goal() None
+        +get_or_create_lifestyle() LifestyleProfile
+        +update_lifestyle() LifestyleProfile
+        +get_unified_summary() UnifiedHealthSummaryResponse
+    }
+    class py_backend_app_modules_medicines_schemas_MedicationScheduleItem ["MedicationScheduleItem"] {
+        +str time_slot
+        +float dosage_quantity
+        +Optional_str_ days_of_week
+    }
+    class py_backend_app_modules_medicines_schemas_ScheduleResponse ["ScheduleResponse"] {
+        +uuid.UUID id
+        +str time_slot
+        +float dosage_quantity
+        +str days_of_week
+    }
+    class py_backend_app_modules_medicines_schemas_PrescriptionCreateRequest ["PrescriptionCreateRequest"] {
+        +Optional_uuid.UUID_ document_id
+        +Optional_str_ doctor_name
+        +Optional_str_ clinic_name
+        +Optional_date_ prescribed_date
+        +Optional_str_ diagnosis_notes
+    }
+    class py_backend_app_modules_medicines_schemas_PrescriptionResponse ["PrescriptionResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +Optional_uuid.UUID_ document_id
+        +Optional_str_ doctor_name
+        +Optional_str_ clinic_name
+        +date prescribed_date
+        +Optional_str_ diagnosis_notes
+        +int medications_count
+        +datetime created_at
+    }
+    class py_backend_app_modules_medicines_schemas_MedicationCreateRequest ["MedicationCreateRequest"] {
+        +Optional_uuid.UUID_ prescription_id
+        +str name
+        +str dosage
+        +MedicationFormEnum form
+        +FrequencyEnum frequency
+        +TimingEnum timing
+        +Optional_str_ instructions
+        +Optional_date_ start_date
+        +Optional_date_ end_date
+        +int current_stock
+        +int refill_threshold
+        +List_MedicationScheduleItem_ schedules
+    }
+    class py_backend_app_modules_medicines_schemas_MedicationUpdateRequest ["MedicationUpdateRequest"] {
+        +Optional_str_ name
+        +Optional_str_ dosage
+        +Optional_MedicationFormEnum_ form
+        +Optional_FrequencyEnum_ frequency
+        +Optional_TimingEnum_ timing
+        +Optional_str_ instructions
+        +Optional_date_ end_date
+        +Optional_int_ current_stock
+        +Optional_int_ refill_threshold
+        +Optional_bool_ is_active
+    }
+    class py_backend_app_modules_medicines_schemas_MedicationResponse ["MedicationResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +Optional_uuid.UUID_ prescription_id
+        +str name
+        +str dosage
+        +str form
+        +str frequency
+        +str timing
+        +Optional_str_ instructions
+        +date start_date
+        +Optional_date_ end_date
+        +int current_stock
+        +int refill_threshold
+        +bool is_active
+        +List_ScheduleResponse_ schedules
+    }
+    class py_backend_app_modules_medicines_schemas_LogDoseRequest ["LogDoseRequest"] {
+        +DoseStatusEnum status
+        +Optional_datetime_ scheduled_at
+        +Optional_datetime_ taken_at
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_medicines_schemas_MedicationLogResponse ["MedicationLogResponse"] {
+        +uuid.UUID id
+        +uuid.UUID medication_id
+        +uuid.UUID user_id
+        +datetime scheduled_at
+        +str status
+        +Optional_datetime_ taken_at
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_medicines_schemas_TodayDoseItem ["TodayDoseItem"] {
+        +uuid.UUID medication_id
+        +str medication_name
+        +str dosage
+        +str timing
+        +str time_slot
+        +str status
+        +Optional_uuid.UUID_ log_id
+    }
+    class py_backend_app_modules_medicines_schemas_TodayMedicationScheduleResponse ["TodayMedicationScheduleResponse"] {
+        +date date
+        +int total_doses
+        +int taken_doses
+        +int pending_doses
+        +List_TodayDoseItem_ doses
+    }
+    class py_backend_app_modules_medicines_schemas_MonthlyAdherenceItem ["MonthlyAdherenceItem"] {
+        +str month_label
+        +int scheduled_count
+        +int taken_count
+        +int missed_count
+        +float adherence_percentage
+    }
+    class py_backend_app_modules_medicines_schemas_AdherenceScoreResponse ["AdherenceScoreResponse"] {
+        +int total_scheduled
+        +int total_taken
+        +int total_missed
+        +float overall_adherence_percentage
+        +str adherence_tier
+        +List_MonthlyAdherenceItem_ monthly_history
+    }
+    class py_backend_app_modules_medicines_schemas_RefillAlertItem ["RefillAlertItem"] {
+        +uuid.UUID medication_id
+        +str medication_name
+        +str dosage
+        +int current_stock
+        +int refill_threshold
+        +Optional_int_ days_supply_remaining
+        +str refill_urgency
+    }
+    class py_backend_app_modules_medicines_schemas_RefillAlertResponse ["RefillAlertResponse"] {
+        +int total_alerts
+        +List_RefillAlertItem_ medications_requiring_refill
+    }
+    class py_backend_app_modules_medicines_service_MedicineService ["MedicineService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +create_prescription() Prescription
+        +get_prescriptions() List_Prescription_
+        +add_medication() Medication
+        +get_medications() List_Medication_
+        +get_medication_by_id() Medication
+        +update_medication() Medication
+        +log_dose() MedicationLog
+        +get_today_schedule() TodayMedicationScheduleResponse
+        +calculate_adherence_score() AdherenceScoreResponse
+        +get_refill_alerts() RefillAlertResponse
+    }
+    class py_backend_app_modules_notifications_schemas_SendNotificationRequest ["SendNotificationRequest"] {
+        +NotificationTypeEnum notification_type
+        +str title
+        +str body
+        +NotificationPriorityEnum priority
+        +Optional_str_ action_url
+        +Optional_str_ reference_id
+        +Optional_str_ reference_type
+    }
+    class py_backend_app_modules_notifications_schemas_NotificationResponse ["NotificationResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str notification_type
+        +str title
+        +str body
+        +bool is_read
+        +Optional_str_ action_url
+        +Optional_str_ reference_id
+        +Optional_str_ reference_type
+        +str priority
+        +Optional_datetime_ read_at
+        +datetime created_at
+    }
+    class py_backend_app_modules_notifications_schemas_NotificationUnreadCountResponse ["NotificationUnreadCountResponse"] {
+        +int unread_count
+    }
+    class py_backend_app_modules_notifications_service_NotificationService ["NotificationService"] {
+        +any db
+        +__init__() void
+        +dispatch_notification() Notification
+        +get_user_notifications() List_Notification_
+        +get_unread_count() int
+        +mark_as_read() Notification
+        +mark_all_as_read() int
+    }
+    class py_backend_app_modules_nutrition_schemas_FoodItemResponse ["FoodItemResponse"] {
+        +uuid.UUID id
+        +str name
+        +float serving_size
+        +str serving_unit
+        +float calories_kcal
+        +float protein_g
+        +float carbs_g
+        +float fat_g
+        +float fiber_g
+        +Optional_str_ category
+        +bool is_custom
+    }
+    class py_backend_app_modules_nutrition_schemas_MealLogItemCreate ["MealLogItemCreate"] {
+        +Optional_uuid.UUID_ food_item_id
+        +str food_name
+        +float serving_quantity
+        +str serving_unit
+        +float calories_kcal
+        +float protein_g
+        +float carbs_g
+        +float fat_g
+    }
+    class py_backend_app_modules_nutrition_schemas_MealLogCreateRequest ["MealLogCreateRequest"] {
+        +MealTypeEnum meal_type
+        +Optional_date_ logged_date
+        +List_MealLogItemCreate_ items
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_nutrition_schemas_MealLogItemResponse ["MealLogItemResponse"] {
+        +uuid.UUID id
+        +str food_name
+        +float serving_quantity
+        +str serving_unit
+        +float calories_kcal
+        +float protein_g
+        +float carbs_g
+        +float fat_g
+    }
+    class py_backend_app_modules_nutrition_schemas_MealLogResponse ["MealLogResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str meal_type
+        +date logged_date
+        +float total_calories
+        +float total_protein
+        +float total_carbs
+        +float total_fat
+        +Optional_str_ notes
+        +List_MealLogItemResponse_ items
+        +datetime created_at
+    }
+    class py_backend_app_modules_nutrition_schemas_DailyNutritionSummaryResponse ["DailyNutritionSummaryResponse"] {
+        +date date
+        +float total_calories
+        +float calorie_target
+        +float remaining_calories
+        +float total_protein
+        +float protein_target
+        +float total_carbs
+        +float carbs_target
+        +float total_fat
+        +float fat_target
+        +int meals_logged_count
+        +List_MealLogResponse_ meals
+    }
+    class py_backend_app_modules_nutrition_schemas_DayTrendItem ["DayTrendItem"] {
+        +date date
+        +str day_name
+        +float calories
+        +float protein_g
+        +float carbs_g
+        +float fat_g
+    }
+    class py_backend_app_modules_nutrition_schemas_WeeklyNutritionTrendResponse ["WeeklyNutritionTrendResponse"] {
+        +float average_daily_calories
+        +float average_protein_g
+        +float average_carbs_g
+        +float average_fat_g
+        +List_DayTrendItem_ history
+    }
+    class py_backend_app_modules_nutrition_schemas_NutritionTargetRequest ["NutritionTargetRequest"] {
+        +float calorie_target_kcal
+        +float protein_target_g
+        +float carbs_target_g
+        +float fat_target_g
+        +float water_target_liters
+    }
+    class py_backend_app_modules_nutrition_schemas_NutritionTargetResponse ["NutritionTargetResponse"] {
+        +uuid.UUID user_id
+        +float calorie_target_kcal
+        +float protein_target_g
+        +float carbs_target_g
+        +float fat_target_g
+        +float water_target_liters
+    }
+    class py_backend_app_modules_nutrition_schemas_GenerateMealPlanRequest ["GenerateMealPlanRequest"] {
+        +str goal
+        +DietTypeEnum diet_type
+        +str cuisine_preference
+        +float target_calories
+    }
+    class py_backend_app_modules_nutrition_schemas_MealPlanResponse ["MealPlanResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str title
+        +str goal
+        +str diet_type
+        +str cuisine_preference
+        +float target_calories
+        +Dict_str_ Any_ plan_data
+        +datetime created_at
+    }
+    class py_backend_app_modules_nutrition_schemas_GroceryItemResponse ["GroceryItemResponse"] {
+        +str name
+        +str category
+        +bool checked
+    }
+    class py_backend_app_modules_nutrition_schemas_GroceryListResponse ["GroceryListResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +Optional_uuid.UUID_ meal_plan_id
+        +str title
+        +List_GroceryItemResponse_ items_data
+        +bool is_completed
+        +datetime created_at
+    }
+    class py_backend_app_modules_nutrition_service_NutritionService ["NutritionService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +seed_initial_foods_if_empty() None
+        +search_foods() List_FoodItem_
+        +log_meal() MealLog
+        +get_or_create_targets() NutritionTarget
+        +update_targets() NutritionTarget
+        +get_daily_summary() DailyNutritionSummaryResponse
+        +get_weekly_trends() WeeklyNutritionTrendResponse
+        +generate_ai_meal_plan() MealPlan
+        +generate_grocery_list_from_plan() GroceryList
+        +get_grocery_lists() List_GroceryList_
+    }
+    class py_backend_app_modules_privacy_schemas_UserConsentUpdateRequest ["UserConsentUpdateRequest"] {
+        +Optional_bool_ allow_ai_analysis
+        +Optional_bool_ allow_anonymized_insights
+        +Optional_bool_ allow_doctor_sharing
+        +Optional_int_ data_retention_days
+    }
+    class py_backend_app_modules_privacy_schemas_UserConsentResponse ["UserConsentResponse"] {
+        +uuid.UUID user_id
+        +bool allow_ai_analysis
+        +bool allow_anonymized_insights
+        +bool allow_doctor_sharing
+        +int data_retention_days
+        +datetime updated_at
+    }
+    class py_backend_app_modules_privacy_schemas_AccessAuditLogResponse ["AccessAuditLogResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +Optional_uuid.UUID_ actor_id
+        +str actor_role
+        +str action
+        +str resource
+        +Optional_str_ ip_address
+        +Optional_str_ user_agent
+        +datetime created_at
+    }
+    class py_backend_app_modules_privacy_schemas_HealthDataExportResponse ["HealthDataExportResponse"] {
+        +uuid.UUID user_id
+        +datetime export_timestamp
+        +str format_version
+        +Optional_Dict_str_ Any__ profile
+        +List_Dict_str_ Any__ health_metrics
+        +List_Dict_str_ Any__ allergies
+        +List_Dict_str_ Any__ conditions
+        +List_Dict_str_ Any__ medications
+        +List_Dict_str_ Any__ nutrition_logs
+        +List_Dict_str_ Any__ workout_logs
+        +List_Dict_str_ Any__ mood_logs
+        +List_Dict_str_ Any__ reports
+        +List_Dict_str_ Any__ timeline_events
+    }
+    class py_backend_app_modules_privacy_schemas_DeleteAccountRequest ["DeleteAccountRequest"] {
+        +str confirmation_password
+        +Optional_str_ reason
+    }
+    class py_backend_app_modules_privacy_service_PrivacyService ["PrivacyService"] {
+        +any db
+        +__init__() void
+        +get_or_create_consent() UserConsent
+        +update_consent() UserConsent
+        +log_access_event() AccessAuditLog
+        +get_access_audit_logs() List_AccessAuditLog_
+        +export_complete_health_data() HealthDataExportResponse
+        +delete_user_account_and_data() None
+    }
+    class py_backend_app_modules_profile_schemas_ProfileCreateUpdateRequest ["ProfileCreateUpdateRequest"] {
+        +str first_name
+        +str last_name
+        +Optional_str_ phone_number
+        +Optional_date_ date_of_birth
+        +GenderEnum gender
+        +BloodGroupEnum blood_group
+        +Optional_str_ emergency_contact_name
+        +Optional_str_ emergency_contact_phone
+    }
+    class py_backend_app_modules_profile_schemas_ProfileResponse ["ProfileResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str first_name
+        +str last_name
+        +Optional_str_ phone_number
+        +Optional_date_ date_of_birth
+        +str gender
+        +str blood_group
+        +Optional_str_ emergency_contact_name
+        +Optional_str_ emergency_contact_phone
+    }
+    class py_backend_app_modules_profile_service_ProfileService ["ProfileService"] {
+        +any db
+        +__init__() void
+        +get_profile_by_user_id() Profile
+        +update_profile() Profile
+    }
+    class py_backend_app_modules_reminders_schemas_ReminderCreateRequest ["ReminderCreateRequest"] {
+        +ReminderTypeEnum reminder_type
+        +str title
+        +Optional_str_ description
+        +RecurrenceTypeEnum recurrence
+        +Optional_date_ due_date
+        +str due_time
+        +Optional_str_ days_of_week
+        +Optional_str_ reference_id
+        +Optional_str_ reference_type
+        +Optional_Dict_str_ Any__ metadata_info
+    }
+    class py_backend_app_modules_reminders_schemas_ReminderUpdateRequest ["ReminderUpdateRequest"] {
+        +Optional_str_ title
+        +Optional_str_ description
+        +Optional_RecurrenceTypeEnum_ recurrence
+        +Optional_date_ due_date
+        +Optional_str_ due_time
+        +Optional_str_ days_of_week
+        +Optional_bool_ is_active
+    }
+    class py_backend_app_modules_reminders_schemas_ReminderResponse ["ReminderResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str reminder_type
+        +str title
+        +Optional_str_ description
+        +str recurrence
+        +Optional_date_ due_date
+        +str due_time
+        +Optional_str_ days_of_week
+        +bool is_active
+        +Optional_str_ reference_id
+        +Optional_str_ reference_type
+        +Optional_Dict_str_ Any__ metadata_info
+        +datetime created_at
+    }
+    class py_backend_app_modules_reminders_schemas_ReminderActionRequest ["ReminderActionRequest"] {
+        +ReminderStatusEnum status
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_reminders_schemas_ReminderLogResponse ["ReminderLogResponse"] {
+        +uuid.UUID id
+        +uuid.UUID reminder_id
+        +uuid.UUID user_id
+        +datetime scheduled_at
+        +str status
+        +Optional_datetime_ completed_at
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_reminders_schemas_DueReminderItem ["DueReminderItem"] {
+        +uuid.UUID reminder_id
+        +str reminder_type
+        +str title
+        +Optional_str_ description
+        +str due_time
+        +str recurrence
+        +str status
+        +Optional_uuid.UUID_ log_id
+    }
+    class py_backend_app_modules_reminders_schemas_TodayUpcomingRemindersResponse ["TodayUpcomingRemindersResponse"] {
+        +date date
+        +int total_due
+        +int completed_count
+        +int pending_count
+        +List_DueReminderItem_ reminders
+    }
+    class py_backend_app_modules_reminders_schemas_NotificationPreferenceUpdateRequest ["NotificationPreferenceUpdateRequest"] {
+        +Optional_bool_ enable_in_app
+        +Optional_bool_ enable_email
+        +Optional_bool_ enable_push
+        +Optional_bool_ medicine_alerts
+        +Optional_bool_ refill_alerts
+        +Optional_bool_ appointment_alerts
+        +Optional_bool_ wellness_nudges
+        +Optional_str_ quiet_hours_start
+        +Optional_str_ quiet_hours_end
+    }
+    class py_backend_app_modules_reminders_schemas_NotificationPreferenceResponse ["NotificationPreferenceResponse"] {
+        +uuid.UUID user_id
+        +bool enable_in_app
+        +bool enable_email
+        +bool enable_push
+        +bool medicine_alerts
+        +bool refill_alerts
+        +bool appointment_alerts
+        +bool wellness_nudges
+        +Optional_str_ quiet_hours_start
+        +Optional_str_ quiet_hours_end
+    }
+    class py_backend_app_modules_reminders_service_ReminderService ["ReminderService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +create_reminder() Reminder
+        +get_user_reminders() List_Reminder_
+        +get_reminder_by_id() Reminder
+        +update_reminder() Reminder
+        +delete_reminder() None
+        +get_today_due_reminders() TodayUpcomingRemindersResponse
+        +action_reminder() ReminderLog
+        +get_or_create_preferences() NotificationPreference
+        +update_preferences() NotificationPreference
+    }
+    class py_backend_app_modules_reports_schemas_ExtractionItemResponse ["ExtractionItemResponse"] {
+        +uuid.UUID id
+        +str test_name
+        +Optional_str_ metric_type
+        +float detected_value
+        +Optional_float_ confirmed_value
+        +str unit
+        +Optional_float_ reference_range_low
+        +Optional_float_ reference_range_high
+        +str flag_status
+        +bool is_confirmed
+        +bool user_corrected
+    }
+    class py_backend_app_modules_reports_schemas_ReportResponse ["ReportResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +uuid.UUID document_id
+        +str report_type
+        +Optional_date_ report_date
+        +Optional_str_ lab_name
+        +str status
+        +Optional_str_ raw_text
+        +Optional_str_ summary_notes
+        +List_ExtractionItemResponse_ extractions
+        +datetime created_at
+    }
+    class py_backend_app_modules_reports_schemas_ConfirmItemPayload ["ConfirmItemPayload"] {
+        +uuid.UUID extraction_id
+        +float confirmed_value
+        +bool is_confirmed
+    }
+    class py_backend_app_modules_reports_schemas_ConfirmReportRequest ["ConfirmReportRequest"] {
+        +Optional_List_ConfirmItemPayload__ confirmed_items
+        +Optional_date_ report_date
+        +Optional_str_ lab_name
+        +Optional_str_ notes
+    }
+    class py_backend_app_modules_reports_schemas_FindingItem ["FindingItem"] {
+        +str test_name
+        +float value
+        +str unit
+        +str flag
+        +str reference_range
+        +str patient_explanation
+    }
+    class py_backend_app_modules_reports_schemas_ReportExplanationResponse ["ReportExplanationResponse"] {
+        +str report_type
+        +bool is_ai_generated
+        +str overview
+        +int total_parameters_tested
+        +int normal_parameters_count
+        +int flagged_parameters_count
+        +List_FindingItem_ findings
+        +str lifestyle_context
+        +List_str_ suggested_questions_for_doctor
+        +str medical_disclaimer
+    }
+    class py_backend_app_modules_reports_schemas_ParameterComparisonItem ["ParameterComparisonItem"] {
+        +str test_name
+        +float current_value
+        +float previous_value
+        +str unit
+        +float delta
+        +float percentage_change
+        +str trend_direction
+        +str current_flag
+        +str previous_flag
+    }
+    class py_backend_app_modules_reports_schemas_HistoricalComparisonResponse ["HistoricalComparisonResponse"] {
+        +uuid.UUID current_report_id
+        +Optional_uuid.UUID_ previous_report_id
+        +str report_type
+        +bool has_previous_report
+        +List_ParameterComparisonItem_ parameters_compared
+    }
+    class py_backend_app_modules_reports_schemas_ParameterHistoryPoint ["ParameterHistoryPoint"] {
+        +uuid.UUID report_id
+        +Optional_date_ report_date
+        +datetime created_at
+        +float value
+        +str unit
+        +str flag_status
+    }
+    class py_backend_app_modules_reports_schemas_ParameterHistoryResponse ["ParameterHistoryResponse"] {
+        +str test_name
+        +str unit
+        +List_ParameterHistoryPoint_ data_points
+    }
+    class py_backend_app_modules_reports_service_OcrService ["OcrService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +process_document_ocr() MedicalReport
+        +get_report_by_id() MedicalReport
+        +confirm_report() MedicalReport
+        +get_report_explanation() ReportExplanationResponse
+        +get_historical_comparison() HistoricalComparisonResponse
+        +get_parameter_history() ParameterHistoryResponse
+        +list_reports() Tuple_List_MedicalReport__ int_
+    }
+    class py_backend_app_modules_snapshot_schemas_NextActionItem ["NextActionItem"] {
+        +str action
+        +str reason
+        +str category
+    }
+    class py_backend_app_modules_snapshot_schemas_HealthSnapshotResponse ["HealthSnapshotResponse"] {
+        +str patient_name
+        +bool is_ai_generated
+        +str overview
+        +List_str_ positive_trends
+        +List_str_ areas_for_attention
+        +str adherence_overview
+        +List_NextActionItem_ suggested_next_actions
+        +str medical_disclaimer
+        +datetime generated_at
+    }
+    class py_backend_app_modules_snapshot_service_SnapshotService ["SnapshotService"] {
+        +any db
+        +any medicine_service
+        +any nutrition_service
+        +any fitness_service
+        +any wellness_service
+        +__init__() void
+        +get_health_snapshot() HealthSnapshotResponse
+    }
+    class py_backend_app_modules_timeline_schemas_TimelineCustomEventRequest ["TimelineCustomEventRequest"] {
+        +TimelineCategoryEnum category
+        +str title
+        +Optional_str_ summary
+        +Optional_datetime_ occurred_at
+        +Optional_Dict_str_ Any__ metadata_info
+    }
+    class py_backend_app_modules_timeline_schemas_PinEventRequest ["PinEventRequest"] {
+        +bool is_pinned
+    }
+    class py_backend_app_modules_timeline_schemas_TimelineEventResponse ["TimelineEventResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +str category
+        +str event_type
+        +str title
+        +Optional_str_ summary
+        +datetime occurred_at
+        +Optional_str_ reference_id
+        +Optional_str_ reference_type
+        +Optional_Dict_str_ Any__ metadata_info
+        +bool is_pinned
+    }
+    class py_backend_app_modules_timeline_schemas_TimelineFeedResponse ["TimelineFeedResponse"] {
+        +List_TimelineEventResponse_ events
+        +int total_count
+        +bool has_more
+    }
+    class py_backend_app_modules_timeline_service_TimelineService ["TimelineService"] {
+        +any db
+        +__init__() void
+        +record_event() HealthTimelineEvent
+        +get_timeline_feed() Tuple_List_HealthTimelineEvent__ int_ bool_
+        +pin_unpin_event() HealthTimelineEvent
+        +create_custom_event() HealthTimelineEvent
+    }
+    class py_backend_app_modules_wellness_schemas_MoodLogCreateRequest ["MoodLogCreateRequest"] {
+        +int mood_score
+        +EmotionEnum primary_emotion
+        +Optional_List_str__ tags
+        +Optional_str_ journal_text
+        +Optional_str_ gratitude_note
+        +Optional_int_ sleep_quality
+        +Optional_date_ logged_date
+    }
+    class py_backend_app_modules_wellness_schemas_CrisisSupportInfo ["CrisisSupportInfo"] {
+        +str support_message
+        +Dict_str_ Any_ helpline_resources
+    }
+    class py_backend_app_modules_wellness_schemas_MoodLogResponse ["MoodLogResponse"] {
+        +uuid.UUID id
+        +uuid.UUID user_id
+        +int mood_score
+        +str primary_emotion
+        +List_str_ tags
+        +Optional_str_ journal_text
+        +Optional_str_ gratitude_note
+        +Optional_int_ sleep_quality
+        +date logged_date
+        +bool crisis_flag
+        +bool is_crisis_detected
+        +Optional_CrisisSupportInfo_ crisis_support
+        +Optional_Dict_str_ Any__ crisis_resources
+        +datetime created_at
+    }
+    class py_backend_app_modules_wellness_schemas_WeeklyMoodTrendItem ["WeeklyMoodTrendItem"] {
+        +date date
+        +str day_name
+        +Optional_int_ mood_score
+        +Optional_str_ primary_emotion
+        +Optional_int_ sleep_quality
+    }
+    class py_backend_app_modules_wellness_schemas_WeeklyMoodTrendsResponse ["WeeklyMoodTrendsResponse"] {
+        +float average_mood_score
+        +str predominant_emotion
+        +int total_entries_this_week
+        +List_WeeklyMoodTrendItem_ trends
+    }
+    class py_backend_app_modules_wellness_service_WellnessService ["WellnessService"] {
+        +any db
+        +any timeline_service
+        +__init__() void
+        +log_mood() MoodLogResponse
+        +get_mood_logs() List_MoodLog_
+        +get_today_mood() Optional_MoodLog_
+        +get_weekly_mood_trends() WeeklyMoodTrendsResponse
+    }
+    class py_backend_app_schemas_common_ApiResponse ["ApiResponse"] {
+        +bool success
+        +str message
+        +Optional_T_ data
+        +Optional_List_str__ errors
+    }
+    class py_backend_app_schemas_common_PaginatedResponse ["PaginatedResponse"] {
+        +List_T_ items
+        +int total
+        +int page
+        +int size
+        +int pages
+    }
+    class py_backend_app_schemas_common_HealthStatus ["HealthStatus"] {
+        +str status
+        +str environment
+        +str version
+        +datetime timestamp
+        +str database
+    }
+    class py_backend_app_services_ocr_service_PageOCR ["PageOCR"] {
+        +int page_number
+        +str text
+        +float confidence
+    }
+    class js_apps_web_src_api_ApiService ["ApiService"] {
+    }
+    py_backend_app_models_appointment_Appointment "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_appointment_Appointment "1" --> "1" py_backend_app_models_user_User : doctor
+    py_backend_app_models_audit_AuditLog "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_chat_ChatSession "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_chat_ChatSession "1" *-- "*" py_backend_app_models_chat_ChatMessage : messages
+    py_backend_app_models_chat_ChatMessage "1" --> "1" py_backend_app_models_chat_ChatSession : session
+    py_backend_app_models_chat_ChatMessage "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_doctor_PatientAccessGrant "1" --> "1" py_backend_app_models_user_User : patient
+    py_backend_app_models_doctor_PatientAccessGrant "1" --> "1" py_backend_app_models_user_User : doctor
+    py_backend_app_models_doctor_DoctorConsultation "1" --> "1" py_backend_app_models_user_User : patient
+    py_backend_app_models_doctor_DoctorConsultation "1" --> "1" py_backend_app_models_user_User : doctor
+    py_backend_app_models_document_MedicalDocument "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_document_MedicalDocument "1" --> "1" py_backend_app_models_report_MedicalReport : report
+    py_backend_app_models_fitness_WorkoutLog "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_fitness_DailyActivitySummary "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_fitness_Habit "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_fitness_Habit "1" *-- "*" py_backend_app_models_fitness_HabitLog : logs
+    py_backend_app_models_fitness_HabitLog "1" --> "1" py_backend_app_models_fitness_Habit : habit
+    py_backend_app_models_health_HealthMetric "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_health_Allergy "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_health_MedicalCondition "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_health_HealthGoal "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_health_LifestyleProfile "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_medicine_Prescription "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_medicine_Prescription "1" *-- "*" py_backend_app_models_medicine_Medication : medications
+    py_backend_app_models_medicine_Medication "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_medicine_Medication "1" --> "1" py_backend_app_models_medicine_Prescription : prescription
+    py_backend_app_models_medicine_Medication "1" *-- "*" py_backend_app_models_medicine_MedicationSchedule : schedules
+    py_backend_app_models_medicine_Medication "1" *-- "*" py_backend_app_models_medicine_MedicationLog : logs
+    py_backend_app_models_medicine_MedicationSchedule "1" --> "1" py_backend_app_models_medicine_Medication : medication
+    py_backend_app_models_medicine_MedicationLog "1" --> "1" py_backend_app_models_medicine_Medication : medication
+    py_backend_app_models_medicine_MedicationLog "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_notification_Notification "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_nutrition_MealLog "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_nutrition_MealLog "1" *-- "*" py_backend_app_models_nutrition_MealLogItem : items
+    py_backend_app_models_nutrition_MealLogItem "1" --> "1" py_backend_app_models_nutrition_MealLog : meal_log
+    py_backend_app_models_nutrition_NutritionTarget "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_nutrition_MealPlan "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_nutrition_MealPlan "1" *-- "*" py_backend_app_models_nutrition_GroceryList : grocery_lists
+    py_backend_app_models_nutrition_GroceryList "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_nutrition_GroceryList "1" --> "1" py_backend_app_models_nutrition_MealPlan : meal_plan
+    py_backend_app_models_privacy_UserConsent "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_privacy_AccessAuditLog "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_profile_Profile "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_reminder_Reminder "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_reminder_Reminder "1" *-- "*" py_backend_app_models_reminder_ReminderLog : logs
+    py_backend_app_models_reminder_ReminderLog "1" --> "1" py_backend_app_models_reminder_Reminder : reminder
+    py_backend_app_models_reminder_NotificationPreference "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_report_MedicalReport "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_report_MedicalReport "1" --> "1" py_backend_app_models_document_MedicalDocument : document
+    py_backend_app_models_report_MedicalReport "1" *-- "*" py_backend_app_models_report_ReportExtractionItem : extractions
+    py_backend_app_models_report_ReportExtractionItem "1" --> "1" py_backend_app_models_report_MedicalReport : report
+    py_backend_app_models_timeline_HealthTimelineEvent "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_token_RefreshToken "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_models_user_Role "1" *-- "*" py_backend_app_models_user_User : users
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_user_Role : roles
+    py_backend_app_models_user_User "1" --> "1" py_backend_app_models_profile_Profile : profile
+    py_backend_app_models_user_User "1" --> "1" py_backend_app_models_health_LifestyleProfile : lifestyle
+    py_backend_app_models_user_User "1" --> "1" py_backend_app_models_reminder_NotificationPreference : notification_preferences
+    py_backend_app_models_user_User "1" --> "1" py_backend_app_models_nutrition_NutritionTarget : nutrition_targets
+    py_backend_app_models_user_User "1" --> "1" py_backend_app_models_privacy_UserConsent : consent
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_token_RefreshToken : refresh_tokens
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_audit_AuditLog : audit_logs
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_privacy_AccessAuditLog : access_audit_logs
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_health_HealthMetric : metrics
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_health_Allergy : allergies
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_health_MedicalCondition : conditions
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_health_HealthGoal : goals
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_timeline_HealthTimelineEvent : timeline_events
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_document_MedicalDocument : documents
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_report_MedicalReport : reports
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_medicine_Prescription : prescriptions
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_medicine_Medication : medications
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_medicine_MedicationLog : medication_logs
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_reminder_Reminder : reminders
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_nutrition_MealLog : meal_logs
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_nutrition_MealPlan : meal_plans
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_nutrition_GroceryList : grocery_lists
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_fitness_WorkoutLog : workouts
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_fitness_DailyActivitySummary : daily_activities
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_fitness_Habit : habits
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_wellness_MoodLog : mood_logs
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_chat_ChatSession : chat_sessions
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_chat_ChatMessage : chat_messages
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_doctor_PatientAccessGrant : patient_grants
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_doctor_PatientAccessGrant : doctor_grants
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_doctor_DoctorConsultation : patient_consultations
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_doctor_DoctorConsultation : doctor_consultations
+    py_backend_app_models_user_User "1" *-- "*" py_backend_app_models_notification_Notification : notifications
+    py_backend_app_models_wellness_MoodLog "1" --> "1" py_backend_app_models_user_User : user
+    py_backend_app_modules_dashboard_service_DashboardService "1" --> "1" py_backend_app_modules_medicines_service_MedicineService : medicine_service
+    py_backend_app_modules_dashboard_service_DashboardService "1" --> "1" py_backend_app_modules_reminders_service_ReminderService : reminder_service
+    py_backend_app_modules_dashboard_service_DashboardService "1" --> "1" py_backend_app_modules_nutrition_service_NutritionService : nutrition_service
+    py_backend_app_modules_dashboard_service_DashboardService "1" --> "1" py_backend_app_modules_wellness_service_WellnessService : wellness_service
+    py_backend_app_modules_doctor_service_DoctorService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
+    py_backend_app_modules_documents_service_DocumentService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
+    py_backend_app_modules_fitness_service_FitnessService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
+    py_backend_app_modules_health_service_HealthMetricService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
+    py_backend_app_modules_health_service_HealthProfileService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
+    py_backend_app_modules_medicines_service_MedicineService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
+    py_backend_app_modules_nutrition_service_NutritionService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
+    py_backend_app_modules_reminders_service_ReminderService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
+    py_backend_app_modules_reports_service_OcrService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
+    py_backend_app_modules_snapshot_service_SnapshotService "1" --> "1" py_backend_app_modules_medicines_service_MedicineService : medicine_service
+    py_backend_app_modules_snapshot_service_SnapshotService "1" --> "1" py_backend_app_modules_nutrition_service_NutritionService : nutrition_service
+    py_backend_app_modules_snapshot_service_SnapshotService "1" --> "1" py_backend_app_modules_fitness_service_FitnessService : fitness_service
+    py_backend_app_modules_snapshot_service_SnapshotService "1" --> "1" py_backend_app_modules_wellness_service_WellnessService : wellness_service
+    py_backend_app_modules_wellness_service_WellnessService "1" --> "1" py_backend_app_modules_timeline_service_TimelineService : timeline_service
