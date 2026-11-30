@@ -1,0 +1,201 @@
+from datetime import date, datetime, time
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, model_validator
+
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
+Email = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")]
+Password = Annotated[str, StringConstraints(min_length=10, max_length=128)]
+Code = Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
+Category = Literal["profile", "labs", "medicines", "vitals", "fitness", "nutrition"]
+MetricName = Literal["steps", "exercise", "sleep", "water", "weight", "systolic", "diastolic", "glucose", "pulse"]
+Diet = Literal["vegetarian", "vegan", "omnivore"]
+Activity = Literal["sedentary", "light", "moderate", "active"]
+
+
+class Input(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class Register(Input):
+    name: Text
+    email: Email
+    password: Password
+    role: Literal["patient", "doctor"] = "patient"
+    registration: Text | None = None
+
+
+class Login(Input):
+    email: Email
+    password: Annotated[str, StringConstraints(max_length=128)]
+    code: str | None = Field(None, max_length=12)
+
+
+class Forgot(Input):
+    email: Email
+
+
+class Reset(Input):
+    token: str = Field(min_length=40, max_length=100)
+    password: Password
+
+
+class TOTP(Input):
+    code: Code
+
+
+class Profile(Input):
+    birth: date | None = None
+    sex: Literal["female", "male", "undisclosed"] = "undisclosed"
+    height: float | None = Field(None, ge=40, le=260)
+    weight: float | None = Field(None, ge=2, le=500)
+    lifestyle: Note = ""
+    health_goals: Note = ""
+    allergies: list[Text] = Field(default_factory=list, max_length=40)
+    activity: Activity = "sedentary"
+    diet: Diet = "omnivore"
+    calories: int | None = Field(None, ge=800, le=8000)
+    timezone: str = Field("Asia/Kolkata", max_length=64)
+    goals: dict[Literal["steps", "exercise", "sleep", "water", "weight"], Annotated[float, Field(gt=0, le=100000)]] = Field(default_factory=dict)
+
+
+class Metric(Input):
+    metric: MetricName
+    value: float = Field(gt=0, le=100000)
+    day: date
+    measured_at: datetime | None = None
+    detail: Note = ""
+
+
+class Medicine(Input):
+    name: Text
+    dose: Text
+    frequency: Text
+    start: date
+    end: date
+    times: list[time] = Field(min_length=1, max_length=12)
+    quantity: int | None = Field(None, ge=0, le=100000)
+    threshold: int = Field(5, ge=0, le=10000)
+    prescription: str | None = Field(None, max_length=32)
+
+    @model_validator(mode="after")
+    def schedule(self):
+        if self.end < self.start or (self.end - self.start).days > 730:
+            raise ValueError("Choose an end date within two years of the start date.")
+        if any(t.tzinfo or t.second or t.microsecond for t in self.times) or len(set(self.times)) != len(self.times):
+            raise ValueError("Choose distinct local reminder times to the minute.")
+        return self
+
+
+class Dose(Input):
+    day: date
+    time: time
+    status: Literal["taken", "skipped", "missed"]
+
+
+class Stock(Input):
+    quantity: int = Field(ge=0, le=100000)
+
+
+class Mood(Input):
+    day: date
+    mood: int = Field(ge=1, le=5)
+    stress: int = Field(ge=1, le=5)
+
+
+class Journal(Input):
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+    tags: list[Text] = Field(default_factory=list, max_length=12)
+    day: date
+
+
+class Food(Input):
+    food: Text
+    grams: float = Field(gt=0, le=5000)
+    meal: Literal["Breakfast", "Lunch", "Dinner", "Snack"]
+    day: date
+
+
+class Lab(Input):
+    name: Text
+    value: float = Field(ge=-1e7, le=1e7)
+    unit: Text
+    low: float | None = None
+    high: float | None = None
+    day: date
+    document: str | None = Field(None, max_length=32)
+
+    @model_validator(mode="after")
+    def bounds(self):
+        if (self.low is None) != (self.high is None) or (self.low is not None and self.low >= self.high):
+            raise ValueError("Enter both printed bounds, with the lower bound first.")
+        return self
+
+
+class Appointment(Input):
+    doctor: str | None = Field(None, max_length=32)
+    external: Text | None = None
+    when: datetime
+    reason: Note = ""
+
+
+class Decision(Input):
+    status: Literal["approved", "declined", "completed", "cancelled"]
+
+
+class Consent(Input):
+    doctor: str = Field(min_length=32, max_length=32)
+    categories: list[Category] = Field(min_length=1, max_length=6)
+    days: int = Field(ge=1, le=90)
+
+
+class ClinicalNote(Input):
+    category: Category
+    record: str = Field(min_length=32, max_length=32)
+    body: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
+
+
+class Drug(Input):
+    name: Text
+    dose: Text
+    frequency: Text
+    duration: Text
+
+
+class Prescription(Input):
+    medicines: list[Drug] = Field(min_length=1, max_length=24)
+    instructions: Note = ""
+    document: str | None = Field(None, max_length=32)
+
+
+class Reminder(Input):
+    title: Text
+    when: datetime
+    category: Literal["checkup", "lab", "vaccination", "wellness", "appointment", "refill", "medicine"]
+
+
+class ReminderAction(Input):
+    action: Literal["snooze", "dismiss"]
+
+
+class Question(Input):
+    question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
+    use_records: bool = False
+
+
+class Knowledge(Input):
+    title: Text
+    publisher: Text
+    url: HttpUrl
+    license: Text
+    summary: Annotated[str, StringConstraints(strip_whitespace=True, min_length=30, max_length=4000)]
+
+
+class Role(Input):
+    role: Literal["patient", "admin"]
+
+
+class DeleteAccount(Input):
+    confirmation: Literal["DELETE MY ACCOUNT"]
+    password: Password

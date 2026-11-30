@@ -1,5 +1,7 @@
 # WellNexa AI
 
+> To run the SQLite demo with patient, doctor, and admin portals, see the [standalone WellNexa setup guide](wellnexa-standalone/README.md).
+
 WellNexa is a health education and personal health management application. It does not diagnose, treat, or prescribe. AI content must be treated as educational and reviewed with a qualified healthcare professional.
 
 ## Architecture

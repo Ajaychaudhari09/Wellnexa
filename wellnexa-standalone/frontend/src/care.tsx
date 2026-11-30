@@ -1,0 +1,225 @@
+import React, { useState } from 'react';
+import { Bell, CalendarDays, ClipboardPlus, Clock3, FileText, HeartHandshake, LockKeyhole, Pill as PillIcon, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
+import { Add, Alert, api, AppointmentRow, Card, Confirm, DialogForm, Field, Empty, Form, Modal, PageHead, Pill, Row, State, day, title, useLoad, when } from './ui';
+
+const categories = [['profile', 'Health profile'], ['labs', 'Lab results'], ['medicines', 'Medicine list'],
+  ['vitals', 'Vital readings'], ['fitness', 'Fitness logs'], ['nutrition', 'Nutrition logs']];
+const placeholder = ['', 'Select a verified doctor'];
+
+export function PrescriptionFields() {
+  const [lines, setLines] = useState(1);
+  return <><div className="prescription-fields">{Array.from({length: lines}, (_, i) => <fieldset key={i}>
+    <legend>Medicine {i + 1}</legend><div className="form-grid">
+      <Field label="Medicine name" name={'name' + i} required maxLength={200}/>
+      <Field label="Dose as written" name={'dose' + i} required maxLength={200}/>
+      <Field label="Frequency" name={'frequency' + i} required maxLength={200}/>
+      <Field label="Duration" name={'duration' + i} required maxLength={200}/>
+    </div></fieldset>)}</div>
+    {lines < 24 && <button type="button" className="button secondary" onClick={() => setLines(lines + 1)}>Add another medicine</button>}
+    <Field label="Additional instructions" name="instructions" area/></>;
+}
+
+export function prescriptionInput(values: any, document?: string) {
+  const medicines = [];
+  for (let i = 0; values['name' + i]; i++) {
+    medicines.push({name: values['name' + i], dose: values['dose' + i], frequency: values['frequency' + i], duration: values['duration' + i]});
+  }
+  return {medicines, instructions: values.instructions || '', ...(document ? {document} : {})};
+}
+
+function dateTime(value: string) { return new Date(value).toISOString(); }
+
+export function PatientCare({ info, change, run, version, initial, reminderOnly = false }: any) {
+  const doctors = useLoad('/doctors', version);
+  const grants = useLoad(reminderOnly ? null : '/grants', version);
+  const access = useLoad(reminderOnly ? null : '/access', version);
+  const [tab, setTab] = useState(initial || 'appointments');
+  const [modal, setModal] = useState('');
+  const [target, setTarget] = useState<any>(null);
+  const [outside, setOutside] = useState(false);
+  const tz = info.profile.timezone;
+  const close = () => setModal('');
+  const opts = [placeholder, ...(doctors.data || []).map((d: any) => [d.id, d.name])];
+  const section = reminderOnly ? 'reminders' : tab;
+  return <>
+    <PageHead title={reminderOnly ? 'Reminders' : 'Care'} description={reminderOnly ? 'Manage reminders for the things you want to stay on top of.' : 'Book appointments, connect with doctors and manage what you share.'}>
+      {section === 'appointments' && <Add onClick={() => { setOutside(false); setModal('book'); }}>Book appointment</Add>}
+      {section === 'sharing' && <Add onClick={() => setModal('share')}>Share records</Add>}
+      {section === 'reminders' && <Add onClick={() => setModal('reminder')}>New reminder</Add>}
+    </PageHead>
+    {!reminderOnly && <div className="tabs" aria-label="Care sections">{[['appointments','Appointments'], ['sharing','Record sharing'], ['reminders','Reminders']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)} aria-pressed={tab === key}>{label}</button>)}</div>}
+    {section === 'appointments' && <div className="grid columns">
+      <Card title="Your appointments" note="Appointment requests are confirmed by your doctor.">
+        {info.appointments.length ? info.appointments.map((item: any) => <AppointmentRow key={item.id} item={item} tz={tz}>
+          {['requested','approved','scheduled'].includes(item.status) && <button className="button small secondary" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button>}
+          {item.status === 'scheduled' && item.when * 1000 < Date.now() && <button className="button small secondary" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Mark complete</button>}
+        </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={() => setModal('book')}>Book a visit</button>}>You don’t have any appointments yet.</Empty>}
+      </Card>
+      <Card title="Verified doctors" note="Available for appointment requests and record sharing.">
+        <State state={doctors}>{(rows: any[]) => rows.length ? rows.map(d => <Row key={d.id} Icon={Stethoscope} title={d.name} note="Registered clinician"><Pill value="verified"/></Row>) : <Empty Icon={Stethoscope}>No verified doctors yet. You can still log an external appointment.</Empty>}</State>
+      </Card>
+    </div>}
+    {section === 'sharing' && <div className="grid columns">
+      <Card title="Sharing permissions" note="Only the categories you select are shared.">
+        <State state={grants}>{(rows: any[]) => rows.length ? rows.map(item => {
+          const status = item.revoked ? 'revoked' : item.expires < Date.now()/1000 ? 'expired' : 'active';
+          return <Row key={item.id} Icon={HeartHandshake} title={item.name} note={title(item.category) + ' · Until ' + when(item.expires, tz)}>
+            <Pill value={status}/>{status === 'active' && <button className="button small secondary" onClick={() => { setTarget(item); setModal('revoke'); }}>Revoke</button>}
+          </Row>;
+        }) : <Empty Icon={LockKeyhole} action={<button className="button secondary" onClick={() => setModal('share')}>Grant access</button>}>Your records are private. No sharing permissions have been granted.</Empty>}</State>
+      </Card>
+      <Card title="Record access history" note="See who viewed or updated information connected to your care.">
+        <State state={access}>{(rows: any[]) => rows.length ? rows.map((item, i) => <Row key={i} Icon={ShieldCheck} title={item.name || 'Former user'} note={title(item.action) + ' · ' + title(item.category) + ' · ' + when(item.time, tz)}/>) : <Empty Icon={ShieldCheck}>No clinician access has been recorded.</Empty>}</State>
+      </Card>
+    </div>}
+    {section === 'reminders' && <Card title="Your reminders" note="Due reminders update automatically while the portal is open.">
+      {info.reminders.length ? info.reminders.map((item: any) => <Row key={item.id} Icon={Bell} title={item.title} note={title(item.category) + ' · ' + when(item.when, tz)}>
+        <Pill value={item.due ? 'Due' : item.snoozed ? 'Snoozed' : 'Upcoming'}/>
+        {item.due && !item.snoozed && <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'snooze'}, 'Snoozed for 15 minutes')}>Snooze 15 min</button>}
+        <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'dismiss'}, 'Reminder dismissed')}>Dismiss</button>
+      </Row>) : <Empty Icon={Bell} action={<button className="button secondary" onClick={() => setModal('reminder')}>Add a reminder</button>}>You’re all caught up.</Empty>}
+    </Card>}
+    {modal === 'book' && <DialogForm title="Book an appointment" close={close} label={outside ? 'Save appointment' : 'Request appointment'} onDone={change}
+      onSave={(values: any) => api('/appointments', 'POST', {doctor: outside ? null : values.doctor, external: outside ? values.external : null, when: dateTime(values.when), reason: values.reason})}>
+      <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform','Verified WellNexa doctor'],['outside','External appointment']]}/>
+      {outside ? <Field label="Clinician or clinic name" name="external" required maxLength={200}/> : <Field label="Doctor" name="doctor" options={opts} required/>}
+      <Field label="Date and time" name="when" type="datetime-local" required hint="Uses your device time zone."/>
+      <Field label="Reason for visit" name="reason" area/>
+    </DialogForm>}
+    {modal === 'share' && <DialogForm title="Share selected records" close={close} label="Grant access" onDone={change}
+      onSave={(_: any, form: FormData) => api('/grants', 'POST', {doctor: form.get('doctor'), categories: form.getAll('category'), days: Number(form.get('days'))})}>
+      <Field label="Verified doctor" name="doctor" options={opts} required/>
+      <fieldset><legend>Allow access to</legend><div className="check-grid">{categories.map(([key,label]) => <label className="check" key={key}><input type="checkbox" name="category" value={key}/>{label}</label>)}</div></fieldset>
+      <Field label="Access duration (days)" type="number" name="days" defaultValue="14" min="1" max="90" required/>
+    </DialogForm>}
+    {modal === 'reminder' && <DialogForm title="New reminder" close={close} label="Create reminder" onDone={change}
+      onSave={(values: any) => api('/health/reminders', 'POST', {...values, when: dateTime(values.when)})}>
+      <Field label="Title" name="title" maxLength={200} required/>
+      <Field label="Category" name="category" options={['checkup','lab','vaccination','wellness','appointment','refill','medicine']}/>
+      <Field label="Date and time" name="when" type="datetime-local" required hint="Uses your device time zone."/>
+    </DialogForm>}
+    {modal === 'cancel' && <Confirm title="Cancel appointment?" close={close} onDone={change} label="Cancel appointment"
+      onSave={() => api('/appointments/' + target.id, 'PATCH', {status:'cancelled'})}>This will mark the appointment as cancelled.</Confirm>}
+    {modal === 'revoke' && <Confirm title="Revoke access?" close={close} onDone={change} label="Revoke access"
+      onSave={() => api('/grants/' + target.id, 'DELETE')}>The doctor will lose access to this record category immediately.</Confirm>}
+  </>;
+}
+
+function sharedSummary(item: any) {
+  switch (item.kind) {
+    case 'profile': return [item.birth && 'DOB ' + day(item.birth), item.height && item.height + ' cm', item.weight && item.weight + ' kg', item.allergies?.length && 'Allergies: ' + item.allergies.join(', '), item.lifestyle, item.health_goals].filter(Boolean).join(' · ');
+    case 'lab': return item.value + ' ' + item.unit + ' · ' + day(item.day) + (item.low !== null ? ' · Printed range ' + item.low + '–' + item.high : '');
+    case 'medicine': return item.dose + ' · ' + item.frequency + ' · ' + day(item.start) + ' to ' + day(item.end);
+    case 'nutrition':
+    case 'food': return item.grams + ' g · ' + item.meal + ' · ' + day(item.day);
+    default: return item.value + ' · ' + day(item.day);
+  }
+}
+
+export function DoctorPortal({ page, go, user, change, run, version }: any) {
+  const professional = useLoad(page === 'profile' ? '/doctor/profile' : null, version);
+  const visits = useLoad(user.verified && (page === 'overview' || page === 'appointments') ? '/appointments' : null, version);
+  const shared = useLoad(user.verified && (page === 'patients' || page === 'overview') ? '/doctor/patients' : null, version);
+  const prescriptions = useLoad(user.verified && page === 'prescriptions' ? '/doctor/prescriptions' : null, version);
+  const [active, setActive] = useState<string | null>(null);
+  const records = useLoad(user.verified && active && page === 'patients' ? '/doctor/patients/' + active : null, version);
+  const [modal, setModal] = useState('');
+  const [target, setTarget] = useState<any>(null);
+  if (page === 'profile') return <><PageHead title="Professional profile" description="Your clinician account and verification status."/><Card title={user.name}>
+    <Row Icon={UserRound} title={user.email} note="Account email"/><Row Icon={ShieldCheck} title="Clinical verification"><Pill value={user.verified ? 'verified' : 'pending'}/></Row>
+    <State state={professional}>{(data: any) => <Row Icon={ClipboardPlus} title="Professional registration" note={data.registration || "No number on file"}/>}</State>
+    <Row Icon={LockKeyhole} title="Authenticator" note="Two-factor authentication is enabled."/>
+  </Card></>;
+  if (!user.verified) return <><PageHead title="Verification pending" description="An administrator will review your professional registration."/>
+    <Card><Empty Icon={ShieldCheck} action={<button className="button secondary" onClick={change}>Refresh status</button>}>Clinical access opens after verification.</Empty></Card></>;
+  return <>
+    {page === 'overview' && <><PageHead title={'Welcome, ' + user.name} description="Review appointment requests and manage patient care."/>
+      <div className="grid columns"><Card title="Appointment requests" action={<button className="button secondary small" onClick={() => go('appointments')}>See appointments</button>}>
+        <State state={visits}>{(items: any[]) => {
+          const requests = items.filter(i => i.status === 'requested');
+          return requests.length ? requests.map(item => <AppointmentRow item={item} role="doctor" key={item.id}/>) : <Empty Icon={CalendarDays}>No appointments awaiting review.</Empty>;
+        }}</State></Card><Card title="Patients sharing records" action={<button className="button secondary small" onClick={() => go('patients')}>Open patients</button>}>
+        <State state={shared}>{(items: any[]) => items.length ? items.map(item => <Row key={item.id} Icon={UserRound} title={item.name} note={item.categories.map(title).join(', ')}/>) :
+          <Empty Icon={UserRound}>Patients appear here when they grant access.</Empty>}</State></Card></div></>}
+    {page === 'appointments' && <><PageHead title="Appointments" description="Approve requests, complete visits and issue prescriptions."/>
+      <Card title="Appointment queue"><State state={visits}>{(items: any[]) => items.length ? items.map(item => <AppointmentRow item={item} role="doctor" key={item.id}>
+        {item.status === 'requested' && <><button className="button primary small" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'approved'}, 'Appointment approved')}>Approve</button>
+          <button className="button secondary small" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'declined'}, 'Appointment declined')}>Decline</button></>}
+        {['approved','completed'].includes(item.status) && <button className="button primary small" onClick={() => { setTarget(item); setModal('prescribe'); }}>Issue prescription</button>}
+        {item.status === 'approved' && <>{item.when * 1000 <= Date.now() && <button className="button secondary small" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Complete</button>}<button className="button secondary small" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button></>}
+      </AppointmentRow>) : <Empty Icon={CalendarDays}>You don’t have any appointments yet.</Empty>}</State></Card></>}
+    {page === 'patients' && <><PageHead title="Shared patients" description="View records patients have explicitly shared with you."/>
+      <div className="grid columns doctor-records"><Card title="Patients">
+        <State state={shared}>{(items: any[]) => items.length ? items.map(item => <Row key={item.id} Icon={UserRound} title={item.name} note={item.categories.map(title).join(', ')}>
+          <button className={'button small ' + (active === item.id ? 'primary' : 'secondary')} onClick={() => setActive(item.id)}>Open records</button></Row>) : <Empty Icon={UserRound}>No patients have shared records yet.</Empty>}</State>
+      </Card><Card title="Shared records">
+        {!active ? <Empty Icon={LockKeyhole}>Select a patient to view available records.</Empty> : <State state={records}>{(record: any) => <>
+          {Object.entries(record).filter(([key]) => key !== 'notes').map(([key,value]: any) => <div key={key} className="subsection">
+            <h3>{categories.find(c => c[0] === key)?.[1] || title(key)}</h3>
+            {value.length ? value.map((item: any) => <Row key={item.id} Icon={FileText} title={item.name || item.metric || item.food || 'Health profile'} note={sharedSummary(item)}>
+              <button className="button secondary small" onClick={() => { setTarget({category: key, record: item.id}); setModal('note'); }}>Add note</button>
+            </Row>) : <p className="muted">No records in this category.</p>}
+          </div>)}
+          {record.notes.length > 0 && <div className="subsection"><h3>Your notes</h3>{record.notes.map((item: any) => <Row Icon={ClipboardPlus} key={item.id} title={title(item.category)} note={item.body}/>)}</div>}
+        </>}</State>}
+      </Card></div></>}
+    {page === 'prescriptions' && <><PageHead title="Issued prescriptions" description="Review the prescriptions you authored through WellNexa."/>
+      <Card title="Prescriptions"><State state={prescriptions}>{(items: any[]) => items.length ? items.map(item => <Row Icon={PillIcon} key={item.id} title={item.medicines.map((d: any) => d.name).join(', ')}
+        note={item.patient_name + " · " + when(item.created) + (item.instructions ? ' · ' + item.instructions : '')}><button className="button secondary small" onClick={() => {setTarget(item);setModal('view');}}>View details</button></Row>) :
+        <Empty Icon={PillIcon} action={<button className="button secondary" onClick={() => go('appointments')}>Open appointments</button>}>You haven’t issued any prescriptions.</Empty>}</State></Card></>}
+    {modal === 'prescribe' && <DialogForm title={'Prescription for ' + target.patient_name} close={() => setModal('')} label="Issue prescription" onDone={change}
+      onSave={(values: any) => api('/appointments/' + target.id + '/prescriptions', 'POST', prescriptionInput(values))}>
+      <PrescriptionFields/>
+    </DialogForm>}
+    {modal === 'note' && <DialogForm title="Add a clinical note" close={() => setModal('')} label="Share note with patient" onDone={change}
+      onSave={(values: any) => api('/doctor/patients/' + active + '/notes', 'POST', {...target, ...values})}>
+      <Field label="Clinical note" name="body" area required/>
+    </DialogForm>}
+    {modal === 'cancel' && <Confirm title="Cancel this visit?" label="Cancel appointment" close={() => setModal('')} onDone={change}
+      onSave={() => api('/appointments/' + target.id, 'PATCH', {status:'cancelled'})}>The patient will see the updated status in their portal.</Confirm>}
+    {modal === 'view' && <Modal title="Issued prescription" close={() => setModal('')}>
+      {target.medicines.map((m: any, i: number) => <Row key={i} Icon={PillIcon} title={m.name} note={[m.dose,m.frequency,m.duration].join(' · ')}/>)}
+      {target.instructions && <p>{target.instructions}</p>}
+    </Modal>}
+  </>;
+}
+
+export function AdminPortal({ page, change, run, version }: any) {
+  const users = useLoad(page === 'verifications' || page === 'users' ? '/admin/users' : null, version);
+  const audit = useLoad(page === 'audit' ? '/admin/audit' : null, version);
+  const knowledge = useLoad(page === 'knowledge' ? '/admin/knowledge' : null, version);
+  const [modal, setModal] = useState('');
+  const [target, setTarget] = useState<any>(null);
+  const heading: any = {verifications:['Doctor verifications','Review registration credentials before granting clinical access.'],
+    users:['User management','Manage eligible account roles and review verification status.'],
+    audit:['Audit log','Review system activity without reading patient health content.'],
+    knowledge:['Knowledge sources','Curate the reviewed material used by the health assistant.']};
+  return <><PageHead title={heading[page][0]} description={heading[page][1]}>{page === 'knowledge' && <Add onClick={() => setModal('source')}>Add source</Add>}</PageHead>
+    {['users','verifications'].includes(page) && <Card title={page === 'verifications' ? 'Verification queue' : 'Accounts'}>
+      <State state={users}>{(items: any[]) => {
+        const shown = page === 'verifications' ? items.filter(item => item.role === 'doctor' && !item.verified) : items;
+        return shown.length ? shown.map(item => <Row key={item.id} Icon={UserRound} title={item.name} note={item.email + (item.registration ? ' · ' + item.registration : '')}>
+          <Pill value={item.role === 'doctor' ? (item.verified ? 'verified' : 'pending') : item.role}/>
+          {item.role === 'doctor' && !item.verified && <button className="button primary small" onClick={() => { setTarget(item); setModal('approve'); }}>Verify doctor</button>}
+          {page === 'users' && item.role !== 'doctor' && <button className="button secondary small" onClick={() => { setTarget(item); setModal('role'); }}>Change role</button>}
+        </Row>) : <Empty Icon={ShieldCheck}>There are no pending registrations.</Empty>;
+      }}</State></Card>}
+    {page === 'audit' && <Card title="Recent activity"><State state={audit}>{(items: any[]) => items.length ? items.map(item => <Row key={item.id} Icon={Clock3}
+      title={title(item.action) + ' · ' + title(item.category)} note={when(item.time) + ' · Actor ' + (item.actor || 'anonymous') + (item.subject && item.subject !== item.actor ? ' · Subject ' + item.subject : '')}/>) :
+      <Empty Icon={Clock3}>No activity recorded yet.</Empty>}</State></Card>}
+    {page === 'knowledge' && <Card title="Reviewed sources"><State state={knowledge}>{(items: any[]) => items.length ? items.map(item => <Row key={item.id} Icon={FileText}
+      title={<a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>} note={item.publisher + ' · Approved by ' + item.approver}>
+      <button className="button secondary small" onClick={() => {setTarget(item);setModal('remove');}}>Remove</button></Row>) : <Empty Icon={FileText}>No sources have been added.</Empty>}</State></Card>}
+    {modal === 'source' && <DialogForm title="Add reviewed source" label="Approve source" close={() => setModal('')} onDone={change} onSave={(values: any) => api('/admin/knowledge','POST',values)}>
+      <Field label="Title" name="title" required maxLength={200}/><Field label="Publisher" name="publisher" required maxLength={200}/>
+      <Field label="Source URL" name="url" type="url" required/><Field label="Licence or permission" name="license" required maxLength={200}/>
+      <Field label="Reviewed summary" name="summary" area minLength={30} required/><p className="muted">Use a reputable public health source, and confirm this summary accurately reflects it.</p>
+    </DialogForm>}
+    {modal === 'approve' && <Confirm title={'Verify ' + target.name + '?'} label="Verify doctor" close={() => setModal('')} onDone={change}
+      onSave={() => api('/admin/users/' + target.id + '/approve','POST')}>Confirm that you checked the clinician’s registration with the relevant authority.</Confirm>}
+    {modal === 'role' && <DialogForm title={'Change role for ' + target.name} label="Change role" close={() => setModal('')} onDone={change}
+      onSave={(values: any) => api('/admin/users/' + target.id + '/role','PATCH',values)}><Field label="Role" name="role" options={['patient','admin']} defaultValue={target.role}/></DialogForm>}
+    {modal === 'remove' && <Confirm title="Remove knowledge source?" label="Remove source" close={() => setModal('')} onDone={change}
+      onSave={() => api('/admin/knowledge/' + target.id,'DELETE')}>The assistant will no longer retrieve this source for new questions.</Confirm>}
+  </>;
+}
