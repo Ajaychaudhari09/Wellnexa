@@ -1,91 +1,71 @@
-# WellNexa AI
+# WellNexa
 
-> To run the SQLite demo with patient, doctor, and admin portals, see the [standalone WellNexa setup guide](wellnexa-standalone/README.md).
+WellNexa is a responsive healthcare capstone with patient, doctor and administrator portals. This bundle includes the application, synthetic fixtures, dependency locks, test suite and design notes.
 
-WellNexa is a health education and personal health management application. It does not diagnose, treat, or prescribe. AI content must be treated as educational and reviewed with a qualified healthcare professional.
+## Start the synthetic demo
 
-## Architecture
+Install Docker, then run this from the extracted project directory.
 
-- Next.js 14 App Router frontend (`frontend`)
-- FastAPI API (`backend/app`)
-- PostgreSQL 16 with pgvector, SQLAlchemy, and Alembic
-- Separate asyncio worker process (`python -m app.worker`)
-- Tesseract OCR and Poppler PDF rendering in the backend image
-- OpenAI SDK for configured AI calls; SMTP through Python `smtplib`
-
-## Prerequisites
-
-Install Docker Desktop with Compose and ensure `docker` is on PATH for the PostgreSQL stack. Configure an OpenAI API key and SMTP credentials for provider features. The local API can also use an `aiosqlite` URL for development, but production configuration is PostgreSQL. Docker was unavailable during this verification; the configured local SQLite database and API health check were reachable.
-
-## First startup
-
-1. Copy `.env.example` to `.env`.
-2. Replace every `CHANGE_ME` value. Use strong random values for `SECRET_KEY`, the database password, and `ENCRYPTION_KEY`. Generate the encryption key with:
-
-   ```powershell
-   python -c "import base64,secrets; print(base64.b64encode(secrets.token_bytes(32)).decode())"
-   ```
-
-3. Set a valid `OPENAI_API_KEY`, `LLM_MODEL`, and `EMBEDDING_MODEL`. SMTP settings accept either `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_SECURE`, `EMAIL_USER`, `EMAIL_PASS`, `EMAIL_FROM_NAME`, `EMAIL_FROM_ADDRESS`, `SUPPORT_EMAIL` or their `SMTP_*` aliases. For Gmail on port 587, use `EMAIL_SECURE=false`; the client still upgrades with STARTTLS before authentication. Keep the app password in your local ignored `.env` file and rotate it if it has been shared.
-4. Start the four services:
-
-   ```powershell
-   docker compose up --build
-   ```
-
-The API service runs `alembic upgrade head` before Uvicorn starts. PostgreSQL data persists in the `postgres_data` volume; uploads are stored under `storage/uploads`. The API liveness check is `http://localhost:8000/health`; its database health check is `http://localhost:8000/api/v1/health`. The public landing page is `http://localhost:3000`; sign-in and registration are at `/login` and `/register`. API docs are at `http://localhost:8000/docs`.
-
-Compose starts a real OpenAI client configuration; AI-dependent operations fail with a provider error if the key or model access is invalid. SMTP delivery similarly requires a reachable configured server. The app does not silently substitute fake provider responses.
-
-## Local development
-
-With PostgreSQL running and `.env` configured, in one terminal:
-
-```powershell
-cd backend
-python -m pip install -r requirements.txt
-alembic upgrade head
-uvicorn app.main:app --reload --port 8000
+```sh
+docker compose up --build
 ```
 
-In another terminal:
+Open **http://localhost:3000**. Select **Patient demo**, **Doctor demo** or **Admin demo**. The account menu switches between synthetic roles. The Compose setup binds to your machine’s loopback address and persists demo changes in a named volume.
 
-```powershell
-cd backend
-python -m app.worker
-```
+### Run from source
 
-And for the frontend:
+Use Python 3.11–3.13, Node.js 22.12+ or 24, and Tesseract 5 with English language data. Install IANA time-zone data on platforms where Python does not have it. The commands below build the frontend from source.
 
-```powershell
-cd frontend
-npm ci
-npm run dev
-```
-
-## Database and data
-
-Migrations live in `backend/alembic/versions`. To apply them manually, run `alembic upgrade head` from `backend`. There is no automatic demo patient seed during API startup. The existing `app.db.seed_demo_data` script contains synthetic health data and should only be used in an isolated development database.
-
-## Tests
-
-Backend unit/API suite (dependencies include the test client and SQLite driver):
-
-```powershell
-cd backend
-pytest -q
-```
-
-Frontend production build:
-
-```powershell
-cd frontend
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.lock
 npm ci
 npm run build
+WELLNEXA_DEMO=1 WELLNEXA_STATE=.state/demo PORT=3000 npm run dev
 ```
 
-Playwright E2E is available with `npm run test:e2e` after installing browsers and starting the API and web app. Backend tests use in-memory SQLite; SMTP tests mock the transport and do not send email. These checks do not prove PostgreSQL, real SMTP delivery, scanned-document OCR accuracy, or external LLM integration. See `FEATURE_STATUS.md` for tested behavior and gaps.
+For Windows PowerShell, activate with `.\.venv\Scripts\Activate.ps1`, set `$env:WELLNEXA_DEMO='1'`, `$env:WELLNEXA_STATE='.state/demo'` and `$env:PORT='3000'`, then run `npm run dev`. Without Node.js after the assets have been built, run `python -m uvicorn backend.main:app --host 127.0.0.1 --port 3000 --no-access-log`.
 
-## Known implementation limits
+## Walk through the portals
 
-The repository has feature modules and API routes beyond the current Next.js screens, but the full pasted 16-step acceptance suite is not complete. In particular, account email verification/reset, complete private-data encryption, provider-backed RAG citations, OCR background processing, reminder delivery guarantees, food-data ingestion, and comprehensive feature UI/tests require further work. Review `FEATURE_STATUS.md`; do not treat previously marked features as proven by real service tests.
+1. In the patient portal, open **Care → Book appointment** and choose the verified sample clinician.
+2. Switch to the doctor demo. Open **Appointments**, approve the request, and use **Issue prescription** with synthetic medicine details.
+3. Switch back to the patient. Open **Medicines → Prescriptions** and select **View**. Select **Create schedule** for one item to copy the recorded directions into the patient’s medicine tracker.
+4. Open **Care → Record sharing** to grant or revoke selected categories. The doctor sees those categories under **Shared patients** and can add notes to individual shared records.
+5. Upload `synthetic/sample-lab.pdf` in **Health records** to try OCR review. Confirm candidates individually. Review result details to see reference information and trends.
+6. Try nutrition and groceries, fitness logs and goals, wellness check-ins and journal, preventive indicators, reminders and the cited health assistant. The admin console handles verification, roles, reviewed sources and metadata audits.
+
+## Optional local language model
+
+The cited assistant works offline with deterministic retrieval. To let a local model rank the public sources retrieved for an education question, start Ollama on `127.0.0.1:11434`, pull a model and set `WELLNEXA_OLLAMA_MODEL` to its installed name before launching WellNexa. Responses still quote only approved summaries. Record-enabled questions remain in the deterministic service. Connection failures fall back to the offline provider.
+
+## Accounts and deployment
+
+Use a fresh state directory with demo disabled for real account testing. Register a patient or doctor through the UI. Before the first start, export `WELLNEXA_ADMIN_EMAIL` and `WELLNEXA_ADMIN_PASSWORD` to create an administrator. Both clinical and administrator accounts finish TOTP enrollment before accessing their portals. Administrators must verify a doctor’s registration against an authoritative registry before approving the doctor.
+
+Local state includes the SQLite database and two auto-generated keys. Keep the state outside the web root. Use separate storage and credentials for each environment. Demo access is an explicit synthetic-data mode. Never enter real health information into that instance.
+
+Production configuration requires an HTTPS URL and SMTP, separate 32-byte base64 JWT and data keys, and a reverse proxy that terminates TLS and preserves the configured Host. Use independent secret storage, isolated OCR execution, verified encrypted backups and restore drills before production evaluation. The development reset link is printed on the local backend console. With an SMTP host configured, the app uses SMTPS and keeps reset links out of the console.
+
+### Back up and restore SQLite
+
+Generate a separate 32-byte base64 key and set `WELLNEXA_BACKUP_KEY` in a trusted operator environment. The commands create new files and refuse to overwrite an existing one.
+
+```sh
+python -m backend.backup backup .state/wellnexa.db wellnexa-backup.sealed
+python -m backend.backup restore wellnexa-backup.sealed restore-test/wellnexa.db
+```
+
+Create the restore directory first. Recover the original field-encryption keys through independent secret storage, then point a separate WellNexa instance at the recovered database. Backup retention and periodic recovery drills are deployment responsibilities.
+
+## Checks
+
+```sh
+python -m pytest -q --cov=backend --cov-report=term
+npm run typecheck
+npm run build
+npm audit
+```
+
+See `docs/DESIGN.md` for implementation decisions and `docs/REQUIREMENTS.md` for the feature map and remaining deployment and validation work.

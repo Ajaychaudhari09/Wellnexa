@@ -1,1 +1,0 @@
-"""WellNexa Backend Test Suite."""

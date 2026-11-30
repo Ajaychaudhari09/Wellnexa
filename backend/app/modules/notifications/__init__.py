@@ -1,1 +1,0 @@
-"""Notification Infrastructure domain module."""
