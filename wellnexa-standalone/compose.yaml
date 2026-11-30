@@ -1,0 +1,18 @@
+services:
+  wellnexa:
+    build: .
+    ports:
+      - "127.0.0.1:3000:8000"
+    environment:
+      WELLNEXA_DEMO: "1"
+    volumes:
+      - wellnexa_state:/var/lib/wellnexa
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777,size=128m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+volumes:
+  wellnexa_state:

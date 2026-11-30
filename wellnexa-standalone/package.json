@@ -1,0 +1,22 @@
+{
+  "name": "wellnexa",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node scripts.mjs",
+    "build": "vite build frontend",
+    "test": "python -m pytest -q",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "lucide-react": "0.577.0",
+    "react": "19.2.7",
+    "react-dom": "19.2.7"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2",
+    "vite": "8.4.0"
+  }
+}

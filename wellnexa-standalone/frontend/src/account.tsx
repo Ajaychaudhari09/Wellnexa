@@ -1,0 +1,130 @@
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, ClipboardList, Download, HeartPulse, LockKeyhole, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
+import { Alert, api, Brand, Card, DialogForm, Field, Form, list, Modal, number, PageHead, Row, title } from './ui';
+
+export function Auth({ setUser, demo, source, mode: initial }: any) {
+  const [mode, setMode] = useState(initial || 'login');
+  const [role, setRole] = useState('patient');
+  const [needsCode, setNeedsCode] = useState(false);
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const token = window.location.hash.startsWith('#reset=') ? window.location.hash.slice(7) : '';
+  const view = token ? 'reset' : mode;
+  const specs: any = {login:['Welcome back','Sign in to your WellNexa workspace.','Sign in'], register:['Create your account','Choose the workspace that fits your role.','Create account'],
+    forgot:['Reset your password','Enter your email to request a password reset link.','Send reset link'], reset:['Choose a new password','Use a new password of at least 10 characters.','Reset password']};
+  const [heading, description, label] = specs[view];
+  function go(next: string) {
+    setMessage('');setNeedsCode(false);setMode(next);
+    if (window.location.hash.startsWith('#reset=')) history.replaceState(null,'',window.location.pathname);
+  }
+  async function submit(v: any) {
+    if (view === 'forgot') { const result = await api('/auth/forgot','POST',{email:v.email});setMessage(result.message);return; }
+    if (view === 'reset') { await api('/auth/reset','POST',{token,password:v.password});go('login');setMessage('Password updated. Sign in with your new password.');return; }
+    if (view === 'register') {
+      setUser(await api('/auth/register','POST',{...v,role,registration:role === 'doctor' ? v.registration : null}));return;
+    }
+    try {setUser(await api('/auth/login','POST',v));}
+    catch (e: any) {if (e.mfa) setNeedsCode(true);throw e;}
+  }
+  async function demoLogin(r: string) {
+    setMessage('');setBusy(true);
+    try {setUser(await api('/demo/' + r,'POST'));} catch (e) {setMessage((e as Error).message);} finally {setBusy(false);}
+  }
+  return <main className="auth-page">
+    <section className="auth-visual"><Brand/><div className="auth-hero">
+      <span className="hero-icon"><HeartPulse size={24}/></span><h1>Your health, in one place.</h1>
+      <p>Keep appointments, prescriptions and everyday wellness connected.</p>
+      <div className="auth-art" aria-hidden="true"><div className="orbit o1"/><div className="orbit o2"/><div className="orbit o3"/><span className="orb"><HeartPulse size={74} strokeWidth={1.5}/></span><span className="orbit-dot dot1"/><span className="orbit-dot dot2"/><span className="orbit-plus a">+</span></div>
+    </div><p className="auth-foot"><ShieldCheck size={17}/>A private workspace for your health records.</p></section>
+    <section className="auth-main"><div className="auth-inner"><div className="auth-mobile-brand"><Brand/></div>
+      <h2>{heading}</h2><p className="muted">{description}</p>
+      {message && <Alert>{message}</Alert>}
+      <Form key={view} onSave={submit} label={label}>
+        {view === 'register' && <><div className="role-select" aria-label="Account role">{[['patient','Patient',UserRound],['doctor','Doctor',Stethoscope]].map(([key,text,Icon]: any) => <button type="button" key={key}
+          className={key===role ? 'chosen' : ''} aria-pressed={key===role} onClick={() => setRole(key)}><Icon size={19}/>{text}</button>)}</div>
+          <Field label="Full name" name="name" autoComplete="name" maxLength={200} required/></>}
+        {view !== 'reset' && <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={254} required/>}
+        {view !== 'forgot' && <Field label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
+          autoComplete={view==='login'?'current-password':'new-password'} required hint={view==='register'?'At least 10 characters. Choose a unique password.':undefined}/>}
+        {view==='register' && role==='doctor' && <Field label="Professional registration number" name="registration" required maxLength={200}/>}
+        {needsCode && view==='login' && <Field label="Authenticator code" name="code" autoComplete="one-time-code" pattern="[0-9]{6}" inputMode="numeric" required/>}
+        {view === 'login' && <button type="button" className="text-button" onClick={() => go('forgot')}>Forgot password?</button>}
+      </Form>
+      {view === 'login' ? <p className="auth-switch">New to WellNexa? <button className="text-button" onClick={() => go('register')}>Create an account</button></p> :
+        <button className="text-button auth-switch" onClick={() => go('login')}><ArrowLeft size={16}/>Back to sign in</button>}
+      {demo && view === 'login' && <div className="demo-options"><span>Explore with synthetic records</span><div className="action-row">
+        <button disabled={busy} className="button secondary" onClick={() => demoLogin('patient')}>Patient demo</button>
+        <button disabled={busy} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button>
+        <button disabled={busy} className="button secondary" onClick={() => demoLogin('admin')}>Admin demo</button>
+      </div>{source && <a href="/api/demo/source" download>Download project ZIP</a>}</div>}
+    </div></section>
+  </main>;
+}
+
+export function Mfa({ setUser, close }: any) {
+  const [secret, setSecret] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function setup() {
+    setBusy(true);
+    try {setSecret((await api('/auth/totp/setup','POST')).secret);}
+    catch (e) {setError((e as Error).message);}
+    finally {setBusy(false);}
+  }
+  return <div className="mfa-flow"><p className="muted">Add WellNexa to your authenticator app using the setup key, then enter its six-digit code.</p>
+    {error && <Alert danger>{error}</Alert>}
+    {!secret ? <button className="button primary" onClick={setup} disabled={busy}><LockKeyhole size={17}/>Generate setup key</button> : <>
+      <div className="secret"><strong>Setup key</strong><code>{secret}</code></div>
+      <Form label="Enable authenticator" onSave={async (v: any) => {setUser(await api('/auth/totp/confirm','POST',v));close?.();}}>
+        <Field label="Authenticator code" name="code" pattern="[0-9]{6}" inputMode="numeric" autoComplete="one-time-code" required/>
+      </Form>
+    </>}
+  </div>;
+}
+
+export function PatientSettings({ info, user, setUser, change, signedOut }: any) {
+  const [tab, setTab] = useState('profile');
+  const [modal, setModal] = useState('');
+  const p = info.profile;
+  const close = () => setModal('');
+  const deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  return <><PageHead title="Settings" description="Manage your health profile, security and account data."/>
+    <div className="tabs">{[['profile','Health profile'],['security','Security'],['data','Data & privacy']].map(([key,label]) => <button key={key} className={key===tab ? 'selected' : ''} aria-pressed={key===tab} onClick={() => setTab(key)}>{label}</button>)}</div>
+    {tab === 'profile' && <div className="grid columns"><Card title="Personal information" action={<button className="button primary small" onClick={() => setModal('profile')}>Edit health profile</button>}>
+      <Row Icon={UserRound} title={user.name} note={user.email}/>
+      <Row Icon={ClipboardList} title="Recorded allergies" note={p.allergies?.length ? p.allergies.join(', ') : 'No allergies recorded'}/>
+      <Row Icon={ClipboardList} title="Health goals" note={p.health_goals || 'No goals recorded'}/>
+    </Card><Card title="Health measurements">
+      <Row title="Height" note={p.height ? p.height + ' cm' : 'Not entered'}/>
+      <Row title="Weight" note={p.weight ? p.weight + ' kg' : 'Not entered'}/>
+      <Row title="BMI" note={info.indicators.bmi === null ? 'Available for adult profiles with height and weight' : info.indicators.bmi + ' · ' + info.indicators.bmi_category}/>
+      <Row title="Schedule time zone" note={p.timezone || 'Asia/Kolkata'}/>
+    </Card></div>}
+    {tab === 'security' && <Card title="Two-factor authentication">
+      <Row Icon={ShieldCheck} title={user.mfa ? 'Authenticator enabled' : 'Add an authenticator'} note="Use a time-based code in addition to your password.">
+        {!user.mfa && <button className="button primary small" onClick={() => setModal('mfa')}>Set up authenticator</button>}</Row>
+    </Card>}
+    {tab === 'data' && <div className="grid columns"><Card title="Export your data" note="Download the health data held in your account. JSON includes the original files.">
+      <div className="action-row top-gap"><a className="button secondary" href="/api/account/export/json" download><Download size={17}/>Export JSON</a><a className="button secondary" href="/api/account/export/pdf" download><Download size={17}/>Export PDF</a></div>
+    </Card><Card title="Delete your account" note="This permanently removes your account and associated health records."><button className="button danger-btn top-gap" onClick={() => setModal('delete')}>Delete account</button></Card></div>}
+    {modal === 'profile' && <DialogForm title="Edit health profile" close={close} onDone={change} onSave={(v: any) => api('/health/profile','PUT',{
+      ...v,birth:v.birth || null,height:number(v.height),weight:number(v.weight),allergies:list(v.allergies),diet:p.diet || 'omnivore',
+      activity:p.activity || 'sedentary',calories:p.calories ?? null,goals:p.goals || {}
+    })}>
+      <div className="form-grid"><Field label="Date of birth" name="birth" type="date" max={info.today} defaultValue={p.birth || ''}/>
+      <Field label="Sex for calorie estimate" name="sex" options={ [['undisclosed','Prefer not to say'],'female','male']} defaultValue={p.sex || 'undisclosed'}/>
+      <Field label="Height (cm)" name="height" type="number" min="40" max="260" step=".1" defaultValue={p.height ?? ''}/>
+      <Field label="Weight (kg)" name="weight" type="number" min="2" max="500" step=".1" defaultValue={p.weight ?? ''}/></div>
+      <Field label="Allergies" name="allergies" defaultValue={p.allergies?.join(', ') || ''} hint="Separate items with commas."/>
+      <Field label="Lifestyle notes" name="lifestyle" area defaultValue={p.lifestyle || ''}/>
+      <Field label="Health goals" name="health_goals" area defaultValue={p.health_goals || ''}/>
+      <Field label="Schedule time zone" name="timezone" required defaultValue={p.timezone || deviceTz || 'Asia/Kolkata'} hint="An IANA time zone, such as Asia/Kolkata."/>
+    </DialogForm>}
+    {modal === 'mfa' && <Modal title="Set up an authenticator" close={close}><Mfa setUser={setUser} close={close}/></Modal>}
+    {modal === 'delete' && <DialogForm title="Permanently delete account?" close={close} label="Delete my account"
+      onSave={(v: any) => api('/account','DELETE',v)} onDone={signedOut}>
+      <Field label="Type DELETE MY ACCOUNT" name="confirmation" required pattern="DELETE MY ACCOUNT"/>
+      <Field label="Confirm your password" name="password" type="password" required autoComplete="current-password"/>
+    </DialogForm>}
+  </>;
+}

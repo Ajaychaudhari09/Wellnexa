@@ -1,0 +1,286 @@
+import hashlib
+import os
+import secrets
+import smtplib
+import ssl
+from email.message import EmailMessage
+from functools import lru_cache
+
+import jwt
+import pyotp
+from argon2 import PasswordHasher, Type
+from argon2.exceptions import VerificationError
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+
+from . import schemas as S
+from .store import PRODUCTION, SIGNING_KEY, audit, connect, now, reveal, seal, uid
+
+router = APIRouter(prefix="/api/auth", tags=["Authentication"])
+ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2, type=Type.ID)
+ISSUER = "wellnexa"
+AUDIENCE = "wellnexa-portal"
+ACCESS = 900
+REFRESH = 604800
+
+
+@lru_cache(maxsize=1)
+def dummy_hash():
+    return ph.hash(secrets.token_urlsafe(32))
+
+
+def verify(password, hashed):
+    try:
+        return ph.verify(hashed, password)
+    except VerificationError:
+        return False
+
+
+def validate_password(password):
+    if password.casefold() in {"password123", "password1234", "1234567890", "qwerty12345", "letmein123", "welcome123",
+                                "admin12345", "12345678910", "iloveyou123", "password2026"} or len(set(password)) < 5:
+        raise HTTPException(422, "Choose a less common password.")
+
+
+def digest(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def attempt(db, key, cap, window):
+    timestamp = now()
+    row = db.execute("SELECT count,expires FROM limits WHERE key=?", (key,)).fetchone()
+    if row and row["expires"] > timestamp:
+        if row["count"] >= cap:
+            return False
+        db.execute("UPDATE limits SET count=count+1 WHERE key=?", (key,))
+    else:
+        db.execute("INSERT OR REPLACE INTO limits VALUES(?,?,1)", (key, timestamp + window))
+    return True
+
+
+def rate(request, channel, maximum, window):
+    with connect() as db:
+        allowed = attempt(db, digest(f"{channel}:{request.client.host}"), maximum, window)
+    if not allowed:
+        raise HTTPException(429, "Too many requests. Try again later.")
+
+
+def create_user(db, *, name, email, password, role, registration=None, verified=False):
+    ident = uid()
+    db.execute("""INSERT INTO users(id,email,name,role,password,registration,verified)
+                  VALUES (?,?,?,?,?,?,?)""",
+               (ident, email, name, role, ph.hash(password),
+                seal(registration, f"registration:{ident}") if registration else None, verified))
+    return ident
+
+
+def public(user):
+    return {"id": user["id"], "name": user["name"], "email": user["email"], "role": user["role"],
+            "verified": bool(user["verified"]), "mfa": bool(user["totp"]),
+            "needs_mfa": user["role"] in ("doctor", "admin") and not user["totp"]}
+
+
+def authenticate(request, db):
+    token = request.cookies.get("wn_access")
+    try:
+        claims = jwt.decode(token, SIGNING_KEY, algorithms=["HS256"], audience=AUDIENCE, issuer=ISSUER,
+                            options={"require": ["sub", "sid", "exp", "iat"]})
+    except jwt.InvalidTokenError:
+        raise HTTPException(401, "Sign in to continue.") from None
+    user = db.execute("""SELECT u.*,s.id AS session FROM users u JOIN sessions s ON s.user_id=u.id
+                        WHERE u.id=? AND s.id=? AND s.revoked=0 AND s.expires>?""",
+                      (claims["sub"], claims["sid"], now())).fetchone()
+    if not user:
+        raise HTTPException(401, "Sign in to continue.")
+    return user
+
+
+def transaction(request: Request):
+    with connect() as db:
+        yield db
+
+
+def identity(request: Request, db=Depends(transaction, scope="function")):
+    return authenticate(request, db)
+
+
+def authorization(*roles, verified=False):
+    def authorized(user=Depends(identity)):
+        if user["role"] not in roles or public(user)["needs_mfa"] or (verified and not user["verified"]):
+            raise HTTPException(403, "This account cannot perform that action.")
+        return user
+    return authorized
+
+
+def cookies(response, user_id, family, refresh, expires):
+    timestamp = now()
+    access = jwt.encode({"sub": user_id, "sid": family, "iss": ISSUER, "aud": AUDIENCE,
+                         "iat": timestamp, "exp": min(timestamp + ACCESS, expires)}, SIGNING_KEY, algorithm="HS256")
+    settings = {"httponly": True, "secure": PRODUCTION, "samesite": "strict"}
+    response.set_cookie("wn_access", access, max_age=ACCESS, path="/api", **settings)
+    response.set_cookie("wn_refresh", refresh, max_age=max(1, expires - timestamp), path="/api/auth", **settings)
+
+
+def fresh(db, response, user_id):
+    family, refresh, expires = uid(), secrets.token_urlsafe(32), now() + REFRESH
+    db.execute("INSERT INTO sessions(id,user_id,expires) VALUES(?,?,?)", (family, user_id, expires))
+    db.execute("INSERT INTO refresh(hash,family) VALUES(?,?)", (digest(refresh), family))
+    cookies(response, user_id, family, refresh, expires)
+
+
+def consume_code(db, user, code, purpose="totp"):
+    encrypted = user[purpose]
+    if not encrypted or not code or len(code) != 6 or not code.isascii() or not code.isdigit():
+        return None
+    secret = reveal(encrypted, f"{purpose}:{user['id']}")
+    totp = pyotp.TOTP(secret)
+    current = now() // 30
+    for step in (current, current - 1, current + 1):
+        if step > user["totp_step"] and secrets.compare_digest(totp.generate_otp(step), code):
+            db.execute("UPDATE users SET totp_step=? WHERE id=?", (step, user["id"]))
+            return secret
+    return None
+
+
+@router.post("/register", status_code=201)
+def register(data: S.Register, request: Request, response: Response):
+    rate(request, "register", 15, 3600)
+    validate_password(data.password)
+    if data.role == "doctor" and not data.registration:
+        raise HTTPException(422, "Enter a professional registration number.")
+    with connect() as db:
+        if db.execute("SELECT 1 FROM users WHERE email=?", (data.email,)).fetchone():
+            raise HTTPException(409, "Unable to register with these details.")
+        ident = create_user(db, **data.model_dump())
+        audit(db, ident, "created", "account")
+        fresh(db, response, ident)
+        return public(db.execute("SELECT * FROM users WHERE id=?", (ident,)).fetchone())
+
+
+@router.post("/login")
+def login(data: S.Login, request: Request, response: Response):
+    rate(request, "login", 45, 900)
+    with connect() as db:
+        user = db.execute("SELECT * FROM users WHERE email=?", (data.email,)).fetchone()
+        valid = verify(data.password, user["password"] if user else dummy_hash())
+        if user and valid and user["locked"] <= now():
+            if user["totp"] and not data.code:
+                return JSONResponse({"detail": "Enter the six-digit authenticator code.", "mfa_required": True}, 401)
+            if not user["totp"] or consume_code(db, user, data.code):
+                db.execute("UPDATE users SET failures=0,locked=0 WHERE id=?", (user["id"],))
+                fresh(db, response, user["id"])
+                audit(db, user["id"], "signed_in", "account")
+                return public(user)
+        if user and user["locked"] <= now():
+            failures = (user["failures"] if not user["locked"] else 0) + 1
+            db.execute("UPDATE users SET failures=?,locked=? WHERE id=?",
+                       (failures, now() + 900 if failures >= 5 else 0, user["id"]))
+        audit(db, user["id"] if user else None, "sign_in_failed", "account")
+    raise HTTPException(401, "Sign-in failed. Check your details or try again later.")
+
+
+@router.post("/refresh")
+def refresh(request: Request, response: Response):
+    old = request.cookies.get("wn_refresh", "")
+    with connect() as db:
+        row = db.execute("""SELECT r.used,s.* FROM refresh r JOIN sessions s ON s.id=r.family
+                            WHERE r.hash=?""", (digest(old),)).fetchone()
+        if row and not row["revoked"] and row["expires"] > now():
+            if row["used"]:
+                db.execute("UPDATE sessions SET revoked=1 WHERE id=?", (row["id"],))
+                audit(db, row["user_id"], "refresh_reuse", "account")
+            else:
+                new = secrets.token_urlsafe(32)
+                db.execute("UPDATE refresh SET used=1 WHERE hash=?", (digest(old),))
+                db.execute("INSERT INTO refresh(hash,family) VALUES(?,?)", (digest(new), row["id"]))
+                cookies(response, row["user_id"], row["id"], new, row["expires"])
+                return {"ok": True}
+    raise HTTPException(401, "Sign in to continue.")
+
+
+@router.post("/logout")
+def logout(request: Request, response: Response):
+    with connect() as db:
+        row = db.execute("""SELECT s.id,s.user_id FROM refresh r JOIN sessions s ON s.id=r.family
+                            WHERE r.hash=? AND r.used=0""", (digest(request.cookies.get("wn_refresh", "")),)).fetchone()
+        if row:
+            db.execute("UPDATE sessions SET revoked=1 WHERE id=?", (row["id"],))
+            audit(db, row["user_id"], "signed_out", "account")
+    response.delete_cookie("wn_access", path="/api")
+    response.delete_cookie("wn_refresh", path="/api/auth")
+    return {"ok": True}
+
+
+@router.get("/me")
+def me(user=Depends(identity)):
+    return public(user)
+
+
+@router.post("/totp/setup")
+def setup(db=Depends(transaction, scope="function"), user=Depends(identity)):
+    if user["totp"]:
+        raise HTTPException(409, "An authenticator is already enabled.")
+    secret = reveal(user["pending_totp"], f"pending_totp:{user['id']}") if user["pending_totp"] else pyotp.random_base32()
+    db.execute("UPDATE users SET pending_totp=? WHERE id=?", (seal(secret, f"pending_totp:{user['id']}"), user["id"]))
+    return {"secret": secret, "uri": pyotp.TOTP(secret).provisioning_uri(user["email"], issuer_name="WellNexa")}
+
+
+@router.post("/totp/confirm")
+def confirm(data: S.TOTP, db=Depends(transaction, scope="function"), user=Depends(identity)):
+    # Return the failure response directly so the limiter commits.
+    if not attempt(db, f"mfa:{user['id']}", 8, 900):
+        return JSONResponse({"detail": "Too many attempts. Try again later."}, 429)
+    if user["totp"] or not (secret := consume_code(db, user, data.code, "pending_totp")):
+        return JSONResponse({"detail": "The authenticator code is invalid."}, 400)
+    db.execute("UPDATE users SET totp=?,pending_totp=NULL WHERE id=?", (seal(secret, f"totp:{user['id']}"), user["id"]))
+    db.execute("UPDATE sessions SET revoked=1 WHERE user_id=? AND id<>?", (user["id"], user["session"]))
+    audit(db, user["id"], "enabled_totp", "account")
+    return {**public(user), "needs_mfa": False, "mfa": True}
+
+
+@router.post("/forgot")
+def forgot(data: S.Forgot, request: Request):
+    rate(request, "forgot", 12, 3600)
+    with connect() as db:
+        user = db.execute("SELECT id FROM users WHERE email=?", (data.email,)).fetchone()
+        token = secrets.token_urlsafe(32)
+        if user:
+            allowed = attempt(db, f"reset:{user['id']}", 3, 3600)
+            if allowed:
+                db.execute("DELETE FROM resets WHERE user_id=?", (user["id"],))
+                db.execute("INSERT INTO resets VALUES(?,?,?)", (digest(token), user["id"], now() + 1800))
+                audit(db, user["id"], "reset_requested", "account")
+    if user and allowed:
+        origin = os.getenv("WELLNEXA_PUBLIC_URL", str(request.base_url).rstrip("/"))
+        link = f"{origin.rstrip('/')}/#reset={token}"
+        host = os.getenv("WELLNEXA_SMTP_HOST")
+        if host:
+            message = EmailMessage()
+            message["To"], message["From"], message["Subject"] = data.email, os.environ["WELLNEXA_SMTP_FROM"], "Reset your WellNexa password"
+            message.set_content(f"Open this single-use link within 30 minutes: {link}")
+            try:
+                with smtplib.SMTP_SSL(host, int(os.getenv("WELLNEXA_SMTP_PORT", "465")), timeout=5, context=ssl.create_default_context()) as smtp:
+                    if os.getenv("WELLNEXA_SMTP_USER"):
+                        smtp.login(os.environ["WELLNEXA_SMTP_USER"], os.environ["WELLNEXA_SMTP_PASSWORD"])
+                    smtp.send_message(message)
+            except (OSError, KeyError, smtplib.SMTPException):
+                import logging
+                logging.getLogger("wellnexa").warning("Password reset mail delivery failed")
+        elif not PRODUCTION:
+            print(f"Development password reset link: {link}", flush=True)
+    return {"message": "If the account exists, a reset link has been requested."}
+
+
+@router.post("/reset")
+def reset(data: S.Reset, request: Request):
+    rate(request, "reset", 20, 3600)
+    validate_password(data.password)
+    with connect() as db:
+        row = db.execute("SELECT * FROM resets WHERE hash=? AND expires>?", (digest(data.token), now())).fetchone()
+        if not row:
+            raise HTTPException(400, "This password reset link is invalid or expired.")
+        db.execute("UPDATE users SET password=?,failures=0,locked=0 WHERE id=?", (ph.hash(data.password), row["user_id"]))
+        db.execute("DELETE FROM resets WHERE user_id=?", (row["user_id"],))
+        db.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (row["user_id"],))
+        audit(db, row["user_id"], "password_reset", "account")
+    return {"ok": True}

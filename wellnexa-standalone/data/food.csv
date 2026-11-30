@@ -1,0 +1,15 @@
+name,diet,allergens,kcal,protein,carbs,fat
+Oats (dry),vegan,oats,379,13.2,67.7,6.5
+Banana,vegan,banana,89,1.1,22.8,0.3
+Cooked brown rice,vegan,rice,123,2.7,25.6,1.0
+Cooked lentils,vegan,lentils|legumes,116,9.0,20.1,0.4
+Firm tofu,vegan,soy|soya|tofu,144,17.3,2.8,8.7
+Cooked chickpeas,vegan,chickpea|legumes,164,8.9,27.4,2.6
+Cooked quinoa,vegan,quinoa,120,4.4,21.3,1.9
+Carrots,vegan,carrot,41,0.9,9.6,0.2
+Apple,vegan,apple,52,0.3,13.8,0.2
+Almonds,vegan,almond|tree nut|nuts,579,21.2,21.6,49.9
+Plain yogurt,vegetarian,milk|dairy|yogurt,61,3.5,4.7,3.3
+Whole egg,omnivore,egg,155,12.6,1.1,10.6
+Roasted chicken breast,omnivore,chicken,165,31.0,0,3.6
+Cooked salmon,omnivore,fish|salmon|seafood,208,20.4,0,13.4

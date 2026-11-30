@@ -1,0 +1,399 @@
+import csv
+from collections import defaultdict
+from datetime import date, datetime, time, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from . import schemas as S
+from .auth import transaction
+from .care import appointments, patient, timestamp
+from .store import ROOT, audit, entries, now, put, uid, unpack
+
+router = APIRouter(prefix="/api", tags=["Patient health"])
+HEALTH = ("profile", "lab", "medicine", "dose", "vital", "fitness", "food", "mood", "journal", "prescription", "note", "reminder", "document", "chat")
+SUMMARY = tuple(k for k in HEALTH if k not in ("journal", "chat", "document"))
+DELETABLE = {"lab", "vital", "fitness", "food", "mood", "journal", "prescription", "document", "medicine", "reminder"}
+MACROS = ("kcal", "protein", "carbs", "fat")
+FIT = {"steps", "exercise", "sleep", "water", "weight"}
+WITH_OPEN = ROOT / "data"
+with (WITH_OPEN / "food.csv").open() as file:
+    FOODS = {row["name"]: {**row, **{key: float(row[key]) for key in MACROS}} for row in csv.DictReader(file)}
+with (WITH_OPEN / "reference_ranges.csv").open() as file:
+    REFERENCES = {(row["name"].casefold(), row["unit"].casefold()): row for row in csv.DictReader(file)
+                  if row["reviewer"] and row["review_date"] and row["source"]}
+
+
+def owned(db, owner, ident, kind=None):
+    row = db.execute("SELECT * FROM entries WHERE owner=? AND id=? AND (? IS NULL OR kind=?)",
+                     (owner, ident, kind, kind)).fetchone()
+    if not row:
+        raise HTTPException(404, "Record unavailable.")
+    return unpack(row)
+
+
+def save(db, user, kind, data, ident=None):
+    item = put(db, user["id"], kind, data, ident)
+    audit(db, user["id"], "updated" if ident else "created", kind)
+    return {"id": item}
+
+
+def get_profile(db, ident):
+    return next(iter(entries(db, ident, ["profile"])), {})
+
+
+def zone(profile):
+    return ZoneInfo(profile.get("timezone", "Asia/Kolkata"))
+
+
+def local_day(profile):
+    return datetime.now(zone(profile)).date()
+
+
+def lab_status(item, profile):
+    low, high = item.get("low"), item.get("high")
+    source = "Patient-confirmed range printed on report" if low is not None else None
+    if not source:
+        row = REFERENCES.get((item["name"].casefold(), item["unit"].casefold()))
+        # Reviewed ranges are only used when tagged as applicable to all adults.
+        if row and row["population"] == "adult" and (years(profile.get("birth")) or 0) >= 18:
+            low, high, source = float(row["low"]), float(row["high"]), row["source"]
+    value = item["value"]
+    status = "No reference range available" if low is None else "Below range" if value < low else "Above range" if value > high else "Within range"
+    return {"range_low": low, "range_high": high, "range_source": source, "range_status": status}
+
+
+def years(birth):
+    if not birth:
+        return None
+    value, today = date.fromisoformat(birth), date.today()
+    return today.year - value.year - ((today.month, today.day) < (value.month, value.day))
+
+
+def indicators(profile):
+    age = years(profile.get("birth"))
+    height, weight = profile.get("height"), profile.get("weight")
+    bmi = round(weight / (height / 100) ** 2, 1) if age is not None and age >= 18 and weight and height else None
+    band = None if bmi is None else "Underweight" if bmi < 18.5 else "Normal range" if bmi < 25 else "Overweight" if bmi < 30 else "Obesity range"
+    estimate = None
+    if bmi and profile["sex"] in ("male", "female"):
+        base = 10 * weight + 6.25 * height - 5 * age + (5 if profile["sex"] == "male" else -161)
+        estimate = round(base * {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725}[profile["activity"]])
+        if not 800 <= estimate <= 8000:
+            estimate = None
+    return {"age": age, "bmi": bmi, "bmi_category": band, "estimated_calories": estimate,
+            "calorie_target": profile.get("calories") or estimate}
+
+
+def preventive(rows, profile, today):
+    flags, grouped = [], defaultdict(list)
+    for item in rows:
+        if item["kind"] == "lab" and item["range_status"] in ("Above range", "Below range"):
+            flags.append({"name": item["name"], "day": item["day"], "value": f'{item["value"]} {item["unit"]}',
+                          "reason": f'{item["range_status"]} ({item["range_low"]}–{item["range_high"]}).'})
+        if item["kind"] in ("vital", "fitness") and (today - timedelta(days=29)).isoformat() <= item["day"] <= today.isoformat():
+            grouped[item["metric"]].append(item)
+    averages = {}
+    for name, items in grouped.items():
+        ordered = sorted(items, key=lambda item: (item["day"], item.get("measured_at") or "", item["created"]))
+        values = [item["value"] for item in ordered]
+        averages[name] = round(sum(values) / len(values), 2)
+        index = len(values) - 1
+        if index >= 2:
+            direction = values[index] - values[index - 1]
+            first = index
+            while first > 0 and (values[first] - values[first - 1]) * direction > 0:
+                first -= 1
+            if index - first >= 2 and abs(values[index] - values[first]) / values[first] > .1:
+                flags.append({"name": name, "day": ordered[-1]["day"], "value": values[-1],
+                              "reason": "At least three consecutive readings moved in the same direction by more than 10%."})
+    if (years(profile.get("birth")) or 0) >= 18:
+        for name, limit in (("systolic", 130), ("diastolic", 80)):
+            if grouped[name]:
+                item = max(grouped[name], key=lambda x: (x["day"], x.get("measured_at") or "", x["created"]))
+                if item["value"] >= limit:
+                    flags.append({"name": name, "day": item["day"], "value": f'{item["value"]} mmHg',
+                                  "reason": f"At or above {limit} mmHg in the ACC/AHA adult classification."})
+    return {"flags": flags, "averages": averages}
+
+
+def allergies_match(name, allergies):
+    return name.strip().casefold() in {item.strip().casefold() for item in allergies}
+
+
+def slot_day(medicine, day):
+    return medicine["start"] <= day.isoformat() <= medicine["end"]
+
+
+def current_doses(rows, day):
+    logs = {(item["medicine"], item["day"], item["time"]): item["status"] for item in rows if item["kind"] == "dose"}
+    return [{"medicine": med["id"], "name": med["name"], "dose": med["dose"], "time": t,
+             "status": logs.get((med["id"], day.isoformat(), t))}
+            for med in rows if med["kind"] == "medicine" and slot_day(med, day) for t in med["times"]]
+
+
+def adherence(rows, day, days, tz):
+    taken = expected = 0
+    stamp = datetime.now(tz)
+    for offset in range(days):
+        current = day - timedelta(days=offset)
+        for dose in current_doses(rows, current):
+            if current == day and dose["time"] > stamp.time().isoformat() and not dose["status"]:
+                continue
+            expected += 1
+            taken += dose["status"] == "taken"
+    return {"taken": taken, "scheduled": expected, "percent": round(100 * taken / expected) if expected else None}
+
+
+def food_total(rows, day):
+    return {key: round(sum(item["nutrients"][key] for item in rows if item["kind"] == "food" and item["day"] == day), 1) for key in MACROS}
+
+
+def schedule(db, user, rows, visits, profile):
+    stamp, day = now(), local_day(profile)
+    tz = zone(profile)
+    states = {item["source"]: item for item in rows if item["kind"] == "reminder_state"}
+    reminders = [item for item in rows if item["kind"] == "reminder"]
+    due = [{"id": r["id"], "title": r["title"], "category": r["category"], "when": r["when"]} for r in reminders]
+    for item in visits:
+        if item["status"] in ("approved", "scheduled") and item["when"] >= stamp - 1800:
+            due.append({"id": f'visit.{item["id"]}', "title": f'Appointment with {item["doctor_name"] or item["external"]}',
+                        "category": "appointment", "when": item["when"] - 3600})
+    for day_offset in (-1, 0, 1):
+        current = day + timedelta(days=day_offset)
+        for dose in current_doses(rows, current):
+            if dose["status"]:
+                continue
+            at = datetime.combine(current, time.fromisoformat(dose["time"]), tz)
+            due.append({"id": f'dose.{dose["medicine"]}.{current}.{dose["time"]}', "title": f'{dose["name"]} · {dose["dose"]}',
+                        "category": "medicine", "when": int(at.timestamp())})
+    for medicine in [item for item in rows if item["kind"] == "medicine" and slot_day(item, day)]:
+        if medicine.get("quantity") is not None and medicine["quantity"] <= medicine["threshold"]:
+            due.append({"id": f'refill.{medicine["id"]}.{medicine.get("stock_cycle", "initial")}', "title": f'Refill {medicine["name"]}',
+                        "category": "refill", "when": medicine["created"]})
+    output = []
+    for item in due:
+        state = states.get(item["id"], {})
+        if state.get("dismissed"):
+            continue
+        at = state.get("snoozed_until") or item["when"]
+        output.append({**item, "when": at, "due": at <= stamp, "snoozed": bool(state.get("snoozed_until"))})
+    return sorted(output, key=lambda item: item["when"])
+
+
+@router.get("/health/workspace")
+def workspace(db=Depends(transaction, scope="function"), user=Depends(patient)):
+    rows = entries(db, user["id"], (*SUMMARY, "reminder_state"))
+    profile = next((item for item in rows if item["kind"] == "profile"), {})
+    day = local_day(profile)
+    visits = appointments(db, user)
+    for row in rows:
+        if row["kind"] == "lab":
+            row.update(lab_status(row, profile))
+        if row["kind"] == "medicine":
+            row["allergy"] = allergies_match(row["name"], profile.get("allergies", []))
+    audit(db, user["id"], "viewed", "patient_workspace")
+    return {"profile": profile, "today": day.isoformat(), "appointments": visits,
+            "rows": [row for row in rows if row["kind"] not in ("reminder_state", "profile", "dose")],
+            "doses": sorted(current_doses(rows, day), key=lambda d: d["time"]),
+            "adherence": {days: adherence(rows, day, days, zone(profile)) for days in (7, 30)},
+            "reminders": schedule(db, user, rows, visits, profile),
+            "indicators": indicators(profile), "preventive": preventive(rows, profile, day),
+            "nutrition": food_total(rows, day.isoformat())}
+
+
+@router.put("/health/profile")
+def profile(data: S.Profile, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    try:
+        ZoneInfo(data.timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        raise HTTPException(422, "Use an IANA time zone, such as Asia/Kolkata.") from None
+    if data.birth and (data.birth > date.today() or data.birth.year < 1900):
+        raise HTTPException(422, "Enter a valid date of birth.")
+    existing = get_profile(db, user["id"]).get("id")
+    return save(db, user, "profile", data.model_dump(mode="json"), existing)
+
+
+@router.post("/health/metrics", status_code=201)
+def metric(data: S.Metric, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    limits = {"sleep": 24, "exercise": 1440, "weight": 500, "water": 30, "systolic": 350, "diastolic": 250, "pulse": 300, "glucose": 2000}
+    tz = zone(get_profile(db, user["id"]))
+    if data.value > limits.get(data.metric, 100000) or data.day > datetime.now(tz).date():
+        raise HTTPException(422, "Check the value, unit and date.")
+    if data.measured_at and (data.measured_at.utcoffset() is None or data.measured_at.astimezone(tz).date() != data.day or data.measured_at.timestamp() > now()):
+        raise HTTPException(422, "Choose a valid measurement time.")
+    payload = data.model_dump(mode="json")
+    if data.measured_at:
+        payload["measured_at"] = data.measured_at.astimezone(tz).isoformat()
+    return save(db, user, "fitness" if data.metric in FIT else "vital", payload)
+
+
+@router.post("/health/labs", status_code=201)
+def lab(data: S.Lab, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    if data.day > local_day(get_profile(db, user["id"])):
+        raise HTTPException(422, "Enter a result date that has already occurred.")
+    if data.document and owned(db, user["id"], data.document, "document")["type"] != "report":
+        raise HTTPException(404, "Report unavailable.")
+    return save(db, user, "lab", data.model_dump(mode="json"))
+
+
+@router.post("/health/prescriptions", status_code=201)
+def personal_prescription(data: S.Prescription, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    if data.document and owned(db, user["id"], data.document, "document")["type"] != "prescription":
+        raise HTTPException(404, "Prescription file unavailable.")
+    return save(db, user, "prescription", {**data.model_dump(mode="json"), "author": "Patient-entered"})
+
+
+@router.post("/health/medicines", status_code=201)
+def medicine(data: S.Medicine, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    if data.prescription:
+        owned(db, user["id"], data.prescription, "prescription")
+    item = data.model_dump(mode="json")
+    item["times"] = sorted(t.isoformat() for t in data.times)
+    return save(db, user, "medicine", item)
+
+
+@router.patch("/health/medicines/{ident}/stock")
+def update_stock(ident: str, data: S.Stock, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    current = owned(db, user["id"], ident, "medicine")
+    current.update(quantity=data.quantity, stock_cycle=uid())
+    return save(db, user, "medicine", payload(current), ident)
+
+
+def payload(item):
+    return {key: value for key, value in item.items() if key not in ("id", "kind", "created")}
+
+
+@router.post("/health/medicines/{ident}/dose")
+def record_dose(ident: str, data: S.Dose, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    med = owned(db, user["id"], ident, "medicine")
+    day = local_day(get_profile(db, user["id"]))
+    text_time = data.time.isoformat()
+    if not slot_day(med, data.day) or data.day > day or text_time not in med["times"]:
+        raise HTTPException(422, "Choose a scheduled dose.")
+    prev = next((item for item in entries(db, user["id"], ["dose"])
+                 if (item["medicine"], item["day"], item["time"]) == (ident, data.day.isoformat(), text_time)), None)
+    previous = prev and prev["status"]
+    since = (now() if previous != data.status else prev.get("changed", now()))
+    delta = int(previous == "taken") - int(data.status == "taken")
+    if med["quantity"] is not None and delta:
+        if delta > 0 and prev and (not prev.get("stock_debited") or prev.get("stock_cycle") != med.get("stock_cycle")):
+            delta = 0
+        before = med["quantity"]
+        med["quantity"] = max(0, before + delta)
+        save(db, user, "medicine", payload(med), ident)
+    else:
+        before = None
+    stock_debited = prev.get("stock_debited", False) if prev and data.status == previous else delta < 0 and before is not None and before > 0
+    result = save(db, user, "dose", {"medicine": ident, "day": data.day.isoformat(), "time": text_time,
+                                      "status": data.status, "changed": since, "stock_debited": stock_debited, "stock_cycle": prev.get("stock_cycle") if prev and previous == data.status else med.get("stock_cycle")},
+                  prev and prev["id"])
+    if previous != data.status:
+        put(db, user["id"], "dose_event", {"medicine": ident, "day": data.day.isoformat(), "time": text_time,
+                                           "previous": previous, "status": data.status, "changed": since})
+    return result
+
+
+@router.get("/health/foods")
+def foods(user=Depends(patient)):
+    return list(FOODS.values())
+
+
+@router.post("/health/foods", status_code=201)
+def log_food(data: S.Food, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    food = FOODS.get(data.food)
+    if not food:
+        raise HTTPException(422, "Choose a food from the catalog.")
+    if data.day > local_day(get_profile(db, user["id"])):
+        raise HTTPException(422, "Choose today or an earlier date.")
+    return save(db, user, "food", {**data.model_dump(mode="json"), "nutrients": {key: round(food[key] * data.grams / 100, 2) for key in MACROS}})
+
+
+@router.get("/health/meal-plan")
+def plan(db=Depends(transaction, scope="function"), user=Depends(patient)):
+    profile = get_profile(db, user["id"])
+    audit(db, user["id"], "generated", "nutrition")
+    target = indicators(profile)["calorie_target"]
+    if not target:
+        raise HTTPException(409, "Set a calorie target or complete your adult profile first.")
+    diet = profile.get("diet", "omnivore")
+    allergens = {a.lower().strip().rstrip("s") for a in profile.get("allergies", [])}
+    eligible = [f for f in FOODS.values() if (diet == "omnivore" or f["diet"] == "vegan" or diet == f["diet"])
+                and not allergens.intersection(a.rstrip("s") for a in f["allergens"].split("|"))
+                and not any(a in f["name"].lower() for a in allergens if len(a) > 2)]
+    if len(eligible) < 4:
+        raise HTTPException(409, "There are too few eligible foods in the catalog to create a plan.")
+    groups = [[], [], [], []]
+    for i, food in enumerate(eligible):
+        groups[i % 4].append(food)
+    output = []
+    for meal, fraction, group in zip(("Breakfast", "Lunch", "Dinner", "Snack"), (.25, .30, .30, .15), groups):
+        for food in group:
+            grams = round(target * fraction * 100 / (len(group) * food["kcal"]))
+            output.append({"meal": meal, "food": food["name"], "grams": grams,
+                           "kcal": round(grams * food["kcal"] / 100), "reason": f"Fits your {diet} preference and contributes to the meal's energy target."})
+    return {"target": target, "total": sum(item["kcal"] for item in output), "items": output,
+            "source": "https://fdc.nal.usda.gov/"}
+
+
+@router.post("/health/mood", status_code=201)
+def mood(data: S.Mood, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    if data.day > local_day(get_profile(db, user["id"])):
+        raise HTTPException(422, "Choose today or an earlier date.")
+    return save(db, user, "mood", data.model_dump(mode="json"))
+
+
+@router.get("/health/journal")
+def journal(db=Depends(transaction, scope="function"), user=Depends(patient)):
+    audit(db, user["id"], "viewed", "journal")
+    return entries(db, user["id"], ["journal"])
+
+
+@router.post("/health/journal", status_code=201)
+def write_journal(data: S.Journal, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    from .education import crisis
+    if data.day > local_day(get_profile(db, user["id"])):
+        raise HTTPException(422, "Choose today or an earlier date.")
+    result = save(db, user, "journal", data.model_dump(mode="json"))
+    if crisis(data.body):
+        audit(db, user["id"], "red_flag", "journal")
+        result["crisis"] = True
+    return result
+
+
+@router.post("/health/reminders", status_code=201)
+def add_reminder(data: S.Reminder, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    when = timestamp(data.when)
+    if when <= now():
+        raise HTTPException(422, "Choose a future reminder time.")
+    return save(db, user, "reminder", {"title": data.title, "when": when, "category": data.category})
+
+
+@router.post("/health/reminders/{ident}")
+def reminder_action(ident: str, data: S.ReminderAction, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    rows = entries(db, user["id"], ["reminder", "reminder_state", "medicine", "dose"])
+    current = next((item for item in schedule(db, user, rows, appointments(db, user), get_profile(db, user["id"])) if item["id"] == ident), None)
+    if not current:
+        raise HTTPException(404, "Reminder unavailable.")
+    if data.action == "snooze" and (current["snoozed"] or not current["due"]):
+        raise HTTPException(409, "A due reminder can be snoozed once.")
+    prior = next((item for item in rows if item["kind"] == "reminder_state" and item["source"] == ident), None)
+    return save(db, user, "reminder_state", {"source": ident, "dismissed": data.action == "dismiss",
+                                              "snoozed_until": now() + 900 if data.action == "snooze" else None},
+                prior and prior["id"])
+
+
+@router.delete("/health/record/{ident}")
+def delete_record(ident: str, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    item = owned(db, user["id"], ident)
+    kind = item["kind"]
+    if kind not in DELETABLE or (kind == "prescription" and item.get("clinician")):
+        raise HTTPException(409, "This record cannot be removed here.")
+    linked = []
+    if kind == "document":
+        linked = [row["id"] for row in entries(db, user["id"], ["lab", "prescription"]) if row.get("document") == ident]
+    if kind == "medicine":
+        linked = [row["id"] for row in entries(db, user["id"], ["dose", "dose_event"]) if row.get("medicine") == ident]
+    db.executemany("DELETE FROM entries WHERE id=? AND owner=?", [(value, user["id"]) for value in [ident, *linked]])
+    audit(db, user["id"], "deleted", kind)
+    return {"ok": True}
