@@ -1,0 +1,34 @@
+digraph UseCase {
+  rankdir=LR;
+  fontname="DejaVu Sans";
+  node [fontname="DejaVu Sans", fontsize=12];
+  edge [fontname="DejaVu Sans", fontsize=10];
+
+  Patient [shape=box, style="rounded,filled", fillcolor="#E6F4F1", color="#0F766E", label="Patient\n(Actor)"];
+  Doctor [shape=box, style="rounded,filled", fillcolor="#EFF6FF", color="#1D4ED8", label="Verified Doctor\n(Actor)"];
+  Admin [shape=box, style="rounded,filled", fillcolor="#FEF3C7", color="#B45309", label="Administrator\n(Actor)"];
+
+  subgraph cluster_system {
+    label="WellNexa AI System Boundary";
+    style="rounded";
+    color="#0F766E";
+    penwidth=2;
+    node [shape=ellipse, style="filled", fillcolor="#FFFFFF", color="#334155"];
+
+    UC1 [label="Manage Health Profile & Vitals"];
+    UC2 [label="Upload & Verify Medical Reports (OCR)"];
+    UC3 [label="Manage Prescriptions & Dose Adherence"];
+    UC4 [label="Plan Nutrition & Persist Grocery List"];
+    UC5 [label="Track Fitness, Sleep & Mental Wellness"];
+    UC6 [label="Book & Manage Appointments"];
+    UC7 [label="Control Record Sharing & Privacy Consent"];
+    UC8 [label="Ask Grounded AI Health Assistant"];
+    UC9 [label="Manage Smart Reminders"];
+    UC10 [label="Review Shared Patient EHR & Issue Rx"];
+    UC11 [label="Verify Doctors, Roles & Audit Logs"];
+  }
+
+  Patient -> {UC1 UC2 UC3 UC4 UC5 UC6 UC7 UC8 UC9};
+  Doctor -> {UC6 UC10};
+  Admin -> UC11;
+}

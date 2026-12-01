@@ -19,11 +19,25 @@ SOURCES = [
      "NLM public information. WellNexa summary.", "A cholesterol test can measure total cholesterol, LDL, HDL and triglycerides. A healthcare professional can explain how the results relate to your health history and other test results."),
     ("Blood pressure measurement", "Centers for Disease Control and Prevention", "https://www.cdc.gov/high-blood-pressure/measure/index.html",
      "CDC public guidance. WellNexa summary.", "Blood pressure readings use two numbers. Systolic pressure measures pressure when the heart beats. Diastolic pressure measures pressure when the heart rests between beats."),
+    ("Blood glucose and HbA1c", "MedlinePlus", "https://medlineplus.gov/a1c.html",
+     "NLM public information. WellNexa summary.", "An HbA1c blood test reflects average blood glucose levels over roughly the past three months. Fasting glucose measures blood sugar after not eating for at least eight hours."),
+    ("Hemoglobin and anemia", "MedlinePlus", "https://medlineplus.gov/lab-tests/hemoglobin-test/",
+     "NLM public information. WellNexa summary.", "Hemoglobin is a protein in red blood cells that carries oxygen from the lungs to tissues. Reference ranges vary by age, sex, and laboratory method."),
+    ("Mental well-being and stress", "World Health Organization", "https://www.who.int/news-room/fact-sheets/detail/mental-health-strengthening-our-response",
+     "WHO public fact sheet. WellNexa summary.", "Mental well-being supports coping with daily stress, sleep quality, and social connection. Breathing exercises, journaling, and seeking support when needed can help."),
+    ("Hydration and water intake", "Centers for Disease Control and Prevention", "https://www.cdc.gov/healthy-weight-growth/water-healthier-drinks/index.html",
+     "CDC public guidance. WellNexa summary.", "Drinking plain water supports body temperature regulation, digestion, and daily hydration. Fluid needs vary with climate, physical activity, and health status."),
+    ("Medication adherence", "MedlinePlus", "https://medlineplus.gov/ency/patientinstructions/000908.htm",
+     "NLM public information. WellNexa summary.", "Taking prescribed medicines on schedule helps maintain steady therapeutic levels. Use reminders and confirm any changes with a doctor or pharmacist."),
 ]
 
 
 def bootstrap(demo=False):
     with connect() as db:
+        existing_urls = {r[0] for r in db.execute("SELECT url FROM knowledge").fetchall()}
+        for title, publisher, url, license_note, summary in SOURCES:
+            if url not in existing_urls:
+                db.execute("INSERT INTO knowledge VALUES(?,?,?,?,?,?,?)", (uid(), title, publisher, url, license_note, summary, "WellNexa starter summaries"))
         if not db.execute("SELECT 1 FROM limits WHERE key='seed:knowledge'").fetchone():
             for title, publisher, url, license_note, summary in SOURCES:
                 db.execute("INSERT INTO knowledge VALUES(?,?,?,?,?,?,?)",

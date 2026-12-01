@@ -246,3 +246,32 @@ class Role(Input):
 class DeleteAccount(Input):
     confirmation: Literal["DELETE MY ACCOUNT"]
     password: Password
+
+
+class FoodParse(Input):
+    text: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class DeviceRegister(Input):
+    device_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=128)]
+    device_name: Text
+    platform: Literal["android", "ios", "web"] = "android"
+    os_version: str = Field("", max_length=40)
+    app_version: str = Field("1.0.0", max_length=40)
+
+
+class FitnessSyncItem(Input):
+    idempotency_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=128)]
+    device_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=128)]
+    source: str = Field("health_connect", max_length=80)
+    metric: Literal["steps", "distance", "active_calories", "active_minutes", "sleep", "weight"]
+    value: float = Field(ge=0, le=200000)
+    unit: str = Field("count", max_length=32)
+    day: date
+    interval_start: datetime | None = None
+    interval_end: datetime | None = None
+    timezone: str = Field("Asia/Kolkata", max_length=64)
+
+
+class FitnessSyncBatch(Input):
+    records: list[FitnessSyncItem] = Field(min_length=1, max_length=100)

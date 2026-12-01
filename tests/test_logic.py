@@ -462,3 +462,16 @@ def test_sharing_consent_enforcement_blocks_and_restores_grants(patient_client):
         "allow_ai_analysis": False, "allow_doctor_sharing": True, "data_retention_days": 365
     }).status_code == 200
     assert doc_client.get(f"/api/doctor/patients/{patient_client.user['id']}").status_code == 200
+
+
+def test_natural_language_food_parsing(patient_client):
+    res = patient_client.post("/api/health/foods/parse", json={
+        "text": "I ate two rotis, one bowl of dal and 100 grams of paneer"
+    })
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["requires_confirmation"] is True
+    foods = {item["food"]: item["grams"] for item in body["items"]}
+    assert foods["Roti (whole wheat)"] == 80.0
+    assert foods["Cooked dal (lentils)"] == 150.0
+    assert foods["Paneer"] == 100.0

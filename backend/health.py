@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from . import schemas as S
+from . import ml, nlp, schemas as S
 from .auth import transaction
 from .care import appointments, patient, timestamp
 from .store import ROOT, audit, entries, now, put, uid, unpack
@@ -81,8 +81,14 @@ def indicators(profile):
         estimate = round(base * {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725}[profile["activity"]])
         if not 800 <= estimate <= 8000:
             estimate = None
-    return {"age": age, "bmi": bmi, "bmi_category": band, "estimated_calories": estimate,
-            "calorie_target": profile.get("calories") or estimate}
+    required_fields = ("birth", "sex", "height", "weight", "activity", "diet")
+    missing = [f for f in required_fields if not profile.get(f) or (f == "sex" and profile.get(f) == "undisclosed")]
+    completeness = round(100 * (len(required_fields) - len(missing)) / len(required_fields))
+    bmr = round(10 * weight + 6.25 * height - 5 * age + (5 if profile.get("sex") == "male" else -161)) if (bmi and profile.get("sex") in ("male", "female")) else None
+    return {"age": age, "bmi": bmi, "bmi_category": band, "estimated_bmr": bmr,
+            "estimated_tdee": estimate, "estimated_calories": estimate,
+            "calorie_target": profile.get("calories") or estimate,
+            "completeness_percent": completeness, "missing_fields": missing}
 
 
 def preventive(rows, profile, today):
@@ -209,7 +215,14 @@ def workspace(db=Depends(transaction, scope="function"), user=Depends(patient)):
             "adherence": {days: adherence(rows, day, days, zone(profile)) for days in (7, 30)},
             "reminders": schedule(db, user, rows, visits, profile),
             "indicators": indicators(profile), "preventive": preventive(rows, profile, day),
-            "nutrition": food_total(rows, day.isoformat())}
+            "nutrition": food_total(rows, day.isoformat()),
+            "energy_balance": {
+                "food_calories_consumed": food_total(rows, day.isoformat())["kcal"],
+                "estimated_bmr": indicators(profile)["estimated_bmr"],
+                "estimated_tdee": indicators(profile)["estimated_tdee"],
+                "active_calories_estimated": next((r["value"] for r in rows if r["kind"] == "fitness" and r.get("metric") == "active_calories" and r.get("day") == day.isoformat()), None),
+                "note": "Estimates only; active calories are shown separately from TDEE to avoid double-counting.",
+            }}
 
 
 @router.put("/health/profile")
@@ -374,6 +387,11 @@ def log_food(data: S.Food, db=Depends(transaction, scope="function"), user=Depen
     return save(db, user, "food", {**data.model_dump(mode="json"), "nutrients": {key: round(food[key] * data.grams / 100, 2) for key in MACROS}})
 
 
+@router.post("/health/foods/parse")
+def parse_food(data: S.FoodParse, user=Depends(patient)):
+    return nlp.parse_food_text(data.text, FOODS)
+
+
 @router.get("/health/meal-plan")
 def plan(db=Depends(transaction, scope="function"), user=Depends(patient)):
     profile = get_profile(db, user["id"])
@@ -501,3 +519,94 @@ def delete_record(ident: str, db=Depends(transaction, scope="function"), user=De
     db.executemany("DELETE FROM entries WHERE id=? AND owner=?", [(value, user["id"]) for value in [ident, *linked]])
     audit(db, user["id"], "deleted", kind)
     return {"ok": True}
+
+
+@router.post("/health/devices", status_code=201)
+def register_device(data: S.DeviceRegister, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    existing = next((d for d in entries(db, user["id"], ["device"]) if d.get("device_id") == data.device_id), None)
+    payload_data = {**data.model_dump(mode="json"), "revoked": False, "last_sync": existing.get("last_sync") if existing else None}
+    res = save(db, user, "device", payload_data, existing and existing["id"])
+    return {**res, **payload_data}
+
+
+@router.get("/health/devices")
+def list_devices(db=Depends(transaction, scope="function"), user=Depends(patient)):
+    return [d for d in entries(db, user["id"], ["device"]) if not d.get("revoked")]
+
+
+@router.delete("/health/devices/{device_id}")
+def revoke_device(device_id: str, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    existing = next((d for d in entries(db, user["id"], ["device"]) if d.get("device_id") == device_id and not d.get("revoked")), None)
+    if not existing:
+        raise HTTPException(404, "Device unavailable.")
+    existing["revoked"] = True
+    save(db, user, "device", payload(existing), existing["id"])
+    audit(db, user["id"], "revoked_device", "fitness")
+    return {"ok": True}
+
+
+@router.post("/health/sync/fitness")
+def sync_fitness(data: S.FitnessSyncBatch, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    devices = {d["device_id"]: d for d in entries(db, user["id"], ["device"]) if not d.get("revoked")}
+    existing_fitness = entries(db, user["id"], ["fitness"])
+    seen_keys = {item.get("idempotency_key") for item in existing_fitness if item.get("idempotency_key")}
+    today = local_day(get_profile(db, user["id"]))
+    accepted, deduplicated = 0, 0
+    for rec in data.records:
+        if rec.device_id not in devices:
+            raise HTTPException(403, "Device is not authorized for this account.")
+        if rec.day > today:
+            raise HTTPException(422, "Cannot sync future fitness dates.")
+        if rec.idempotency_key in seen_keys:
+            deduplicated += 1
+            continue
+        seen_keys.add(rec.idempotency_key)
+        # Update existing daily aggregate for same (day, metric, source) instead of summing
+        match = next((f for f in existing_fitness if f.get("day") == rec.day.isoformat() and f.get("metric") == rec.metric and f.get("source") == rec.source), None)
+        entry_payload = {
+            "metric": rec.metric,
+            "value": rec.value,
+            "unit": rec.unit,
+            "day": rec.day.isoformat(),
+            "detail": f"Synced via {rec.source}",
+            "source": rec.source,
+            "device_id": rec.device_id,
+            "idempotency_key": rec.idempotency_key,
+            "timezone": rec.timezone,
+            "synced_at": now(),
+        }
+        save(db, user, "fitness", entry_payload, match and match["id"])
+        accepted += 1
+    for dev_id in {r.device_id for r in data.records}:
+        dev = devices[dev_id]
+        dev["last_sync"] = now()
+        save(db, user, "device", payload(dev), dev["id"])
+    return {"accepted": accepted, "deduplicated": deduplicated, "synced_at": now()}
+
+
+@router.get("/health/sync/status")
+def sync_status(db=Depends(transaction, scope="function"), user=Depends(patient)):
+    devices = [d for d in entries(db, user["id"], ["device"]) if not d.get("revoked")]
+    synced = [f for f in entries(db, user["id"], ["fitness"]) if f.get("source")]
+    last_sync = max((d.get("last_sync") or 0 for d in devices), default=None)
+    return {"device_count": len(devices), "last_sync": last_sync, "synced_records": len(synced), "devices": devices}
+
+
+@router.get("/health/analytics/trends")
+def analytics_trends(db=Depends(transaction, scope="function"), user=Depends(patient)):
+    rows = entries(db, user["id"], ["vital", "fitness"])
+    return ml.analyze_trends(rows)
+
+
+@router.get("/health/wellness/summary")
+def wellness_summary(db=Depends(transaction, scope="function"), user=Depends(patient)):
+    moods = entries(db, user["id"], ["mood"])
+    today = local_day(get_profile(db, user["id"]))
+    cutoff = (today - timedelta(days=6)).isoformat()
+    recent = [m for m in moods if m.get("day", "") >= cutoff]
+    if not recent:
+        return {"days_logged": 0, "avg_mood": None, "avg_stress": None, "pattern": "Log at least 3 check-ins to see weekly mood patterns."}
+    avg_mood = round(sum(m["mood"] for m in recent) / len(recent), 2)
+    avg_stress = round(sum(m["stress"] for m in recent) / len(recent), 2)
+    pattern = "Steady calm week" if avg_mood >= 3.8 and avg_stress <= 2.5 else "Elevated stress noted — consider paced breathing or a short walk" if avg_stress >= 3.5 else "Balanced mood pattern across recent check-ins"
+    return {"days_logged": len(recent), "avg_mood": avg_mood, "avg_stress": avg_stress, "pattern": pattern}

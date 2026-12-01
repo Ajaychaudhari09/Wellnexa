@@ -3,7 +3,7 @@ import re
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from . import local_model, schemas as S
+from . import local_model, ml, nlp, schemas as S
 from .auth import attempt, transaction
 from .care import patient
 from .health import get_profile, lab_status, owned, save
@@ -47,6 +47,20 @@ def tokens(text):
     return {word.rstrip("s") for word in re.findall(r"[a-z]{3,}", text.lower()) if word not in STOP}
 
 
+
+def _cosine_score(query_text: str, doc_text: str) -> float:
+    q_toks = tokens(query_text)
+    d_toks = tokens(doc_text)
+    if not q_toks or not d_toks:
+        return 0.0
+    overlap = len(q_toks & d_toks)
+    return overlap / ((len(q_toks) ** 0.5) * (len(d_toks) ** 0.5))
+
+
+@router.get("/ml-status")
+def ml_status(user=Depends(patient)):
+    return ml.INTENT_CLASSIFIER.metrics
+
 def advice(db, owner, question, allow_records):
     if crisis(question) or emergency(question):
         severity = "crisis" if crisis(question) else "emergency"
@@ -58,9 +72,13 @@ def advice(db, owner, question, allow_records):
                 "flag": "referral", "provider_mode": "safety_refusal", "sources": []}
     query = tokens(question)
     matches = []
+    intent_info = ml.INTENT_CLASSIFIER.predict(question)
     for row in db.execute("SELECT * FROM knowledge"):
-        relevance = len(query & tokens(f'{row["title"]} {row["summary"]}'))
-        if relevance and not REFUSE.search(row["summary"]) and not emergency(row["summary"]):
+        doc_str = f'{row["title"]} {row["summary"]}'
+        kw = len(query & tokens(doc_str))
+        cos = _cosine_score(question, doc_str)
+        relevance = kw + (2.0 * cos if cos >= 0.12 else 0.0)
+        if kw and not REFUSE.search(row["summary"]) and not emergency(row["summary"]):
             matches.append((relevance, row["summary"], {"title": row["title"], "url": row["url"], "publisher": row["publisher"]}))
     if allow_records and (" my " in f" {question.casefold()} " or query & {"record", "result", "reading", "medicine", "lab", "metric"}):
         for item in entries(db, owner, ["lab", "medicine", "vital", "fitness"]):
@@ -88,7 +106,7 @@ def advice(db, owner, question, allow_records):
                 "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
     provider_mode = "ollama_ranked" if model and model.startswith("ollama:") else "deterministic_extractive"
     return {"answer": "\n\n".join(f"{text} [{i}]" for i, (_, text, _) in enumerate(chosen, 1)),
-            "flag": None, "provider_mode": provider_mode,
+            "flag": None, "provider_mode": provider_mode, "intent": intent_info,
             "sources": [source for _, _, source in chosen], **({"model": model} if model else {})}
 
 

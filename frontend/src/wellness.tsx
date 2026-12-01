@@ -15,6 +15,24 @@ export function Nutrition({ info, change, version }: any) {
   const savedGroceries = useLoad('/health/grocery-list', version);
   const [groceries, setGroceries] = useState<any[]>([]);
   useEffect(() => { if (savedGroceries.data?.items) setGroceries(savedGroceries.data.items); }, [savedGroceries.data]);
+  const [nlText, setNlText] = useState('');
+  const [nlResult, setNlResult] = useState<any>(null);
+  async function parseMealText(e: any) {
+    e.preventDefault();
+    if (!nlText.trim()) return;
+    setError('');
+    try {
+      const res = await api('/health/foods/parse', 'POST', {text: nlText});
+      setNlResult(res);
+    } catch (err) { setError((err as Error).message); }
+  }
+  async function confirmParsedMeal() {
+    if (!nlResult?.items?.length) return;
+    for (const item of nlResult.items) {
+      await api('/health/foods', 'POST', {food: item.food, grams: item.grams, meal: 'Lunch', day: dayFilter});
+    }
+    setNlResult(null); setNlText(''); change();
+  }
   const target = info.indicators.calorie_target;
   const all = info.rows.filter((r: any) => r.kind === 'food' && r.day === dayFilter);
   const keys = ['kcal','protein','carbs','fat'];
@@ -46,6 +64,19 @@ export function Nutrition({ info, change, version }: any) {
   <div className="tabs">{[['log','Food log'],['plan','Meal plan & groceries']].map(([key,text]) => <button className={key===tab ? 'selected' : ''} aria-pressed={key===tab} key={key} onClick={() => setTab(key)}>{text}</button>)}</div>
   {profile.allergies?.length > 0 && <Alert>Recorded allergies: {profile.allergies.join(', ')}. Verify ingredient labels and cross-contact information.</Alert>}
   {tab === 'log' && <div className="grid columns">
+    <Card title="Natural-language food logger" note="Describe a meal in plain English or Hinglish (e.g. 'two rotis, one dal and 100g paneer').">
+      <form className="form" onSubmit={parseMealText}>
+        <Field label="What did you eat?" value={nlText} onChange={(e: any) => setNlText(e.target.value)} placeholder="I ate two rotis, one bowl of dal and 100 grams of paneer" />
+        <button className="button secondary" type="submit" disabled={!nlText.trim()}>Parse meal</button>
+      </form>
+      {nlResult && <div className="subsection" style={{marginTop: '12px'}}>
+        {nlResult.items?.length ? <>
+          {nlResult.items.map((it: any, i: number) => <Row key={i} Icon={Apple} title={it.food} note={it.grams + ' g · ' + it.nutrients.kcal + ' kcal'} />)}
+          {nlResult.assumptions?.map((a: string, i: number) => <p className="muted" key={i}>{a}</p>)}
+          <button className="button primary small" onClick={confirmParsedMeal}>Confirm & log meal</button>
+        </> : <p className="muted">No catalog foods matched. Try logging from the catalog button above.</p>}
+      </div>}
+    </Card>
     <Card title="Daily totals" note={day(dayFilter)} action={<Field label="Log date" type="date" max={info.today} value={dayFilter} onChange={(e: any) => e.target.value && setDay(e.target.value)}/>}>
       <div className="chart-value"><strong>{count(totals.kcal)}</strong><span>kcal {target ? 'of ' + count(target) : 'logged'}</span></div>
       {target && <Progress max={target} value={totals.kcal} label="Energy toward calorie target"/>}
@@ -95,7 +126,9 @@ const metrics = [
   ['steps','Steps',Footprints], ['exercise','Exercise',Activity], ['sleep','Sleep',Moon], ['water','Water',Droplets], ['weight','Weight',Scale]
 ] as const;
 
-export function Fitness({ info, change }: any) {
+export function Fitness({ info, change, version }: any) {
+  const syncInfo = useLoad('/health/sync/status', version);
+  const mlTrends = useLoad('/health/analytics/trends', version);
   const [modal, setModal] = useState('');
   const [metric, setMetric] = useState<string>('steps');
   const [target, setTarget] = useState<any>(null);
@@ -127,6 +160,17 @@ export function Fitness({ info, change }: any) {
         <div className="empty compact-empty">No {label.toLowerCase()} entries this week.</div>}
     </Card>;
   })}</div>
+  <div className="grid columns">
+    <Card title="Android Health Connect sync" note="Companion app (WellNexa Sync) keeps daily steps deduplicated.">
+      <p className="muted">Authorized devices: {syncInfo.data?.device_count ?? 0} · Synced records: {syncInfo.data?.synced_records ?? 0}</p>
+      <p className="muted">{syncInfo.data?.last_sync ? 'Last sync: ' + new Date(syncInfo.data.last_sync * 1000).toLocaleString() : 'No Android device paired yet. Use WellNexa Sync APK or log manually above.'}</p>
+    </Card>
+    <Card title="Statistical trend signals" note="7-day moving average and linear trend (non-clinical).">
+      {mlTrends.data?.metrics && Object.keys(mlTrends.data.metrics).length ? Object.entries(mlTrends.data.metrics).slice(0, 4).map(([k, v]: any) => (
+        <Row key={k} Icon={Gauge} title={title(k)} note={`7d avg: ${v.moving_avg_7d} · Trend: ${v.direction}${v.anomalies?.length ? ' · ' + v.anomalies.length + ' outlier(s)' : ''}`} />
+      )) : <p className="muted">Log at least 3 days of metrics to see trend signals.</p>}
+    </Card>
+  </div>
   <Card title="Recent logs">{history.length ? history.slice(0,50).map((item: any) => <Row key={item.id} title={title(item.metric)} note={day(item.day) + (item.detail ? ' · ' + item.detail : '')}>
     <strong>{count(item.value)} {units[item.metric]}</strong><button className="button secondary small" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button>
   </Row>) : <Empty Icon={Activity}>Your activity logs will appear here.</Empty>}</Card>
