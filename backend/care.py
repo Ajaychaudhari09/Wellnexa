@@ -144,10 +144,17 @@ def grants(db=Depends(transaction, scope="function"), user=Depends(patient)):
                  FROM grants g JOIN users u ON g.doctor=u.id WHERE g.patient=? ORDER BY g.rowid DESC""", (user["id"],))]
 
 
+def sharing_allowed(db, patient_id):
+    pref = next(iter(entries(db, patient_id, ["consent_prefs"])), None)
+    return True if pref is None else bool(pref.get("allow_doctor_sharing", True))
+
+
 @router.post("/grants", status_code=201)
 def grant(data: S.Consent, db=Depends(transaction, scope="function"), user=Depends(patient)):
     verified_doctor(db, data.doctor)
     ident = user["id"]
+    if not sharing_allowed(db, ident):
+        raise HTTPException(403, "Doctor sharing is disabled in your privacy settings.")
     for category in set(data.categories):
         db.execute("UPDATE grants SET revoked=1 WHERE patient=? AND doctor=? AND category=? AND revoked=0",
                    (ident, data.doctor, category))
@@ -174,9 +181,10 @@ def access(db=Depends(transaction, scope="function"), user=Depends(patient)):
 
 
 def active(db, ident, patient_id=None):
-    return db.execute("""SELECT g.*,u.name FROM grants g JOIN users u ON g.patient=u.id
+    rows = db.execute("""SELECT g.*,u.name FROM grants g JOIN users u ON g.patient=u.id
                          WHERE g.doctor=? AND g.revoked=0 AND g.expires>? AND (? IS NULL OR g.patient=?)
                          ORDER BY u.name,g.category""", (ident, now(), patient_id, patient_id)).fetchall()
+    return [row for row in rows if sharing_allowed(db, row["patient"])]
 
 
 @router.get("/doctor/profile")

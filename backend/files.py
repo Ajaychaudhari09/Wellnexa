@@ -61,7 +61,7 @@ class ConfirmRequest(S.Input):
 
 
 def worker(raw, media, category, action):
-    allowed = ("PATH", "LANG", "LC_ALL", "TESSDATA_PREFIX", "WELLNEXA_OCR_LANG", "SYSTEMROOT")
+    allowed = ("PATH", "LANG", "LC_ALL", "TESSDATA_PREFIX", "WELLNEXA_OCR_LANG", "WELLNEXA_TESSERACT_CMD", "SYSTEMROOT", "WINDIR", "PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA", "TEMP", "TMP", "PATHEXT")
     environment = {key: os.environ[key] for key in allowed if key in os.environ}
     try:
         result = subprocess.run([sys.executable, "-m", "backend.ocr_worker", action, media, category], check=True,

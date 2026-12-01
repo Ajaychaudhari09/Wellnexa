@@ -433,3 +433,32 @@ def test_nutrition_allergies_and_reminders(patient_client):
         assert r.status_code == 201
         rid = r.json()["id"]
         assert patient_client.post(f"/api/health/reminders/{rid}", json={"action": "dismiss"}).status_code == 200
+
+
+def test_sharing_consent_enforcement_blocks_and_restores_grants(patient_client):
+    doc_client, doc = make_verified_doctor()
+    today = patient_client.get("/api/health/workspace").json()["today"]
+    assert patient_client.post("/api/health/labs", json={
+        "name": "Hemoglobin", "value": 13.5, "unit": "g/dL", "day": today
+    }).status_code == 201
+
+    # Grant access while sharing is enabled
+    assert patient_client.post("/api/grants", json={
+        "doctor": doc["id"], "categories": ["labs"], "days": 7
+    }).status_code == 201
+    assert doc_client.get(f"/api/doctor/patients/{patient_client.user['id']}").status_code == 200
+
+    # Disable doctor sharing in privacy preferences -> existing grant hidden & new grants blocked (403)
+    assert patient_client.put("/api/health/consent", json={
+        "allow_ai_analysis": False, "allow_doctor_sharing": False, "data_retention_days": 365
+    }).status_code == 200
+    assert doc_client.get(f"/api/doctor/patients/{patient_client.user['id']}").status_code == 404
+    assert patient_client.post("/api/grants", json={
+        "doctor": doc["id"], "categories": ["labs"], "days": 7
+    }).status_code == 403
+
+    # Re-enable doctor sharing -> access restored
+    assert patient_client.put("/api/health/consent", json={
+        "allow_ai_analysis": False, "allow_doctor_sharing": True, "data_retention_days": 365
+    }).status_code == 200
+    assert doc_client.get(f"/api/doctor/patients/{patient_client.user['id']}").status_code == 200

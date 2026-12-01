@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -26,11 +27,26 @@ FREQUENCY = re.compile(r"\b(?:once daily|twice daily|three times daily|once a da
 DURATION = re.compile(r"\b(?:for\s+)?(\d+\s+(?:days?|weeks?|months?))\b", re.I)
 
 
+def resolve_tesseract():
+    for candidate in (
+        os.getenv("WELLNEXA_TESSERACT_CMD"),
+        shutil.which("tesseract"),
+        r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        r"C:\Program Files (x86)\Tesseract-OCR\tesseract.exe",
+        "/usr/bin/tesseract",
+        "/opt/homebrew/bin/tesseract",
+    ):
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    raise FileNotFoundError("tesseract")
+
+
 def scan(image, stop):
     grey = ImageOps.autocontrast(image.convert("L"))
     pixels = io.BytesIO()
     grey.save(pixels, format="PNG")
-    result = subprocess.run(["tesseract", "stdin", "stdout", "-l", os.getenv("WELLNEXA_OCR_LANG", "eng"), "tsv"],
+    cmd = resolve_tesseract()
+    result = subprocess.run([cmd, "stdin", "stdout", "-l", os.getenv("WELLNEXA_OCR_LANG", "eng"), "tsv"],
                             input=pixels.getvalue(), capture_output=True, check=True,
                             timeout=max(1, stop - time.monotonic()), env={**os.environ, "OMP_THREAD_LIMIT": "1"})
     lines, scores = {}, []
@@ -173,7 +189,9 @@ if __name__ == "__main__":
             output = {"ok": True}
         else:
             output = extract(raw, media, kind)
-    except (TimeoutError, subprocess.TimeoutExpired, subprocess.CalledProcessError, FileNotFoundError):
+    except FileNotFoundError:
+        output = {"error": "Tesseract OCR is not installed on this server. Install Tesseract 5 or enter details manually."}
+    except (TimeoutError, subprocess.TimeoutExpired, subprocess.CalledProcessError):
         output = {"error": "OCR could not finish. You can still enter details manually."}
     except ValueError as exc:
         # Limit messages to fixed validation wording.

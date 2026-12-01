@@ -121,10 +121,17 @@ function MedicineFields({ initial = {}, today }: any) {
   </>;
 }
 
+const PHARMACIES = [
+  {name: 'Netmeds', url: (q: string) => 'https://www.netmeds.com/catalogsearch/result?q=' + encodeURIComponent(q)},
+  {name: 'Truemeds', url: (q: string) => 'https://www.truemeds.in/search/' + encodeURIComponent(q)},
+  {name: 'Apollo Pharmacy', url: (q: string) => 'https://www.apollopharmacy.in/search-medicines/' + encodeURIComponent(q)},
+];
+
 export function Medicines({ info, change, run, version }: any) {
   const [tab, setTab] = useState('today');
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
+  const [buyQuery, setBuyQuery] = useState('');
   const docs = useLoad(tab === 'prescriptions' ? '/health/documents' : null, version);
   const medicines = info.rows.filter((r: any) => r.kind === 'medicine');
   const prescriptions = info.rows.filter((r: any) => r.kind === 'prescription');
@@ -151,6 +158,12 @@ export function Medicines({ info, change, run, version }: any) {
       <Card title="Adherence" note="Based on scheduled doses and the statuses you logged.">
         {[7,30].map(days => { const a = info.adherence[days]; return <div key={days} className="goal-item"><div><span>Last {days} days</span><strong>{a.percent === null ? '—' : a.percent + '%'}</strong></div><Progress value={a.taken} max={a.scheduled} label={'Adherence for ' + days + ' days'}/><small>{a.taken} of {a.scheduled} scheduled doses logged as taken</small></div>; })}
         <button className="button secondary" onClick={() => setModal('dose')} disabled={!medicines.length}>Log a past dose</button>
+      </Card>
+      <Card title="Buy medicines online" note="Search and order directly on external pharmacies (requires a valid prescription for Rx items).">
+        <Field label="Search medicine name" value={buyQuery} onChange={(e: any) => setBuyQuery(e.target.value)} placeholder="e.g. Metformin 500mg"/>
+        <div className="action-row top-gap">
+          {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url(buyQuery.trim() || medicines[0]?.name || 'medicine')} target="_blank" rel="noopener noreferrer">{ph.name}</a>)}
+        </div>
       </Card>
     </div>}
     {tab === 'list' && <><Card title="Active schedules">
@@ -215,6 +228,7 @@ function MedicineRow({ item, setTarget, setModal, change }: any) {
     {item.status === 'stopped' && <Pill value="Stopped"/>}
     {item.allergy && <Pill value="Allergy match"/>}
     {alert && <Pill value="refill"/>}
+    {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url(item.name)} target="_blank" rel="noopener noreferrer">Buy · {ph.name}</a>)}
     <button className="button secondary small" onClick={() => {setTarget(item);setModal('history');}}>History</button>
     <button className="button secondary small" onClick={() => {setTarget(item);setModal('stock');}}>Update stock</button>
     <button className="button secondary small" onClick={async () => {

@@ -1,13 +1,5 @@
 # Gemini 2 — G2-SECURITY
 
-## Next review slice — 2026-12-01
-
-**Make consent controls effective and verify migration recovery.** The imported submission is under REVIEW, not fully accepted. Continue this slice on your updated worktree with the same owned paths.
-
-Search shows consent_prefs/allow_ai_analysis/allow_doctor_sharing/data_retention_days only in backend/main.py; persistence alone does not establish enforcement. Lead a policy review with Antigravity: define how saved preferences interact with per-request AI consent, grants and retention. Provide a shared read/check helper in your owned store/main files if needed; coordinate care enforcement with Gemini 1 and AI enforcement with Gemini 3. Add negative consent tests and existing-database migration/restart plus key/backup recovery checks in owned tests. Do not automatically delete patient data for a newly stored retention preference. Correct docs/SECURITY_VALIDATION.md GOV-02 from blanket passed until end-to-end policy evidence exists.
-
-Baseline: main import `b813e8e` plus the subsequent coordinator review-task commit. Prior HANDOFF claims of commits on agent branches do not match the local branch history: the submissions arrived through a ZIP import into main. Record the actual new commit SHA and test environment in your next handoff. Do not recreate already imported changes.
-
 ## Working location
 
 Open `C:\Users\AJAY CHAUDHARI\OneDrive\Downloads\wt-gemini-2` as the project, not this task folder. Branch: `agent/gemini-2`. This tracked folder holds instructions and your handoff; application files remain at their normal paths in your separate worktree.

@@ -1,13 +1,5 @@
 # Gemini 1 — G1-HEALTH
 
-## Next review slice — 2026-12-01
-
-**Validate sharing consent and integrated health flows.** The imported submission is under REVIEW, not fully accepted. Continue this slice on your updated worktree with the same owned paths.
-
-Coordinate with Gemini 2's reviewed consent policy; backend/care.py currently does not read consent_prefs. Reproduce whether allow_doctor_sharing=false prevents new grants and reads through existing grants, define revocation behavior in reviewed SCHEMA, then enforce the agreed policy in owned care routes. Add cross-owner/expired/revoked/disabled-sharing tests in tests/test_logic.py. Recheck new condition, medicine quantity/history and weight/version flows against Antigravity's actual requests. Report pending product-gated features separately, not as completed.
-
-Baseline: main import `b813e8e` plus the subsequent coordinator review-task commit. Prior HANDOFF claims of commits on agent branches do not match the local branch history: the submissions arrived through a ZIP import into main. Record the actual new commit SHA and test environment in your next handoff. Do not recreate already imported changes.
-
 ## Working location
 
 Open `C:\Users\AJAY CHAUDHARI\OneDrive\Downloads\wt-gemini-1` as the project, not this task folder. Branch: `agent/gemini-1`. This tracked folder holds instructions and your handoff; application files remain at their normal paths in your separate worktree.

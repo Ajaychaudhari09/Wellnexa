@@ -1,13 +1,5 @@
 # Antigravity — AG-CONTRACT-UI
 
-## Next review slice — 2026-12-01
-
-**Finish browser acceptance and missing patient controls.** The imported submission is under REVIEW, not fully accepted. Continue this slice on your updated worktree with the same owned paths.
-
-Coordinator passed typecheck and production build on imported main. Browser acceptance remains required. Add actual tests/e2e/safety.spec.ts/Playwright evidence for Mark area privacy/export, keyboard/touch, mobile, expired approvals and server errors; coordinate dependencies with OpenCode. Complete condition CRUD, medicine edit/stop/quantity/history and identity/consent UI against the integrated APIs, as listed pending in your handoff. First clarify consent and confirmation-edit semantics in SCHEMA for Gemini 1/2/3; do not assume saved preferences are enforced. Preserve pending product gates. Report exact tested flows and remaining gaps.
-
-Baseline: main import `b813e8e` plus the subsequent coordinator review-task commit. Prior HANDOFF claims of commits on agent branches do not match the local branch history: the submissions arrived through a ZIP import into main. Record the actual new commit SHA and test environment in your next handoff. Do not recreate already imported changes.
-
 ## Working location
 
 Open `C:\Users\AJAY CHAUDHARI\OneDrive\Downloads\wt-antigravity` as the project, not this task folder. Branch: `agent/antigravity`. This tracked folder holds instructions and your handoff; application files remain at their normal paths in your separate worktree.

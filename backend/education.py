@@ -96,6 +96,10 @@ def advice(db, owner, question, allow_records):
 def chat(data: S.Question, db=Depends(transaction, scope="function"), user=Depends(patient)):
     if not attempt(db, f"education:{user['id']}", 20, 300):
         return JSONResponse({"detail": "Too many questions. Try again in a few minutes."}, 429)
+    if data.use_records:
+        pref = next(iter(entries(db, user["id"], ["consent_prefs"])), None)
+        if pref is not None and not pref.get("allow_ai_analysis", False):
+            return JSONResponse({"detail": "Enable AI analysis over saved records in your privacy settings."}, 403)
     output = {"model": MODEL, **advice(db, user["id"], data.question, data.use_records), "disclaimer": NOTICE}
     if output["flag"] in ("crisis", "emergency"):
         audit(db, user["id"], "red_flag", "assistant")

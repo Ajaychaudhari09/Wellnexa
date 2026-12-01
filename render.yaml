@@ -1,0 +1,45 @@
+services:
+  - type: web
+    name: wellnexa
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/status
+    envVars:
+      - key: PORT
+        value: "8000"
+      - key: WELLNEXA_STATE
+        value: /var/lib/wellnexa
+      - key: WELLNEXA_OCR_LANG
+        value: eng
+      # --- Mode 1: Quick Demo / Free Tier (no SMTP required) ---
+      - key: WELLNEXA_DEMO
+        value: "1"
+      # --- Mode 2: Production (uncomment & fill these in Render Dashboard) ---
+      # - key: WELLNEXA_ENV
+      #   value: production
+      # - key: WELLNEXA_DEMO
+      #   value: "0"
+      # - key: WELLNEXA_PUBLIC_URL
+      #   value: https://wellnexa.onrender.com
+      # - key: WELLNEXA_JWT_KEY
+      #   generateValue: false
+      #   sync: false
+      # - key: WELLNEXA_DATA_KEY
+      #   generateValue: false
+      #   sync: false
+      # - key: WELLNEXA_SMTP_HOST
+      #   sync: false
+      # - key: WELLNEXA_SMTP_PORT
+      #   value: "465"
+      # - key: WELLNEXA_SMTP_FROM
+      #   sync: false
+      # - key: WELLNEXA_SMTP_USER
+      #   sync: false
+      # - key: WELLNEXA_SMTP_PASSWORD
+      #   sync: false
+    # Persistent disk (requires Starter plan or higher; remove if staying on Free plan):
+    # disk:
+    #   name: wellnexa-data
+    #   mountPath: /var/lib/wellnexa
+    #   sizeGB: 1

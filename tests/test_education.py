@@ -72,3 +72,24 @@ def test_local_model_never_receives_records_when_use_records_true(edu_client, mo
     assert called is False
     assert res.json()["provider_mode"] == "deterministic_extractive"
     assert res.json()["sources"][0]["record"]
+
+
+def test_ai_consent_preference_enforced(edu_client):
+    c = edu_client
+    today = c.get("/api/health/workspace").json()["today"]
+    assert c.post("/api/health/metrics", json={"metric": "steps", "value": 6000, "day": today}).status_code == 201
+
+    # Explicitly disable AI analysis -> use_records=True blocked with 403, public chat still allowed
+    assert c.put("/api/health/consent", json={
+        "allow_ai_analysis": False, "allow_doctor_sharing": True, "data_retention_days": 365
+    }).status_code == 200
+    assert c.post("/api/education/chat", json={"question": "Show my steps", "use_records": True}).status_code == 403
+    assert c.post("/api/education/chat", json={"question": "What supports healthy sleep?", "use_records": False}).status_code == 200
+
+    # Enable AI analysis -> use_records=True succeeds
+    assert c.put("/api/health/consent", json={
+        "allow_ai_analysis": True, "allow_doctor_sharing": True, "data_retention_days": 365
+    }).status_code == 200
+    res = c.post("/api/education/chat", json={"question": "Show my steps", "use_records": True})
+    assert res.status_code == 200
+    assert res.json()["sources"][0]["record"]

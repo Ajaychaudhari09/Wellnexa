@@ -1,0 +1,32 @@
+name: Verify WellNexa
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install Tesseract OCR
+        run: sudo apt-get update && sudo apt-get install -y tesseract-ocr tesseract-ocr-eng
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.lock
+      - name: Install Node dependencies
+        run: npm ci
+      - name: Run Python tests
+        run: python -m pytest -v
+      - name: Run launcher tests
+        run: node --test tests/launcher.test.mjs
+      - name: Typecheck and build frontend
+        run: npm run typecheck && npm run build

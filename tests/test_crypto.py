@@ -184,3 +184,28 @@ def test_vv_boundaries_idor_csrf_and_replay():
         assert c1.post("/api/auth/refresh").status_code == 200
         assert TestClient(app, headers=HEAD).post("/api/auth/refresh", headers={"Cookie": f"wn_refresh={tok}"}).status_code == 401
         assert c1.get("/api/auth/me").status_code == 401
+
+
+def test_legacy_v1_to_v2_migration_and_recovery(tmp_path, monkeypatch):
+    legacy_db = tmp_path / "wellnexa.db"
+    with closing(sqlite3.connect(legacy_db)) as db:
+        db.executescript("""
+        CREATE TABLE users (
+         id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+         role TEXT NOT NULL CHECK(role IN ('patient','doctor','admin')), password TEXT NOT NULL,
+         registration BLOB, verified INTEGER NOT NULL DEFAULT 0, totp BLOB,
+         pending_totp BLOB, totp_step INTEGER NOT NULL DEFAULT -1,
+         failures INTEGER NOT NULL DEFAULT 0, locked INTEGER NOT NULL DEFAULT 0
+        );
+        INSERT INTO users(id,email,name,role,password) VALUES('u1','legacy@demo.example','Legacy','patient','hash');
+        """)
+        db.commit()
+
+    monkeypatch.setattr(store, "STATE", tmp_path)
+    store.initialize()
+    with closing(sqlite3.connect(legacy_db)) as db:
+        cols = {r[1] for r in db.execute("PRAGMA table_info(users)").fetchall()}
+        assert "email_verified" in cols
+        versions = {r[0] for r in db.execute("SELECT version FROM schema_migrations").fetchall()}
+        assert {1, 2}.issubset(versions)
+        assert db.execute("SELECT email_verified FROM users WHERE id='u1'").fetchone()[0] == 0

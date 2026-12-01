@@ -1,13 +1,5 @@
 # OpenCode — OC-TOOLING
 
-## Next review slice — 2026-12-01
-
-**Finish Windows worktree manager and browser test prerequisites.** The imported submission is under REVIEW, not fully accepted. Continue this slice on your updated worktree with the same owned paths.
-
-Coordinator independently passed typecheck/build and all 8 launcher tests on the current Windows environment; the old Node-18 build blocker no longer applies here. Update setup evidence. Implement/verify the remaining scripts/orchestrate.ps1 and disposable-repository safety cases from your original task; never mutate real worker trees during tests. Supply Playwright dependencies to Antigravity via owned manifests and verify Windows status command. Report missing tooling honestly; do not mark the whole orchestration task complete based on launcher tests.
-
-Baseline: main import `b813e8e` plus the subsequent coordinator review-task commit. Prior HANDOFF claims of commits on agent branches do not match the local branch history: the submissions arrived through a ZIP import into main. Record the actual new commit SHA and test environment in your next handoff. Do not recreate already imported changes.
-
 ## Working location
 
 Open `C:\Users\AJAY CHAUDHARI\OneDrive\Downloads\wt-opencode` as the project, not this task folder. Branch: `agent/opencode`. This tracked folder holds instructions and your handoff; application files remain at their normal paths in your separate worktree.
