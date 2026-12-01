@@ -120,28 +120,24 @@ All Pydantic request models inherit `Input` (`extra="forbid"`, `allow_inf_nan=Fa
    ```
 3. **Idempotent Confirmation (`POST /api/health/documents/{id}/confirm`):**
    - **Request:**
-      ```json
-      {
-        "idempotency_key": "string (1..64 chars)",
-        "items": [
-          {
-            "candidate_id": "string | null",
-            "lab": { "name": "...", "value": 13.1, "unit": "g/dL", "low": 12.0, "high": 15.5, "day": "2026-11-30" }
-          },
-          {
-            "candidate_id": null,
-            "prescription": { "medicines": [...], "instructions": "..." }
-          }
-        ]
-      }
-      ```
-      `items` must be nonempty and bounded (1..50 items). Each item must contain exactly one of `lab` or `prescription` (mutually exclusive — never both); `candidate_id` may be `null` only for manual-add-from-doc entries. The backend must verify owner/document/candidate matching before any write: a `candidate_id` that does not belong to this document and owner is `404`.
-   - **Replay order (`H04`):**
-      1. Check same-key/different-payload conflict FIRST: if `idempotency_key` is already recorded on this document with a different `items` payload, return `409 {"detail": "Idempotency key reused with a different payload."}` before any replay-success branch.
-      2. If `candidate_id` is already `status == "confirmed"` (or `idempotency_key` already recorded on this document with the same payload), **do not** insert a new `lab`/`prescription` entry; return the existing `linked_record_id` and current document state (`200 OK`, outcome `duplicate`).
-      3. Otherwise, compare `confirmed` payload against `detected` to compute `user_corrected: bool`, insert `lab` or `prescription` with `document: doc_id` and `candidate_id`, update candidate `status = "confirmed"`, `confirmed_at`, `linked_record_id`.
-      4. Changed values submitted for an already-confirmed candidate under a **new** key return `200 OK` with outcome `confirmed` and a NEW `linked_record_id` — the edit is recorded as a separate record, never silently merged into the existing confirmed record. The original confirmed record remains unchanged.
-   - Executes in a single `BEGIN IMMEDIATE` SQLite transaction.
+     ```json
+     {
+       "idempotency_key": "string (1..64 chars)",
+       "items": [
+         {
+           "candidate_id": "string | null (null for manual-add-from-doc)",
+           "lab": { "name": "...", "value": 13.1, "unit": "g/dL", "low": 12.0, "high": 15.5, "day": "2026-11-30" },
+           "prescription": { "medicines": [...], "instructions": "..." }
+         }
+       ]
+     }
+     ```
+   - **Transactional Guarantees (`H04`, `H07`):**
+     - Executes in a single `BEGIN IMMEDIATE` SQLite transaction.
+   - Each item must contain exactly one of `lab` or `prescription` (mutually exclusive); `candidate_id` may be `null` only for manual-add-from-doc entries.
+   - If `candidate_id` is already `status == "confirmed"` (or `idempotency_key` already recorded on this document), **do not** insert a new `lab`/`prescription` entry; return the existing `linked_record_id` and current document state (`200 OK`).
+   - If an `idempotency_key` already recorded on this document is reused with a different `items` payload, return `409 {"detail": "Idempotency key reused with a different payload."}`.
+   - Otherwise, compare `confirmed` payload against `detected` to compute `user_corrected: bool`, insert `lab` or `prescription` with `document: doc_id` and `candidate_id`, update candidate `status = "confirmed"`, `confirmed_at`, `linked_record_id`.
    - **Response (`200`):**
      ```json
      {

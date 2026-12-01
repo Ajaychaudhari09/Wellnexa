@@ -1,4 +1,5 @@
 """Decode untrusted documents in a disposable subprocess."""
+import hashlib
 import io
 import json
 import os
@@ -42,18 +43,69 @@ def scan(image, stop):
     return "\n".join(" ".join(words) for words in lines.values()), round(sum(scores) / len(scores), 1) if scores else 0
 
 
-def parse(text, kind):
+def make_candidate_id(page_num, idx, kind, detected):
+    raw_key = f"{page_num}:{idx}:{kind}:{json.dumps(detected, sort_keys=True)}"
+    return hashlib.sha256(raw_key.encode()).hexdigest()[:32]
+
+
+def infer_report_type(candidates):
+    names = {c.get("name", "").casefold() for c in candidates}
+    if names & {"hemoglobin", "platelets", "white blood cell count"}:
+        return "CBC"
+    if names & {"total cholesterol", "hdl", "ldl", "triglycerides"}:
+        return "LIPID_PROFILE"
+    if names & {"glucose", "fasting glucose", "hba1c"}:
+        return "BLOOD_GLUCOSE"
+    if "tsh" in names:
+        return "THYROID"
+    return "UNKNOWN"
+
+
+def parse(text, kind, page_num=1):
     result = []
-    for line in text.splitlines():
+    for idx, line in enumerate(text.splitlines()):
         if kind == "report" and (match := LAB_LINE.match(line)):
             label, value, unit, low, high = match.groups()
-            result.append({"name": LAB_NAMES[label.casefold()], "value": float(value), "unit": unit,
-                           "low": float(low) if low else None, "high": float(high) if high else None, "status": "needs_review"})
+            detected = {
+                "name": LAB_NAMES[label.casefold()],
+                "value": float(value),
+                "unit": unit,
+                "low": float(low) if low else None,
+                "high": float(high) if high else None,
+            }
+            result.append({
+                **detected,
+                "candidate_id": make_candidate_id(page_num, idx, "lab", detected),
+                "source_page": page_num,
+                "kind": "lab",
+                "detected": detected,
+                "confirmed": None,
+                "user_corrected": False,
+                "status": "needs_review",
+                "confirmed_at": None,
+                "linked_record_id": None,
+            })
         elif kind == "prescription" and (match := DRUG_LINE.match(line)):
             name, dose, rest = match.groups()
             frequency, duration = FREQUENCY.search(rest), DURATION.search(rest)
-            result.append({"name": name, "dose": dose, "frequency": frequency[0] if frequency else "",
-                           "duration": duration[1] if duration else "", "status": "needs_review"})
+            detected = {
+                "name": name,
+                "dose": dose,
+                "frequency": frequency[0] if frequency else "",
+                "duration": duration[1] if duration else "",
+            }
+            result.append({
+                **detected,
+                "candidate_id": make_candidate_id(page_num, idx, "prescription", detected),
+                "source_page": page_num,
+                "kind": "prescription",
+                "detected": detected,
+                "confirmed": None,
+                "user_corrected": False,
+                "status": "needs_review",
+                "confirmed_at": None,
+                "linked_record_id": None,
+            })
     return result[:100]
 
 
@@ -89,13 +141,17 @@ def extract(raw, media, kind):
                 raise ValueError("Image is too large to process.")
             text, confidence = scan(ImageOps.exif_transpose(image), stop)
             pages.append({"text": text[:20000], "confidence": confidence, "mode": "OCR"})
-    candidates = [candidate for page in pages if page["confidence"] is None or page["confidence"] >= 60
-                  for candidate in parse(page["text"], kind)][:100]
+    candidates = [candidate for page_num, page in enumerate(pages, 1)
+                  if page["confidence"] is None or page["confidence"] >= 60
+                  for candidate in parse(page["text"], kind, page_num)][:100]
     warnings = [f"Page {i + 1} needs manual review." for i, page in enumerate(pages)
                 if not page["text"].strip() or (page["confidence"] is not None and page["confidence"] < 60)]
     if not candidates:
         warnings.append("No structured values were found. Review the text or enter the details manually.")
-    return {"pages": pages, "candidates": candidates, "warnings": warnings}
+    out = {"pages": pages, "candidates": candidates, "warnings": warnings}
+    if kind == "report":
+        out["report_type"] = infer_report_type(candidates)
+    return out
 
 
 if __name__ == "__main__":

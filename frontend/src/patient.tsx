@@ -114,6 +114,8 @@ function MedicineFields({ initial = {}, today }: any) {
       <Field label="End date" name="end" type="date" defaultValue={linked ? undefined : after(today, 30)} required/>
       <Field label="Quantity remaining" name="quantity" type="number" min="0" max="100000"/>
       <Field label="Refill alert at (units)" name="threshold" type="number" defaultValue="5" min="0" max="10000" required/>
+      <Field label="Dose quantity" name="dosage_quantity" type="number" step="any" defaultValue="1" min="0.1" max="100" required/>
+      <Field label="Dose unit" name="dosage_unit" defaultValue="unit" required maxLength={200}/>
     </div>
     <Field label="Additional reminder times" name="additional" placeholder="13:00, 20:00" hint="Optional, separated by commas."/>
   </>;
@@ -127,11 +129,14 @@ export function Medicines({ info, change, run, version }: any) {
   const medicines = info.rows.filter((r: any) => r.kind === 'medicine');
   const prescriptions = info.rows.filter((r: any) => r.kind === 'prescription');
   const close = () => setModal('');
-  const isToday = (m: any) => m.start <= info.today && m.end >= info.today;
+  const historyState = useLoad(modal === 'history' && target ? '/health/medicines/' + target.id + '/history' : null, version);
+  const isToday = (m: any) => m.status !== 'stopped' && m.start <= info.today && m.end >= info.today;
   const log = (values: any) => api('/health/medicines', 'POST', {
     name:values.name, dose:values.dose, frequency:values.frequency, start:values.start, end:values.end,
     times:[values.first, ...String(values.additional).split(',').map(t => t.trim()).filter(Boolean)],
-    quantity:number(values.quantity), threshold:Number(values.threshold), prescription:target?.prescription || null
+    quantity:number(values.quantity), threshold:Number(values.threshold),
+    dosage_quantity:Number(values.dosage_quantity || 1), dosage_unit:values.dosage_unit || 'unit',
+    prescription:target?.prescription || null
   });
   return <>
     <PageHead title="Medicines" description="Track doses, refills and the prescriptions you receive.">
@@ -149,10 +154,10 @@ export function Medicines({ info, change, run, version }: any) {
       </Card>
     </div>}
     {tab === 'list' && <><Card title="Active schedules">
-      {medicines.filter(isToday).length ? medicines.filter(isToday).map((item: any) => <MedicineRow key={item.id} item={item} setTarget={setTarget} setModal={setModal}/>) :
+      {medicines.filter(isToday).length ? medicines.filter(isToday).map((item: any) => <MedicineRow key={item.id} item={item} setTarget={setTarget} setModal={setModal} change={change}/>) :
         <Empty Icon={PillIcon}>No active schedules.</Empty>}</Card>
       <Card title="Upcoming and finished schedules">
-        {medicines.filter((m: any) => !isToday(m)).length ? medicines.filter((m: any) => !isToday(m)).map((item: any) => <MedicineRow key={item.id} item={item} setTarget={setTarget} setModal={setModal}/>) : <Empty>No other schedules.</Empty>}
+        {medicines.filter((m: any) => !isToday(m)).length ? medicines.filter((m: any) => !isToday(m)).map((item: any) => <MedicineRow key={item.id} item={item} setTarget={setTarget} setModal={setModal} change={change}/>) : <Empty>No other schedules.</Empty>}
       </Card></>}
     {tab === 'prescriptions' && <div className="grid columns">
       <Card title="Your prescriptions" note="Clinician-issued prescriptions appear here when they are issued.">
@@ -177,6 +182,11 @@ export function Medicines({ info, change, run, version }: any) {
       onSave={(values: any) => api('/health/prescriptions','POST',prescriptionInput(values))}><PrescriptionFields/></DialogForm>}
     {modal === 'upload' && <UploadDialog category="prescription" close={close} change={change}/>}
     {modal === 'document' && <DocumentReview doc={target} today={info.today} close={close} change={change}/>}
+    {modal === 'history' && target && <Modal title={'Dose history · ' + target.name} close={close}>
+      <State state={historyState}>{(events: any[]) => events.length ? events.map((ev: any) =>
+        <Row key={ev.id} Icon={Clock3} title={day(ev.day) + ' · ' + ev.time.slice(0,5)} note={(ev.previous ? ev.previous + ' → ' : '') + ev.status + ' · ' + when(ev.changed, info.profile.timezone)}/>)
+        : <Empty Icon={Clock3}>No dose events logged yet.</Empty>}</State>
+    </Modal>}
     {modal === 'view' && <Modal title="Prescription details" close={close}>
       <p className="muted">By {target.author} · {when(target.created, info.profile.timezone)}</p>
       {target.medicines.map((d: any, i: number) => <Row key={i} Icon={PillIcon} title={d.name} note={[d.dose,d.frequency,d.duration].join(' · ')}>
@@ -198,13 +208,19 @@ function DoseDialog({ medicines, today, close, change }: any) {
   </DialogForm>;
 }
 
-function MedicineRow({ item, setTarget, setModal }: any) {
-  const alert = item.quantity !== null && item.quantity <= item.threshold;
+function MedicineRow({ item, setTarget, setModal, change }: any) {
+  const alert = item.status !== 'stopped' && item.quantity !== null && item.quantity <= item.threshold;
   return <Row Icon={PillIcon} title={item.name} note={[item.dose,item.frequency, item.times.map((t: string) => t.slice(0,5)).join(', '),
-    day(item.start) + ' — ' + day(item.end), item.quantity !== null ? item.quantity + ' units left' : ''].filter(Boolean).join(' · ')}>
+    day(item.start) + ' — ' + day(item.end), item.quantity !== null ? item.quantity + ' ' + (item.dosage_unit || 'units') + ' left' : ''].filter(Boolean).join(' · ')}>
+    {item.status === 'stopped' && <Pill value="Stopped"/>}
     {item.allergy && <Pill value="Allergy match"/>}
     {alert && <Pill value="refill"/>}
+    <button className="button secondary small" onClick={() => {setTarget(item);setModal('history');}}>History</button>
     <button className="button secondary small" onClick={() => {setTarget(item);setModal('stock');}}>Update stock</button>
+    <button className="button secondary small" onClick={async () => {
+      await api('/health/medicines/' + item.id, 'PATCH', {status: item.status === 'stopped' ? 'active' : 'stopped'});
+      change();
+    }}>{item.status === 'stopped' ? 'Resume' : 'Stop'}</button>
     <button className="button secondary small" onClick={() => {setTarget(item);setModal('remove');}}>Delete</button>
   </Row>;
 }
@@ -238,8 +254,8 @@ function UploadDialog({ category, close, change }: any) {
     }}>
     <div className="drop-zone" onDragOver={e => e.preventDefault()} onDrop={e => {e.preventDefault();const file = e.dataTransfer.files[0];if (file) {setDrop(file);setFilename(file.name);}}}>
       <UploadCloud size={30}/><strong>{filename || 'Drop a file here or choose one'}</strong>
-      <Field label="Document file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/png,image/jpeg" onChange={(e: any) => {setDrop(null);setFilename(e.target.files[0]?.name || '');}}/>
-      <small>PDF, JPG or PNG · 10 MB and 20 pages maximum</small>
+      <Field label="Document file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/png,image/jpeg,image/webp" onChange={(e: any) => {setDrop(null);setFilename(e.target.files[0]?.name || '');}}/>
+      <small>PDF, JPG, PNG or WEBP · 10 MB and 20 pages maximum</small>
     </div>
     <p className="muted">You’ll review extracted details before they become health records.</p>
   </DialogForm>;
@@ -255,6 +271,7 @@ function DocumentsList({ items, onOpen, onDelete }: any) {
 function DocumentReview({ doc, today, close, change }: any) {
   const [revision, setRevision] = useState(0);
   const [added, setAdded] = useState<any>({});
+  const [preview, setPreview] = useState(false);
   const state = useLoad('/health/documents/' + doc.id, revision);
   useEffect(() => {
     if (state.data?.status !== 'queued') return;
@@ -264,22 +281,45 @@ function DocumentReview({ doc, today, close, change }: any) {
   const isLab = doc.type === 'report';
   return <Modal title={'Review ' + doc.name} close={close}>
     <State state={state}>{(item: any) => <>
-      <div className="action-row"><Pill value={item.status}/><a className="button small secondary" href={'/api/health/documents/' + item.id + '/download'} download>Download original</a></div>
+      <div className="action-row">
+        <Pill value={item.status}/>
+        {item.report_type && <Pill value={item.report_type}/>}
+        <button className="button small secondary" onClick={() => setPreview(v => !v)}>{preview ? 'Hide original' : 'Preview original'}</button>
+        <a className="button small secondary" href={'/api/health/documents/' + item.id + '/download'} download>Download original</a>
+        {item.status === 'failed' && <button className="button small primary" onClick={async () => {
+          await api('/health/documents/' + item.id + '/retry', 'POST', {});
+          setRevision(n => n + 1);
+          change();
+        }}>Retry extraction</button>}
+      </div>
+      {preview && <div className="top-gap">{item.media === 'application/pdf'
+        ? <iframe title={'Original ' + item.name} src={'/api/health/documents/' + item.id + '/download?inline=1'} style={{width: '100%', height: '320px', border: '1px solid #d0d7de'}}/>
+        : <img alt={'Original ' + item.name} src={'/api/health/documents/' + item.id + '/download?inline=1'} style={{maxWidth: '100%', maxHeight: '320px'}}/>}</div>}
       {item.status === 'queued' && <p className="muted">Extracting text in the background. This view refreshes automatically.</p>}
       {item.error && <Alert danger>{item.error}</Alert>}
       {item.warnings?.map((warning: string) => <Alert key={warning}>{warning}</Alert>)}
       {item.pages?.map((p: any, i: number) => <details key={i} className="extracted"><summary>Page {i + 1} · {p.mode}{p.confidence !== null ? ' · ' + p.confidence + '% confidence' : ''}</summary><pre>{p.text}</pre></details>)}
-      {(item.status !== 'queued' || item.error) && <div className="document-candidates">{[...(item.candidates || []), {}].map((candidate, i) => <details key={i} open={i === 0 || undefined}>
-        <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : 'Enter details manually'}{added[i] ? ' · Saved' : ''}</summary>
-        {added[i] ? <p className="muted">Confirmed and saved.</p> : <Form onSave={async (v: any) => {
-          await (isLab ? api('/health/labs','POST',labInput(v,item.id)) : api('/health/prescriptions','POST',prescriptionInput(v,item.id)));
-          setAdded({...added,[i]:true});change();
-        }} label={isLab ? 'Confirm lab result' : 'Confirm prescription'}>
-          {isLab ? <LabFields candidate={candidate} today={today}/> :
-            <div className="form-grid">{[['name','Medicine name'],['dose','Dose as written'],['frequency','Frequency'],['duration','Duration']].map(([key,label]) => <Field key={key} label={label} name={key + '0'} defaultValue={candidate[key] || ''} required maxLength={200}/>)}
-              <Field label="Prescription instructions" name="instructions" area/></div>}
-        </Form>}
-      </details>)}</div>}
+      {(item.status !== 'queued' || item.error) && <div className="document-candidates">{[...(item.candidates || []), {}].map((candidate, i) => {
+        const saved = added[i] || (candidate.status === 'confirmed' ? {outcome: 'confirmed', linked_record_id: candidate.linked_record_id} : null);
+        return <details key={candidate.candidate_id || i} open={i === 0 || undefined}>
+          <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : 'Enter details manually'}{saved ? ' · Saved' : ''}</summary>
+          {saved ? <p className="muted">Confirmed ({saved.outcome}){saved.linked_record_id ? ' · Record ' + saved.linked_record_id : ''}.</p> : <Form onSave={async (v: any) => {
+            const payload = isLab
+              ? {candidate_id: candidate.candidate_id || null, lab: labInput(v)}
+              : {candidate_id: candidate.candidate_id || null, prescription: prescriptionInput(v)};
+            const key = 'confirm-' + item.id + '-' + (candidate.candidate_id || ('manual-' + i));
+            const res = await api('/health/documents/' + item.id + '/confirm', 'POST', {idempotency_key: key, items: [payload]});
+            const outcome = res.items?.[0] || {outcome: 'confirmed'};
+            setAdded({...added, [i]: outcome});
+            setRevision(n => n + 1);
+            change();
+          }} label={isLab ? 'Confirm lab result' : 'Confirm prescription'}>
+            {isLab ? <LabFields candidate={candidate} today={today}/> :
+              <div className="form-grid">{[['name','Medicine name'],['dose','Dose as written'],['frequency','Frequency'],['duration','Duration']].map(([key,label]) => <Field key={key} label={label} name={key + '0'} defaultValue={candidate[key] || ''} required maxLength={200}/>)}
+                <Field label="Prescription instructions" name="instructions" area/></div>}
+          </Form>}
+        </details>;
+      })}</div>}
     </>}</State>
   </Modal>;
 }
@@ -293,6 +333,7 @@ export function Records({ info, change, version }: any) {
   const explanation = useLoad(modal === 'explain' ? '/education/lab/' + target.id : null, version);
   const labs = info.rows.filter((item: any) => item.kind === 'lab').sort((a: any,b: any) => b.day.localeCompare(a.day));
   const readings = info.rows.filter((item: any) => item.kind === 'vital').sort((a: any,b: any) => b.day.localeCompare(a.day));
+  const conditions = info.rows.filter((item: any) => item.kind === 'condition');
   const notes = info.rows.filter((item: any) => item.kind === 'note');
   const timeline = [...info.rows.map((r: any) => ({...r, sort:r.day ? Date.parse(r.day)/1000 : r.created})),
     ...info.appointments.map((r: any) => ({...r, kind:'appointment', sort:r.when})), ...(docs.data || []).map((r: any) => ({...r, sort:r.created}))]
@@ -300,10 +341,10 @@ export function Records({ info, change, version }: any) {
   const close = () => setModal('');
   return <>
     <PageHead title="Health records" description="Store reports, review results and see your health history in one place.">
-      <button className="button secondary" onClick={() => setModal(tab === 'vitals' ? 'vital' : 'lab')}><PlusSmall/>{tab === 'vitals' ? 'Log vital' : 'Add lab result'}</button>
+      <button className="button secondary" onClick={() => setModal(tab === 'vitals' ? 'vital' : tab === 'conditions' ? 'condition' : 'lab')}><PlusSmall/>{tab === 'vitals' ? 'Log vital' : tab === 'conditions' ? 'Add condition' : 'Add lab result'}</button>
       <Add onClick={() => setModal('upload')}>Upload report</Add>
     </PageHead>
-    <div className="tabs">{[['labs','Reports & results'],['vitals','Vitals'],['timeline','Timeline'],['notes','Clinical notes']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab===key} onClick={() => setTab(key)}>{label}</button>)}</div>
+    <div className="tabs">{[['labs','Reports & results'],['vitals','Vitals'],['conditions','Conditions'],['timeline','Timeline'],['notes','Clinical notes']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab===key} onClick={() => setTab(key)}>{label}</button>)}</div>
     {tab === 'labs' && <div className="grid columns">
       <Card title="Confirmed lab results">{labs.length ? labs.map((item: any) => <Row Icon={Activity} key={item.id} title={item.name} note={item.value + ' ' + item.unit + ' · ' + day(item.day)}>
         <Pill value={item.range_status}/><button className="button secondary small" onClick={() => {setTarget(item);setModal('explain');}}>Details</button>
@@ -318,9 +359,21 @@ export function Records({ info, change, version }: any) {
         <strong>{item.value} {units[item.metric]}</strong><button className="button small secondary" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button>
       </Row>) : <Empty Icon={Activity} action={<button className="button secondary" onClick={() => setModal('vital')}>Log a reading</button>}>Your vital readings will appear here.</Empty>}
     </Card>}
-    {tab === 'timeline' && <Card title="Health timeline" action={<Field label="Filter events" options={['all','lab','vital','document','medicine','mood','food','fitness','appointment','prescription','reminder','note']} value={filter} onChange={(e: any) => setFilter(e.target.value)}/>}>
+    {tab === 'timeline' && <Card title="Health timeline" action={<Field label="Filter events" options={['all','lab','vital','condition','document','medicine','mood','food','fitness','appointment','prescription','reminder','note']} value={filter} onChange={(e: any) => setFilter(e.target.value)}/>}>
       {timeline.length ? timeline.map(item => <Row key={item.id} Icon={Clock3} title={item.name || item.title || item.metric && title(item.metric) || item.food || item.doctor_name || item.external || title(item.kind)}
         note={title(item.kind) + ' · ' + (item.day ? day(item.day) : when(item.sort,info.profile.timezone))}/>) : <Empty Icon={Clock3}>There are no events for this selection.</Empty>}
+    </Card>}
+    {tab === 'conditions' && <Card title="Medical conditions" note="Track active, resolved, or remission conditions.">
+      {conditions.length ? conditions.map((item: any) => <Row key={item.id} Icon={ClipboardList} title={item.name}
+        note={[item.status, item.diagnosed_date ? day(item.diagnosed_date) : '', item.notes].filter(Boolean).join(' · ')}>
+        <Pill value={item.status}/>
+        <button className="button small secondary" onClick={async () => {
+          const next = item.status === 'active' ? 'remission' : item.status === 'remission' ? 'resolved' : 'active';
+          await api('/health/conditions/' + item.id, 'PATCH', {status: next});
+          change();
+        }}>Cycle status</button>
+        <button className="button small secondary" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button>
+      </Row>) : <Empty Icon={ClipboardList} action={<button className="button secondary" onClick={() => setModal('condition')}>Add condition</button>}>No medical conditions recorded.</Empty>}
     </Card>}
     {tab === 'notes' && <Card title="Clinical notes" note="Notes written by doctors from records you shared.">
       {notes.length ? notes.map((item: any) => <Row key={item.id} Icon={ClipboardList} title={item.author + ' · ' + title(item.category)} note={item.body + ' · ' + when(item.created,info.profile.timezone)}/>) :
@@ -333,6 +386,15 @@ export function Records({ info, change, version }: any) {
       <div className="form-grid"><Field label="Value" name="value" type="number" step="any" min=".01" required/>
       <Field label="Measurement date" name="day" type="date" defaultValue={info.today} max={info.today} required/></div>
       <Field label="Exact reading time (optional)" name="measured_at" type="datetime-local"/><Field label="Notes" name="detail" area/>
+    </DialogForm>}
+    {modal === 'condition' && <DialogForm title="Add medical condition" close={close} label="Save condition" onDone={change}
+      onSave={(v: any) => api('/health/conditions', 'POST', {...v, diagnosed_date: v.diagnosed_date || null})}>
+      <Field label="Condition name" name="name" required maxLength={200}/>
+      <div className="form-grid">
+        <Field label="Diagnosed date" name="diagnosed_date" type="date" max={info.today}/>
+        <Field label="Status" name="status" options={['active', 'remission', 'resolved']} defaultValue="active"/>
+      </div>
+      <Field label="Notes" name="notes" area maxLength={4000}/>
     </DialogForm>}
     {modal === 'upload' && <UploadDialog category="report" close={close} change={change}/>}
     {modal === 'review' && <DocumentReview doc={target} today={info.today} close={close} change={change}/>}

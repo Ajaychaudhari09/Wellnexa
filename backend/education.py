@@ -51,10 +51,11 @@ def advice(db, owner, question, allow_records):
     if crisis(question) or emergency(question):
         severity = "crisis" if crisis(question) else "emergency"
         return {"answer": "If there may be immediate danger in India, call 112 or 108 for an ambulance, or go to the nearest emergency department.",
-                "flag": severity, "sources": [{"title": "Emergency Response Support System", "url": "https://112.gov.in/"}]}
+                "flag": severity, "provider_mode": "safety_refusal",
+                "sources": [{"title": "Emergency Response Support System", "url": "https://112.gov.in/"}]}
     if REFUSE.search(question):
         return {"answer": "A doctor or pharmacist can review diagnosis, treatment, medication doses and interactions with you. I can explain general health concepts using reviewed sources.",
-                "flag": "referral", "sources": []}
+                "flag": "referral", "provider_mode": "safety_refusal", "sources": []}
     query = tokens(question)
     matches = []
     for row in db.execute("SELECT * FROM knowledge"):
@@ -84,9 +85,11 @@ def advice(db, owner, question, allow_records):
         chosen, model = local_model.rank(question, chosen)
     if not chosen:
         return {"answer": "I could not find this in the approved sources. Try asking about physical activity, sleep or healthy eating, or ask a healthcare professional.",
-                "flag": None, "sources": []}
+                "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
+    provider_mode = "ollama_ranked" if model and model.startswith("ollama:") else "deterministic_extractive"
     return {"answer": "\n\n".join(f"{text} [{i}]" for i, (_, text, _) in enumerate(chosen, 1)),
-            "flag": None, "sources": [source for _, _, source in chosen], **({"model": model} if model else {})}
+            "flag": None, "provider_mode": provider_mode,
+            "sources": [source for _, _, source in chosen], **({"model": model} if model else {})}
 
 
 @router.post("/chat")

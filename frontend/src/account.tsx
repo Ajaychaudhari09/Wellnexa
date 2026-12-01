@@ -85,6 +85,14 @@ export function Mfa({ setUser, close }: any) {
 export function PatientSettings({ info, user, setUser, change, signedOut }: any) {
   const [tab, setTab] = useState('profile');
   const [modal, setModal] = useState('');
+  const [verifyMsg, setVerifyMsg] = useState('');
+  const [consent, setConsent] = useState<any>(null);
+  const [consentMsg, setConsentMsg] = useState('');
+  React.useEffect(() => {
+    if (tab === 'data' && !consent) {
+      api('/health/consent').then(setConsent).catch(() => {});
+    }
+  }, [tab]);
   const p = info.profile;
   const close = () => setModal('');
   const deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -100,16 +108,47 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
       <Row title="BMI" note={info.indicators.bmi === null ? 'Available for adult profiles with height and weight' : info.indicators.bmi + ' · ' + info.indicators.bmi_category}/>
       <Row title="Schedule time zone" note={p.timezone || 'Asia/Kolkata'}/>
     </Card></div>}
-    {tab === 'security' && <Card title="Two-factor authentication">
-      <Row Icon={ShieldCheck} title={user.mfa ? 'Authenticator enabled' : 'Add an authenticator'} note="Use a time-based code in addition to your password.">
-        {!user.mfa && <button className="button primary small" onClick={() => setModal('mfa')}>Set up authenticator</button>}</Row>
-    </Card>}
-    {tab === 'data' && <div className="grid columns"><Card title="Export your data" note="Download the health data held in your account. JSON includes the original files.">
-      <div className="action-row top-gap"><a className="button secondary" href="/api/account/export/json" download><Download size={17}/>Export JSON</a><a className="button secondary" href="/api/account/export/pdf" download><Download size={17}/>Export PDF</a></div>
-    </Card><Card title="Delete your account" note="This permanently removes your account and associated health records."><button className="button danger-btn top-gap" onClick={() => setModal('delete')}>Delete account</button></Card></div>}
+    {tab === 'security' && <div className="grid columns">
+      <Card title="Email verification">
+        <Row Icon={ShieldCheck} title={user.email_verified ? 'Email verified' : 'Email not verified'} note={user.email}>
+          {!user.email_verified && <>
+            <button className="button secondary small" onClick={async () => {
+              await api('/auth/verify-email/request', 'POST', {});
+              setVerifyMsg('Verification link requested. Check your email or development console.');
+            }}>Send link</button>
+            <button className="button primary small" onClick={() => setModal('verify-email')}>Enter token</button>
+          </>}
+        </Row>
+        {verifyMsg && <Alert>{verifyMsg}</Alert>}
+      </Card>
+      <Card title="Two-factor authentication">
+        <Row Icon={ShieldCheck} title={user.mfa ? 'Authenticator enabled' : 'Add an authenticator'} note="Use a time-based code in addition to your password.">
+          {!user.mfa && <button className="button primary small" onClick={() => setModal('mfa')}>Set up authenticator</button>}</Row>
+      </Card>
+    </div>}
+    {tab === 'data' && <div className="grid columns">
+      <Card title="Privacy & consent preferences" note="Control AI record analysis, doctor sharing defaults, and retention window.">
+        {consent ? <form className="form" onSubmit={async e => {
+          e.preventDefault();
+          const saved = await api('/health/consent', 'PUT', consent);
+          setConsent(saved);
+          setConsentMsg('Preferences saved.');
+        }}>
+          <label className="check"><input type="checkbox" checked={Boolean(consent.allow_ai_analysis)} onChange={e => setConsent({...consent, allow_ai_analysis: e.target.checked})}/>Allow AI analysis over saved records</label>
+          <label className="check"><input type="checkbox" checked={Boolean(consent.allow_doctor_sharing)} onChange={e => setConsent({...consent, allow_doctor_sharing: e.target.checked})}/>Allow doctor sharing</label>
+          <Field label="Data retention (days)" type="number" min="30" max="3650" value={consent.data_retention_days ?? 365} onChange={(e: any) => setConsent({...consent, data_retention_days: number(e.target.value)})}/>
+          {consentMsg && <Alert>{consentMsg}</Alert>}
+          <button className="button primary small">Save preferences</button>
+        </form> : <p className="muted">Loading privacy preferences…</p>}
+      </Card>
+      <Card title="Export your data" note="Download the health data held in your account. JSON includes the original files.">
+        <div className="action-row top-gap"><a className="button secondary" href="/api/account/export/json" download><Download size={17}/>Export JSON</a><a className="button secondary" href="/api/account/export/pdf" download><Download size={17}/>Export PDF</a></div>
+      </Card>
+      <Card title="Delete your account" note="This permanently removes your account and associated health records."><button className="button danger-btn top-gap" onClick={() => setModal('delete')}>Delete account</button></Card>
+    </div>}
     {modal === 'profile' && <DialogForm title="Edit health profile" close={close} onDone={change} onSave={(v: any) => api('/health/profile','PUT',{
       ...v,birth:v.birth || null,height:number(v.height),weight:number(v.weight),allergies:list(v.allergies),diet:p.diet || 'omnivore',
-      activity:p.activity || 'sedentary',calories:p.calories ?? null,goals:p.goals || {}
+      activity:p.activity || 'sedentary',calories:p.calories ?? null,goals:p.goals || {},...(p.version ? {version:p.version} : {})
     })}>
       <div className="form-grid"><Field label="Date of birth" name="birth" type="date" max={info.today} defaultValue={p.birth || ''}/>
       <Field label="Sex for calorie estimate" name="sex" options={ [['undisclosed','Prefer not to say'],'female','male']} defaultValue={p.sex || 'undisclosed'}/>
@@ -121,6 +160,14 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
       <Field label="Schedule time zone" name="timezone" required defaultValue={p.timezone || deviceTz || 'Asia/Kolkata'} hint="An IANA time zone, such as Asia/Kolkata."/>
     </DialogForm>}
     {modal === 'mfa' && <Modal title="Set up an authenticator" close={close}><Mfa setUser={setUser} close={close}/></Modal>}
+    {modal === 'verify-email' && <DialogForm title="Verify email" close={close} label="Confirm email"
+      onSave={async (v: any) => {
+        await api('/auth/verify-email/confirm', 'POST', {token: v.token});
+        setUser((u: any) => ({...u, email_verified: true}));
+        setVerifyMsg('Email verified.');
+      }}>
+      <Field label="Verification token" name="token" required minLength={40} maxLength={100}/>
+    </DialogForm>}
     {modal === 'delete' && <DialogForm title="Permanently delete account?" close={close} label="Delete my account"
       onSave={(v: any) => api('/account','DELETE',v)} onDone={signedOut}>
       <Field label="Type DELETE MY ACCOUNT" name="confirmation" required pattern="DELETE MY ACCOUNT"/>

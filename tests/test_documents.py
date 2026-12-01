@@ -1,0 +1,191 @@
+import io
+import shutil
+from uuid import uuid4
+
+import fitz
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from backend import files
+from backend.main import app
+from backend.store import connect, initialize
+
+HEAD = {"X-WellNexa-Request": "1"}
+PASS = "Magnolia-lantern-2049!"
+
+
+@pytest.fixture(autouse=True)
+def reset_limits_and_users():
+    initialize()
+    with connect() as db:
+        existing = {r["id"] for r in db.execute("SELECT id FROM users").fetchall()}
+        db.execute("DELETE FROM limits WHERE key <> 'seed:knowledge'")
+    yield
+    with connect() as db:
+        db.execute("DELETE FROM limits WHERE key <> 'seed:knowledge'")
+        current = {r["id"] for r in db.execute("SELECT id FROM users").fetchall()}
+        for uid_val in current - existing:
+            db.execute("DELETE FROM users WHERE id=?", (uid_val,))
+
+
+def register_patient():
+    c = TestClient(app, headers=HEAD)
+    tok = uuid4().hex[:9]
+    res = c.post("/api/auth/register", json={
+        "name": f"DocPatient {tok}",
+        "email": f"{tok}@demo.example",
+        "password": PASS,
+        "role": "patient",
+    })
+    assert res.status_code == 201, res.text
+    return c, res.json()
+
+
+def make_pdf(text: str, encrypted: bool = False) -> bytes:
+    with fitz.open() as pdf:
+        page = pdf.new_page()
+        page.insert_text((60, 60), text)
+        if encrypted:
+            return pdf.tobytes(encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="user")
+        return pdf.tobytes()
+
+
+def test_webp_upload_owner_dedup_and_inline_preview():
+    c1, _ = register_patient()
+    c2, _ = register_patient()
+
+    # Valid WEBP upload accepted (202)
+    img = Image.new("RGB", (120, 60), "white")
+    buf = io.BytesIO()
+    img.save(buf, format="WEBP")
+    webp_bytes = buf.getvalue()
+
+    r1 = c1.post("/api/health/documents", data={"category": "report"}, files={"file": ("scan.webp", webp_bytes, "image/webp")})
+    assert r1.status_code == 202, r1.text
+    doc_id = r1.json()["id"]
+
+    # Duplicate upload by same owner returns 409 with existing_id
+    dup = c1.post("/api/health/documents", data={"category": "report"}, files={"file": ("scan2.webp", webp_bytes, "image/webp")})
+    assert dup.status_code == 409
+    assert dup.json()["existing_id"] == doc_id
+
+    # Same bytes uploaded by another owner succeeds (owner-scoped dedup, no cross-user leak)
+    r2 = c2.post("/api/health/documents", data={"category": "report"}, files={"file": ("scan.webp", webp_bytes, "image/webp")})
+    assert r2.status_code == 202
+    assert r2.json()["id"] != doc_id
+
+    # Inline preview returns image/webp + Content-Disposition: inline + X-Content-Type-Options: nosniff
+    preview = c1.get(f"/api/health/documents/{doc_id}/download?inline=1")
+    assert preview.status_code == 200
+    assert preview.headers["content-type"].startswith("image/webp")
+    assert "inline" in preview.headers["content-disposition"]
+    assert preview.headers["x-content-type-options"] == "nosniff"
+
+
+def test_encrypted_pdf_and_corrupted_file_rejected():
+    c, _ = register_patient()
+    enc_pdf = make_pdf("Hemoglobin 13.2 g/dL", encrypted=True)
+    res = c.post("/api/health/documents", data={"category": "report"}, files={"file": ("enc.pdf", enc_pdf, "application/pdf")})
+    assert res.status_code == 422
+
+    # Corrupted PNG magic bytes
+    bad_png = b"\x89PNG\r\n\x1a\ncorrupted"
+    assert c.post("/api/health/documents", data={"category": "report"}, files={"file": ("bad.png", bad_png, "image/png")}).status_code == 422
+
+
+def test_report_type_inference_idempotent_confirm_and_foreign_denial():
+    c1, _ = register_patient()
+    c2, _ = register_patient()
+
+    raw = make_pdf("Hemoglobin 13.2 g/dL (12.0-15.0)\nGlucose 95 mg/dL (70-99)")
+    up = c1.post("/api/health/documents", data={"category": "report"}, files={"file": ("cbc.pdf", raw, "application/pdf")})
+    assert up.status_code == 202
+    doc_id = up.json()["id"]
+    assert files.run_one()
+
+    doc = c1.get(f"/api/health/documents/{doc_id}").json()
+    assert doc["report_type"] == "CBC"
+    assert doc["status"] == "needs_review"
+    cands = doc["candidates"]
+    assert len(cands) == 2
+    cand0 = cands[0]
+    assert cand0["candidate_id"] and cand0["source_page"] == 1 and cand0["detected"]["value"] == 13.2
+
+    # Foreign user denied
+    assert c2.post(f"/api/health/documents/{doc_id}/confirm", json={
+        "idempotency_key": "k1",
+        "items": [{"candidate_id": cand0["candidate_id"], "lab": {
+            "name": "Hemoglobin", "value": 13.5, "unit": "g/dL", "low": 12.0, "high": 15.0, "day": "2026-11-30"
+        }}]
+    }).status_code == 404
+
+    # Confirm first candidate with user correction -> partially_confirmed
+    payload1 = {
+        "idempotency_key": "key-1",
+        "items": [{"candidate_id": cand0["candidate_id"], "lab": {
+            "name": "Hemoglobin", "value": 13.5, "unit": "g/dL", "low": 12.0, "high": 15.0, "day": "2026-11-30"
+        }}]
+    }
+    conf1 = c1.post(f"/api/health/documents/{doc_id}/confirm", json=payload1)
+    assert conf1.status_code == 200, conf1.text
+    body1 = conf1.json()
+    assert body1["document_status"] == "partially_confirmed"
+    assert body1["items"][0]["outcome"] == "confirmed"
+    assert body1["items"][0]["user_corrected"] is True
+    rec_id = body1["items"][0]["linked_record_id"]
+
+    # Replay same idempotency_key + same payload -> 200 duplicate, same linked_record_id
+    replay = c1.post(f"/api/health/documents/{doc_id}/confirm", json=payload1)
+    assert replay.status_code == 200
+    assert replay.json()["items"][0]["outcome"] == "duplicate"
+    assert replay.json()["items"][0]["linked_record_id"] == rec_id
+
+    # Reuse same idempotency_key with different payload -> 409
+    bad_reuse = c1.post(f"/api/health/documents/{doc_id}/confirm", json={
+        "idempotency_key": "key-1",
+        "items": [{"candidate_id": cand0["candidate_id"], "lab": {
+            "name": "Hemoglobin", "value": 14.0, "unit": "g/dL", "low": 12.0, "high": 15.0, "day": "2026-11-30"
+        }}]
+    })
+    assert bad_reuse.status_code == 409
+
+    # Confirm second candidate -> document becomes confirmed
+    cand1 = cands[1]
+    conf2 = c1.post(f"/api/health/documents/{doc_id}/confirm", json={
+        "idempotency_key": "key-2",
+        "items": [{"candidate_id": cand1["candidate_id"], "lab": {
+            "name": "Glucose", "value": 95, "unit": "mg/dL", "low": 70, "high": 99, "day": "2026-11-30"
+        }}]
+    })
+    assert conf2.status_code == 200
+    assert conf2.json()["document_status"] == "confirmed"
+
+
+def test_failed_document_retry():
+    c, _ = register_patient()
+    raw = make_pdf("Hemoglobin 13.2 g/dL")
+    up = c.post("/api/health/documents", data={"category": "report"}, files={"file": ("r.pdf", raw, "application/pdf")})
+    doc_id = up.json()["id"]
+
+    # Not failed -> retry returns 409
+    assert c.post(f"/api/health/documents/{doc_id}/retry").status_code == 409
+
+    # Force failed state in DB and retry
+    from backend.store import put
+    me_id = c.get("/api/auth/me").json()["id"]
+    with connect() as db:
+        db.execute("UPDATE documents SET state='done', lease=0 WHERE id=?", (doc_id,))
+        put(db, me_id, "document", {
+            "name": "r.pdf", "media": "application/pdf", "type": "report", "status": "failed", "error": "OCR timeout"
+        }, doc_id)
+    retry = c.post(f"/api/health/documents/{doc_id}/retry")
+    assert retry.status_code == 202
+    assert retry.json()["status"] == "queued"
+    assert files.run_one()
+    assert c.get(f"/api/health/documents/{doc_id}").json()["status"] == "needs_review"
+
+
+def test_tesseract_availability_note():
+    if not shutil.which("tesseract"):
+        pytest.skip("Tesseract binary not installed in sandbox environment.")

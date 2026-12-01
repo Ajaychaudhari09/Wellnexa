@@ -11,6 +11,7 @@ import pyotp
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import Field
 from fastapi.responses import JSONResponse
 
 from . import schemas as S
@@ -74,9 +75,15 @@ def create_user(db, *, name, email, password, role, registration=None, verified=
     return ident
 
 
+class VerifyEmailConfirm(S.Input):
+    token: str = Field(min_length=40, max_length=100)
+
+
 def public(user):
     return {"id": user["id"], "name": user["name"], "email": user["email"], "role": user["role"],
-            "verified": bool(user["verified"]), "mfa": bool(user["totp"]),
+            "verified": bool(user["verified"]),
+            "email_verified": bool(user["email_verified"]) if "email_verified" in user.keys() else False,
+            "mfa": bool(user["totp"]),
             "needs_mfa": user["role"] in ("doctor", "admin") and not user["totp"]}
 
 
@@ -284,3 +291,46 @@ def reset(data: S.Reset, request: Request):
         db.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (row["user_id"],))
         audit(db, row["user_id"], "password_reset", "account")
     return {"ok": True}
+
+
+@router.post("/verify-email/request")
+def request_email_verification(request: Request, db=Depends(transaction, scope="function"), user=Depends(identity)):
+    if user["email_verified"]:
+        return {"ok": True, "already_verified": True}
+    token = secrets.token_urlsafe(32)
+    if not attempt(db, f"verify_email:{user['id']}", 3, 3600):
+        return JSONResponse({"detail": "Too many verification requests. Try again later."}, 429)
+    db.execute("DELETE FROM email_verifications WHERE user_id=?", (user["id"],))
+    db.execute("INSERT INTO email_verifications VALUES(?,?,?)", (digest(token), user["id"], now() + 1800))
+    audit(db, user["id"], "email_verification_requested", "account")
+    origin = os.getenv("WELLNEXA_PUBLIC_URL", str(request.base_url).rstrip("/"))
+    link = f"{origin.rstrip('/')}/#verify-email={token}"
+    host = os.getenv("WELLNEXA_SMTP_HOST")
+    if host:
+        message = EmailMessage()
+        message["To"], message["From"], message["Subject"] = user["email"], os.environ["WELLNEXA_SMTP_FROM"], "Verify your WellNexa email"
+        message.set_content(f"Open this single-use link within 30 minutes: {link}")
+        try:
+            with smtplib.SMTP_SSL(host, int(os.getenv("WELLNEXA_SMTP_PORT", "465")), timeout=5, context=ssl.create_default_context()) as smtp:
+                if os.getenv("WELLNEXA_SMTP_USER"):
+                    smtp.login(os.environ["WELLNEXA_SMTP_USER"], os.environ["WELLNEXA_SMTP_PASSWORD"])
+                smtp.send_message(message)
+        except (OSError, KeyError, smtplib.SMTPException):
+            import logging
+            logging.getLogger("wellnexa").warning("Verification mail delivery failed")
+    elif not PRODUCTION:
+        print(f"Development email verification link: {link}", flush=True)
+    return {"ok": True}
+
+
+@router.post("/verify-email/confirm")
+def confirm_email_verification(data: VerifyEmailConfirm, request: Request):
+    rate(request, "verify_email_confirm", 20, 3600)
+    with connect() as db:
+        row = db.execute("SELECT * FROM email_verifications WHERE hash=? AND expires>?", (digest(data.token), now())).fetchone()
+        if not row:
+            raise HTTPException(400, "This verification link is invalid or expired.")
+        db.execute("UPDATE users SET email_verified=1 WHERE id=?", (row["user_id"],))
+        db.execute("DELETE FROM email_verifications WHERE user_id=?", (row["user_id"],))
+        audit(db, row["user_id"], "email_verified", "account")
+    return {"ok": True, "email_verified": True}

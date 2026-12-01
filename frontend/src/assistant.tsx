@@ -39,7 +39,7 @@ export function Assistant({ version, change }: any) {
         {state.error && <Alert danger>{state.error}</Alert>}
         <div className="messages" aria-live="polite">{latest.map(item => <article key={item.id} className="exchange">
           <div className="question"><strong>You</strong><p>{item.question}</p></div>
-          <div className="answer"><span className="ai-badge"><Sparkles size={14}/>AI-generated</span><p>{item.answer}</p>
+          <div className="answer"><span className="ai-badge"><Sparkles size={14}/>{item.provider_mode === 'ollama_ranked' ? 'Local model-ranked summary' : item.provider_mode === 'safety_refusal' ? 'Safety guidance' : item.provider_mode === 'unavailable_fallback' ? 'No approved source match' : 'Deterministic grounded summary'}</span><p>{item.answer}</p>
             {item.flag === 'crisis' && <Emergency crisis/>}
             {item.sources?.length > 0 && <ol className="sources">{item.sources.map((source: any, i: number) => <li key={i}>
               {source.url ? <a href={source.url} target="_blank" rel="noreferrer">{source.title}{source.publisher ? ' · ' + source.publisher : ''}</a> : source.title}

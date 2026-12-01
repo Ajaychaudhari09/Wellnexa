@@ -58,6 +58,7 @@ class Profile(Input):
     calories: int | None = Field(None, ge=800, le=8000)
     timezone: str = Field("Asia/Kolkata", max_length=64)
     goals: dict[Literal["steps", "exercise", "sleep", "water", "weight"], Annotated[float, Field(gt=0, le=100000)]] = Field(default_factory=dict)
+    version: int | None = Field(None, ge=1)
 
 
 class Metric(Input):
@@ -78,6 +79,10 @@ class Medicine(Input):
     quantity: int | None = Field(None, ge=0, le=100000)
     threshold: int = Field(5, ge=0, le=10000)
     prescription: str | None = Field(None, max_length=32)
+    dosage_quantity: float = Field(1.0, gt=0, le=100)
+    dosage_unit: Text = "unit"
+    status: Literal["active", "stopped"] = "active"
+    stopped_at: int | None = None
 
     @model_validator(mode="after")
     def schedule(self):
@@ -85,6 +90,24 @@ class Medicine(Input):
             raise ValueError("Choose an end date within two years of the start date.")
         if any(t.tzinfo or t.second or t.microsecond for t in self.times) or len(set(self.times)) != len(self.times):
             raise ValueError("Choose distinct local reminder times to the minute.")
+        return self
+
+
+class MedicineUpdate(Input):
+    dose: Text | None = None
+    frequency: Text | None = None
+    end: date | None = None
+    times: list[time] | None = Field(None, min_length=1, max_length=12)
+    threshold: int | None = Field(None, ge=0, le=10000)
+    dosage_quantity: float | None = Field(None, gt=0, le=100)
+    dosage_unit: Text | None = None
+    status: Literal["active", "stopped"] | None = None
+
+    @model_validator(mode="after")
+    def check_times(self):
+        if self.times is not None:
+            if any(t.tzinfo or t.second or t.microsecond for t in self.times) or len(set(self.times)) != len(self.times):
+                raise ValueError("Choose distinct local reminder times to the minute.")
         return self
 
 
@@ -115,6 +138,30 @@ class Food(Input):
     grams: float = Field(gt=0, le=5000)
     meal: Literal["Breakfast", "Lunch", "Dinner", "Snack"]
     day: date
+
+
+class Condition(Input):
+    name: Text
+    diagnosed_date: date | None = None
+    status: Literal["active", "resolved", "remission"] = "active"
+    notes: Note = ""
+
+
+class ConditionUpdate(Input):
+    name: Text | None = None
+    diagnosed_date: date | None = None
+    status: Literal["active", "resolved", "remission"] | None = None
+    notes: Note | None = None
+
+
+class GroceryItem(Input):
+    name: Text
+    amount: Note = ""
+    checked: bool = False
+
+
+class GroceryList(Input):
+    items: list[GroceryItem] = Field(default_factory=list, max_length=200)
 
 
 class Lab(Input):

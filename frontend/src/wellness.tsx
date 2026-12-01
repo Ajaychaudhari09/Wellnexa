@@ -12,13 +12,27 @@ export function Nutrition({ info, change, version }: any) {
   const [busy, setBusy] = useState(false);
   const [dayFilter, setDay] = useState(info.today);
   const foods = useLoad('/health/foods', version);
+  const savedGroceries = useLoad('/health/grocery-list', version);
+  const [groceries, setGroceries] = useState<any[]>([]);
+  useEffect(() => { if (savedGroceries.data?.items) setGroceries(savedGroceries.data.items); }, [savedGroceries.data]);
   const target = info.indicators.calorie_target;
   const all = info.rows.filter((r: any) => r.kind === 'food' && r.day === dayFilter);
   const keys = ['kcal','protein','carbs','fat'];
   const totals = Object.fromEntries(keys.map(k => [k, all.reduce((sum: number,r: any) => sum+r.nutrients[k],0)]));
   async function generate() {
     setBusy(true);setError('');
-    try {setMealPlan(await api('/health/meal-plan'));} catch (e) {setError((e as Error).message);} finally {setBusy(false);}
+    try {
+      const plan = await api('/health/meal-plan');
+      setMealPlan(plan);
+      const items = plan.items.map((item: any) => ({name: item.food, amount: item.grams + ' g', checked: false}));
+      setGroceries(items);
+      await api('/health/grocery-list', 'PUT', {items});
+    } catch (e) {setError((e as Error).message);} finally {setBusy(false);}
+  }
+  async function toggleGrocery(index: number) {
+    const next = groceries.map((g, i) => i === index ? {...g, checked: !g.checked} : g);
+    setGroceries(next);
+    await api('/health/grocery-list', 'PUT', {items: next});
   }
   const close = () => setModal('');
   const profile = info.profile;
@@ -57,7 +71,7 @@ export function Nutrition({ info, change, version }: any) {
       </> : <Empty Icon={Leaf}>Generate a plan to see food suggestions.</Empty>}
     </Card>
     <Card title="Grocery list" note="Check ingredients off as you shop.">
-      {mealPlan ? <div className="shopping">{mealPlan.items.map((item: any) => <label className="check" key={item.food}><input type="checkbox"/><span>{item.food}</span><small>{item.grams} g</small></label>)}</div> : <Empty Icon={ShoppingBasket}>Your meal plan supplies the grocery list.</Empty>}
+      {groceries.length ? <div className="shopping">{groceries.map((item: any, idx: number) => <label className="check" key={item.name + '-' + idx}><input type="checkbox" checked={Boolean(item.checked)} onChange={() => toggleGrocery(idx)}/><span>{item.name}</span><small>{item.amount}</small></label>)}</div> : <Empty Icon={ShoppingBasket}>Your meal plan supplies the grocery list.</Empty>}
     </Card>
   </div>}
   {modal === 'food' && <DialogForm title="Log food" close={close} label="Save food entry" onDone={change}

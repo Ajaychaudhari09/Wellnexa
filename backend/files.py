@@ -1,22 +1,63 @@
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
 import threading
+from datetime import date
 from pathlib import PurePath
 from typing import Literal
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
+from pydantic import Field, model_validator
 
+from . import schemas as S
 from .auth import attempt, authenticate, transaction
 from .care import patient
-from .health import owned, payload
+from .health import get_profile, local_day, owned, payload
 from .store import audit, connect, entries, now, open_bytes, put, seal_bytes, uid, unpack
 
 router = APIRouter(prefix="/api/health/documents", tags=["Documents"])
 LIMIT = 10 * 1024 * 1024
+
+
+class ConfirmLab(S.Input):
+    name: S.Text
+    value: float = Field(ge=-1e7, le=1e7)
+    unit: S.Text
+    low: float | None = None
+    high: float | None = None
+    day: date
+
+    @model_validator(mode="after")
+    def bounds(self):
+        if (self.low is None) != (self.high is None) or (self.low is not None and self.low >= self.high):
+            raise ValueError("Enter both printed bounds, with the lower bound first.")
+        return self
+
+
+class ConfirmPrescription(S.Input):
+    medicines: list[S.Drug] = Field(min_length=1, max_length=24)
+    instructions: S.Note = ""
+
+
+class ConfirmItem(S.Input):
+    candidate_id: str | None = Field(None, min_length=1, max_length=64)
+    lab: ConfirmLab | None = None
+    prescription: ConfirmPrescription | None = None
+
+    @model_validator(mode="after")
+    def exclusive(self):
+        if (self.lab is None) == (self.prescription is None):
+            raise ValueError("Provide exactly one of lab or prescription.")
+        return self
+
+
+class ConfirmRequest(S.Input):
+    idempotency_key: str = Field(min_length=1, max_length=64)
+    items: list[ConfirmItem] = Field(min_length=1, max_length=100)
 
 
 def worker(raw, media, category, action):
@@ -38,6 +79,18 @@ def upload_user(request: Request):
         return user
 
 
+def detect_media(raw):
+    if raw.startswith(b"%PDF-"):
+        return "application/pdf"
+    if raw.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if raw.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if raw.startswith(b"RIFF") and len(raw) >= 12 and raw[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
 @router.post("", status_code=202)
 def upload(file: UploadFile = File(), category: Literal["report", "prescription"] = Form(...), user=Depends(upload_user)):
     # Release the auth transaction before document validation to avoid blocking other requests.
@@ -47,10 +100,9 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
     raw = file.file.read(LIMIT + 1)
     if len(raw) > LIMIT:
         raise HTTPException(413, "Upload a document of 10 MB or less.")
-    signatures = ((b"%PDF-", "application/pdf"), (b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"))
-    media = next((kind for signature, kind in signatures if raw.startswith(signature)), None)
+    media = detect_media(raw)
     if not media:
-        raise HTTPException(415, "Upload a valid PDF, JPEG or PNG.")
+        raise HTTPException(415, "Upload a valid PDF, JPEG, PNG or WEBP.")
     with connect() as db:
         allowed = attempt(db, f"upload:{ident}", 12, 3600)
     if not allowed:
@@ -58,6 +110,7 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
     result = worker(raw, media, category, "validate")
     if result.get("error"):
         raise HTTPException(422, result["error"])
+    digest = hashlib.sha256(raw).hexdigest()
     name = PurePath((file.filename or "").replace("\\", "/")).name
     name = re.sub(r"[^\w .()\-]", "_", name)[:150].strip(". ") or "Medical document"
     document_id = uid()
@@ -66,11 +119,14 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
                              WHERE s.id=? AND s.user_id=? AND s.revoked=0 AND s.expires>? AND u.role='patient'""",
                           (user["session"], ident, now())).fetchone():
             raise HTTPException(401, "Sign in again to upload this document.")
+        existing = next((item for item in entries(db, ident, ["document"]) if item.get("sha256") == digest), None)
+        if existing:
+            return JSONResponse({"detail": "This file has already been uploaded.", "existing_id": existing["id"]}, 409)
         pending = db.execute("""SELECT count(*) FROM documents d JOIN entries e ON e.id=d.id
                                 WHERE e.owner=? AND d.state<>'done'""", (ident,)).fetchone()[0]
         if pending >= 5:
             raise HTTPException(429, "Wait for your queued documents to finish.")
-        put(db, ident, "document", {"name": name, "media": media, "type": category, "status": "queued"}, document_id)
+        put(db, ident, "document", {"name": name, "media": media, "type": category, "status": "queued", "sha256": digest}, document_id)
         db.execute("INSERT INTO documents(id,body,state) VALUES(?,?,'queued')",
                    (document_id, seal_bytes(raw, f"file:{ident}:{document_id}")))
         audit(db, ident, "uploaded", "document")
@@ -80,26 +136,135 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
 @router.get("")
 def list_documents(db=Depends(transaction, scope="function"), user=Depends(patient)):
     audit(db, user["id"], "viewed", "documents")
-    return [{key: value for key, value in item.items() if key not in ("pages", "candidates")} for item in entries(db, user["id"], ["document"])]
+    return [{key: value for key, value in item.items() if key not in ("pages", "candidates", "idempotency_keys")}
+            for item in entries(db, user["id"], ["document"])]
 
 
 @router.get("/{ident}")
 def read_document(ident: str, db=Depends(transaction, scope="function"), user=Depends(patient)):
     item = owned(db, user["id"], ident, "document")
     audit(db, user["id"], "viewed", "document")
-    return item
+    return {k: v for k, v in item.items() if k != "idempotency_keys"}
 
 
 @router.get("/{ident}/download")
-def download(ident: str, db=Depends(transaction, scope="function"), user=Depends(patient)):
+def download(ident: str, inline: bool = False, db=Depends(transaction, scope="function"), user=Depends(patient)):
     doc = owned(db, user["id"], ident, "document")
     value = db.execute("SELECT body FROM documents WHERE id=?", (ident,)).fetchone()
     if not value:
         raise HTTPException(404, "Document unavailable.")
     audit(db, user["id"], "downloaded", "document")
-    extension = {"application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg"}[doc["media"]]
-    return Response(open_bytes(value["body"], f'file:{user["id"]}:{ident}'), media_type="application/octet-stream",
+    extension = {"application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[doc["media"]]
+    content = open_bytes(value["body"], f'file:{user["id"]}:{ident}')
+    if inline:
+        return Response(content, media_type=doc["media"],
+                        headers={"Content-Disposition": f'inline; filename="wellnexa-document.{extension}"',
+                                 "X-Content-Type-Options": "nosniff"})
+    return Response(content, media_type="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="wellnexa-document.{extension}"'})
+
+
+@router.post("/{ident}/confirm")
+def confirm_document(ident: str, data: ConfirmRequest, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    doc = owned(db, user["id"], ident, "document")
+    if doc.get("status") in ("queued", "running", "failed"):
+        raise HTTPException(409, "Document is not ready for confirmation.")
+    idemp = doc.get("idempotency_keys") or {}
+    req_hash = hashlib.sha256(json.dumps(data.model_dump(mode="json")["items"], sort_keys=True).encode()).hexdigest()
+    if data.idempotency_key in idemp:
+        if idemp[data.idempotency_key]["hash"] != req_hash:
+            raise HTTPException(409, "Idempotency key reused with a different payload.")
+        return idemp[data.idempotency_key]["response"]
+
+    today = local_day(get_profile(db, user["id"]))
+    candidates = doc.get("candidates") or []
+    cand_map = {c.get("candidate_id"): c for c in candidates if c.get("candidate_id")}
+    results = []
+    confirmed_at = now()
+
+    for item in data.items:
+        if item.lab and item.lab.day > today:
+            raise HTTPException(422, "Enter a result date that has already occurred.")
+        if item.candidate_id is not None:
+            cand = cand_map.get(item.candidate_id)
+            if not cand:
+                raise HTTPException(404, "Candidate unavailable.")
+            if cand.get("status") == "confirmed":
+                results.append({
+                    "candidate_id": item.candidate_id,
+                    "outcome": "duplicate",
+                    "linked_record_id": cand.get("linked_record_id"),
+                    "user_corrected": cand.get("user_corrected"),
+                })
+                continue
+            detected = cand.get("detected") or {}
+            if item.lab:
+                confirmed_data = item.lab.model_dump(mode="json")
+                user_corrected = any(confirmed_data.get(k) != detected.get(k) for k in ("name", "value", "unit", "low", "high"))
+                rec_id = put(db, user["id"], "lab", {**confirmed_data, "document": ident, "candidate_id": item.candidate_id})
+            else:
+                confirmed_data = item.prescription.model_dump(mode="json")
+                first_med = confirmed_data["medicines"][0] if confirmed_data["medicines"] else {}
+                user_corrected = len(confirmed_data["medicines"]) != 1 or any(
+                    first_med.get(k) != detected.get(k) for k in ("name", "dose", "frequency", "duration")
+                )
+                rec_id = put(db, user["id"], "prescription", {
+                    **confirmed_data, "author": "Patient-entered", "document": ident, "candidate_id": item.candidate_id
+                })
+            cand["confirmed"] = confirmed_data
+            cand["user_corrected"] = user_corrected
+            cand["status"] = "confirmed"
+            cand["confirmed_at"] = confirmed_at
+            cand["linked_record_id"] = rec_id
+            results.append({
+                "candidate_id": item.candidate_id,
+                "outcome": "confirmed",
+                "linked_record_id": rec_id,
+                "user_corrected": user_corrected,
+            })
+        else:
+            if item.lab:
+                confirmed_data = item.lab.model_dump(mode="json")
+                rec_id = put(db, user["id"], "lab", {**confirmed_data, "document": ident})
+            else:
+                confirmed_data = item.prescription.model_dump(mode="json")
+                rec_id = put(db, user["id"], "prescription", {**confirmed_data, "author": "Patient-entered", "document": ident})
+            results.append({
+                "candidate_id": None,
+                "outcome": "confirmed",
+                "linked_record_id": rec_id,
+                "user_corrected": None,
+            })
+
+    if candidates:
+        doc_status = "confirmed" if all(c.get("status") == "confirmed" for c in candidates) else "partially_confirmed"
+    else:
+        doc_status = "confirmed"
+    doc["status"] = doc_status
+    doc["candidates"] = candidates
+    response_body = {"document_id": ident, "document_status": doc_status, "items": results}
+    idemp[data.idempotency_key] = {
+        "hash": req_hash,
+        "response": {"document_id": ident, "document_status": doc_status, "items": [{**r, "outcome": "duplicate"} for r in results]},
+    }
+    doc["idempotency_keys"] = idemp
+    put(db, user["id"], "document", payload(doc), ident)
+    audit(db, user["id"], "confirmed_document", "document")
+    return response_body
+
+
+@router.post("/{ident}/retry", status_code=202)
+def retry_document(ident: str, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    doc = owned(db, user["id"], ident, "document")
+    if doc.get("status") != "failed":
+        raise HTTPException(409, "Only failed documents can be retried.")
+    db.execute("UPDATE documents SET state='queued', lease=0 WHERE id=?", (ident,))
+    doc["status"] = "queued"
+    doc.pop("error", None)
+    doc.pop("warnings", None)
+    put(db, user["id"], "document", payload(doc), ident)
+    audit(db, user["id"], "retried", "document")
+    return {"id": ident, "status": "queued"}
 
 
 def run_one():

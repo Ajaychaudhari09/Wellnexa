@@ -128,6 +128,12 @@ CREATE TABLE IF NOT EXISTS knowledge (
  id TEXT PRIMARY KEY, title TEXT NOT NULL, publisher TEXT NOT NULL, url TEXT NOT NULL,
  license TEXT NOT NULL, summary TEXT NOT NULL, approver TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS schema_migrations (
+ version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL, description TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS email_verifications (
+ hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires INTEGER NOT NULL
+);
 """
 
 
@@ -163,6 +169,12 @@ def initialize():
     with sqlite3.connect(path, timeout=8) as db:
         db.execute("PRAGMA journal_mode=WAL")
         db.executescript(SCHEMA)
+        cols = {row[1] for row in db.execute("PRAGMA table_info(users)").fetchall()}
+        if "email_verified" not in cols:
+            db.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0")
+        db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(1, ?, 'Baseline standalone schema')", (now(),))
+        db.execute("INSERT OR IGNORE INTO schema_migrations VALUES(2, ?, 'Add email_verified and email_verifications')", (now(),))
+        db.commit()
 
 
 def seal(value, context):

@@ -13,7 +13,9 @@ from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 
 from . import auth, care, education, files, health, schemas as S
-from .store import PRODUCTION, ROOT, audit, connect, entries, initialize, now, open_bytes, uid
+from pydantic import Field
+
+from .store import PRODUCTION, ROOT, audit, connect, entries, initialize, now, open_bytes, put, uid
 
 STATIC = ROOT / "frontend" / "dist"
 DEMO = not PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1"
@@ -188,6 +190,35 @@ def export_pdf(data):
             story.append(Spacer(1, 6))
     SimpleDocTemplate(result, title="WellNexa health data export").build(story)
     return result.getvalue()
+
+
+
+
+class ConsentPreferences(S.Input):
+    allow_ai_analysis: bool
+    allow_doctor_sharing: bool
+    data_retention_days: int | None = Field(None, ge=30, le=3650)
+
+
+@app.get("/api/health/consent")
+def get_consent(user=Depends(care.patient), db=Depends(auth.transaction, scope="function")):
+    existing = next(iter(entries(db, user["id"], ["consent_prefs"])), None)
+    if not existing:
+        return {"allow_ai_analysis": False, "allow_doctor_sharing": True, "data_retention_days": 365}
+    return {
+        "allow_ai_analysis": bool(existing.get("allow_ai_analysis", False)),
+        "allow_doctor_sharing": bool(existing.get("allow_doctor_sharing", True)),
+        "data_retention_days": existing.get("data_retention_days", 365),
+    }
+
+
+@app.put("/api/health/consent")
+def update_consent(data: ConsentPreferences, user=Depends(care.patient), db=Depends(auth.transaction, scope="function")):
+    existing = next(iter(entries(db, user["id"], ["consent_prefs"])), None)
+    payload = data.model_dump(mode="json")
+    put(db, user["id"], "consent_prefs", payload, existing and existing["id"])
+    audit(db, user["id"], "updated_consent", "privacy")
+    return payload
 
 
 @app.get("/api/account/export/{format}")
