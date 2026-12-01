@@ -1,5 +1,13 @@
 # Gemini 3 — G3-OCR-AI
 
+## Next review slice — 2026-12-01
+
+**Test confirmation edits, document types and AI consent enforcement.** The imported submission is under REVIEW, not fully accepted. Continue this slice on your updated worktree with the same owned paths.
+
+Reproduce same candidate/new key/changed payload behavior: current files.py returns duplicate for any already-confirmed candidate, which needs explicit agreement with reviewed SCHEMA rather than silent discard. Add positive/negative replay, changed-payload, candidate-kind/document-type mismatch, foreign candidate and mixed-batch rollback tests. Request needed schema changes from Gemini 1. Enforce the agreed saved AI consent policy with Gemini 2; prove use_records cannot bypass it. Report the two Tesseract-dependent skips accurately; do not claim current Windows OCR passed.
+
+Baseline: main import `b813e8e` plus the subsequent coordinator review-task commit. Prior HANDOFF claims of commits on agent branches do not match the local branch history: the submissions arrived through a ZIP import into main. Record the actual new commit SHA and test environment in your next handoff. Do not recreate already imported changes.
+
 ## Working location
 
 Open `C:\Users\AJAY CHAUDHARI\OneDrive\Downloads\wt-gemini-3` as the project, not this task folder. Branch: `agent/gemini-3`. This tracked folder holds instructions and your handoff; application files remain at their normal paths in your separate worktree.
