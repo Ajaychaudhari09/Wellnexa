@@ -1,6 +1,7 @@
 import base64
 import json
 import os
+import re
 import sqlite3
 import time
 from contextlib import contextmanager
@@ -36,8 +37,28 @@ def secret(name):
 
 SIGNING_KEY = secret("WELLNEXA_JWT_KEY")
 KEY_ID = os.getenv("WELLNEXA_KEY_ID", "v1")
-KEYS = {k: base64.urlsafe_b64decode(v) for k, v in json.loads(os.getenv("WELLNEXA_OLD_KEYS", "{}")).items()}
+
+
+def old_keys(raw, current_id):
+    """Reject ambiguous envelopes and malformed rotation keys before opening data."""
+    values = json.loads(raw)
+    if not isinstance(values, dict) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", current_id):
+        raise ValueError("Use a valid key ID and a JSON object for old keys.")
+    result = {}
+    for ident, value in values.items():
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ident) or ident == current_id or not isinstance(value, str):
+            raise ValueError("Old key IDs must be valid and distinct from the current ID.")
+        key = base64.b64decode(value, altchars=b"-_", validate=True)
+        if len(key) != 32:
+            raise ValueError("Each old data key must encode 32 bytes.")
+        result[ident] = key
+    return result
+
+
+KEYS = old_keys(os.getenv("WELLNEXA_OLD_KEYS", "{}"), KEY_ID)
 KEYS[KEY_ID] = secret("WELLNEXA_DATA_KEY")
+if SIGNING_KEY in KEYS.values():
+    raise RuntimeError("Use separate JWT signing and data encryption keys.")
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Bell, CalendarDays, ClipboardPlus, Clock3, FileText, HeartHandshake, LockKeyhole, Pill as PillIcon, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Add, Alert, api, AppointmentRow, Card, Confirm, DialogForm, Field, Empty, Form, Modal, PageHead, Pill, Row, State, day, title, useLoad, when } from './ui';
 
@@ -29,7 +29,19 @@ export function prescriptionInput(values: any, document?: string) {
 
 function dateTime(value: string) { return new Date(value).toISOString(); }
 
+function useClock() {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  return now;
+}
+
+function nextMinute(now: number) {
+  const value = new Date(Math.floor(now / 60000) * 60000 + 60000);
+  return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
 export function PatientCare({ info, change, run, version, initial, reminderOnly = false }: any) {
+  const clock = useClock();
   const doctors = useLoad('/doctors', version);
   const grants = useLoad(reminderOnly ? null : '/grants', version);
   const access = useLoad(reminderOnly ? null : '/access', version);
@@ -83,7 +95,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
       onSave={(values: any) => api('/appointments', 'POST', {doctor: outside ? null : values.doctor, external: outside ? values.external : null, when: dateTime(values.when), reason: values.reason})}>
       <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform','Verified WellNexa doctor'],['outside','External appointment']]}/>
       {outside ? <Field label="Clinician or clinic name" name="external" required maxLength={200}/> : <Field label="Doctor" name="doctor" options={opts} required/>}
-      <Field label="Date and time" name="when" type="datetime-local" required hint="Uses your device time zone."/>
+      <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Choose a future time in your device time zone."/>
       <Field label="Reason for visit" name="reason" area/>
     </DialogForm>}
     {modal === 'share' && <DialogForm title="Share selected records" close={close} label="Grant access" onDone={change}
@@ -96,7 +108,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
       onSave={(values: any) => api('/health/reminders', 'POST', {...values, when: dateTime(values.when)})}>
       <Field label="Title" name="title" maxLength={200} required/>
       <Field label="Category" name="category" options={['checkup','lab','vaccination','wellness','appointment','refill','medicine']}/>
-      <Field label="Date and time" name="when" type="datetime-local" required hint="Uses your device time zone."/>
+      <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Choose a future time in your device time zone."/>
     </DialogForm>}
     {modal === 'cancel' && <Confirm title="Cancel appointment?" close={close} onDone={change} label="Cancel appointment"
       onSave={() => api('/appointments/' + target.id, 'PATCH', {status:'cancelled'})}>This will mark the appointment as cancelled.</Confirm>}
@@ -117,6 +129,7 @@ function sharedSummary(item: any) {
 }
 
 export function DoctorPortal({ page, go, user, change, run, version }: any) {
+  const clock = useClock();
   const professional = useLoad(page === 'profile' ? '/doctor/profile' : null, version);
   const visits = useLoad(user.verified && (page === 'overview' || page === 'appointments') ? '/appointments' : null, version);
   const shared = useLoad(user.verified && (page === 'patients' || page === 'overview') ? '/doctor/patients' : null, version);
@@ -143,7 +156,7 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
           <Empty Icon={UserRound}>Patients appear here when they grant access.</Empty>}</State></Card></div></>}
     {page === 'appointments' && <><PageHead title="Appointments" description="Approve requests, complete visits and issue prescriptions."/>
       <Card title="Appointment queue"><State state={visits}>{(items: any[]) => items.length ? items.map(item => <AppointmentRow item={item} role="doctor" key={item.id}>
-        {item.status === 'requested' && <><button className="button primary small" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'approved'}, 'Appointment approved')}>Approve</button>
+        {item.status === 'requested' && <><button className="button primary small" disabled={item.when * 1000 <= clock} title={item.when * 1000 <= clock ? 'This appointment time has passed. Decline it and request a new booking.' : undefined} onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'approved'}, 'Appointment approved')}>{item.when * 1000 <= clock ? 'Time passed' : 'Approve'}</button>
           <button className="button secondary small" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'declined'}, 'Appointment declined')}>Decline</button></>}
         {['approved','completed'].includes(item.status) && <button className="button primary small" onClick={() => { setTarget(item); setModal('prescribe'); }}>Issue prescription</button>}
         {item.status === 'approved' && <>{item.when * 1000 <= Date.now() && <button className="button secondary small" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Complete</button>}<button className="button secondary small" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button></>}

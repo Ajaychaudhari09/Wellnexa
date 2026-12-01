@@ -3,7 +3,8 @@
 ## Project scope
 - This repository root contains ONLY the standalone WellNexa application.
 - It was promoted from `wellnexa-standalone/` in upstream commit `9004115`.
-- Do not restore the previous Next.js, Flutter, PostgreSQL/Alembic application or presentation artifacts.
+- Do not restore the previous Next.js, Flutter, PostgreSQL/Alembic application or generated clutter.
+- The supplied proposal PDF and diagram PPTX are read-only requirements inputs; preserve them.
 - Frontend: React 19, TypeScript, Vite; sources in `frontend/src/`.
 - Backend: FastAPI, SQLite, local state, OCR processing; sources in `backend/`.
 - Local coordination does not require cloud orchestration. Model APIs may still require network access.
@@ -23,12 +24,15 @@
 
 ## Ownership and coordination
 - Read TASKS.md before any work. Edit only the explicit paths in your assigned row.
-- Codex is coordinator/reviewer; Antigravity and OpenCode implement their assigned work.
+- Read docs/FEATURE_AUDIT.md, docs/AGENT_WORK_PACKAGES.md and docs/AGENT_PROMPTS.md for evidence and acceptance.
+- Use the current four-agent wave at the top of TASKS.md; earlier overlapping rows are inactive backlog.
+- Implemented source paths are not verified completion. Do not mark DONE without acceptance evidence.
+- Codex is coordinator/reviewer only; Gemini 1, Gemini 2, Antigravity and OpenCode implement assigned work.
 - Codex alone updates TASKS.md. Report status and requested ownership changes to Codex.
 - Start each handoff with task ID, branch, baseline commit, changed paths, and test results.
 - Do not edit another agent's work, globally format the project, or stage unrelated changes.
 - Use separate worktrees when available. Before then, stay on disjoint owned paths and serialize Git mutations.
-- Intended worker branches: `agent/antigravity`, `agent/opencode`; `agent/codex` is reserved for review tooling if needed.
+- Worker branches: `agent/gemini-1`, `agent/gemini-2`, `agent/antigravity`, `agent/opencode`.
 - Contract changes require an agreed SCHEMA.md update before dependent parallel implementation.
 - Root coordination files must be committed or explicitly supplied to each worker before it starts.
 - Do not access or restore the sibling backup unless the user requests recovery.
@@ -39,7 +43,9 @@
 | Agent | Role | Model tier |
 | --- | --- | --- |
 | Antigravity | Architecture, UI/accessibility, interface contracts, configuration | High reasoning available in its account |
-| OpenCode | Windows tooling, launcher fixes, orchestration verification | High reasoning for planning/debugging; fast for bounded implementation |
+| Gemini 1 | Healthcare business rules and backend regression tests | High reasoning available in its account |
+| Gemini 2 | Authentication, cryptography and privacy regression tests | High reasoning available in its account |
+| OpenCode | Python/Node setup, launcher, dependencies and test tooling | High reasoning for diagnosis; fast for bounded edits |
 | Codex | Ownership checks, correctness review, independent verification | Reasoning; no implementation unless the user changes this role |
 - Verify provider/model identifiers against installed clients and account access.
 - OpenCode was last observed at 1.19.5; validate its version before configuring profiles.

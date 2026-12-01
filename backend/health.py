@@ -267,10 +267,13 @@ def payload(item):
 @router.post("/health/medicines/{ident}/dose")
 def record_dose(ident: str, data: S.Dose, db=Depends(transaction, scope="function"), user=Depends(patient)):
     med = owned(db, user["id"], ident, "medicine")
-    day = local_day(get_profile(db, user["id"]))
+    local_now = datetime.now(zone(get_profile(db, user["id"])))
+    day = local_now.date()
     text_time = data.time.isoformat()
     if not slot_day(med, data.day) or data.day > day or text_time not in med["times"]:
         raise HTTPException(422, "Choose a scheduled dose.")
+    if data.day == day and data.time > local_now.time():
+        raise HTTPException(422, "Record the dose at or after its scheduled time.")
     prev = next((item for item in entries(db, user["id"], ["dose"])
                  if (item["medicine"], item["day"], item["time"]) == (ident, data.day.isoformat(), text_time)), None)
     previous = prev and prev["status"]
