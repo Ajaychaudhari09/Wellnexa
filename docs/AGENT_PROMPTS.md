@@ -1,5 +1,17 @@
 # Ready-to-paste agent prompts
 
+## Latest: five-agent worktrees
+
+The four-agent prompts below are historical and no longer grant ownership. Open the matching sibling worktree and use the current prompt:
+
+- [Gemini 1: healthcare logic](../agents/gemini-1/TASK.md)
+- [Gemini 2: security and identity](../agents/gemini-2/TASK.md)
+- [Gemini 3: OCR and AI](../agents/gemini-3/TASK.md)
+- [OpenCode: setup and tooling](../agents/opencode/TASK.md)
+- [Antigravity: contracts and UI](../agents/antigravity/TASK.md)
+
+Read [launch/commit rules](../agents/README.md) and root TASKS.md. Each agent may commit only its owned files on its own branch, then request Codex review. No automatic push or main merge.
+
 ## Current four-agent prompts — use these instead of older prompts below
 
 ### Gemini 1 — G1-LOGIC
