@@ -3,7 +3,16 @@
 .state/
 node_modules/
 frontend/dist/
+frontend/.next/
+frontend/next-env.d.ts
 __pycache__/
 .pytest_cache/
 .coverage
 .env
+.env.*
+!.env.example
+frontend/.env
+frontend/.env.*
+!frontend/.env.example
+.tmp.driveupload/
+.tmp.drivedownload/

@@ -1,3 +1,4 @@
+'use client';
 import React, { useEffect, useRef, useState } from 'react';
 import { BookOpen, Cpu, Send, Sparkles, Trash2 } from 'lucide-react';
 import { Alert, api, Card, Confirm, Emergency, PageHead, useLoad } from './ui';

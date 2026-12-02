@@ -1,3 +1,4 @@
+'use client';
 import React, { useEffect, useState } from 'react';
 import { Bell, CalendarDays, ClipboardPlus, Clock3, FileText, HeartHandshake, LockKeyhole, Pill as PillIcon, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Add, Alert, api, AppointmentRow, Card, Confirm, DialogForm, Field, Empty, Form, Modal, PageHead, Pill, Row, State, day, title, useLoad, when } from './ui';

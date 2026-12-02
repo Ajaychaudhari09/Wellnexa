@@ -1,19 +1,39 @@
+'use client';
+
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, CalendarDays, Check, CircleAlert, HeartPulse, Plus, ScanLine, X } from 'lucide-react';
 
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
 let refresh: Promise<Response> | undefined;
+let accessToken: string | null = null;
 const headers = { 'X-WellNexa-Request': '1' };
 
+export function setAccessToken(token: string | null) {
+  accessToken = token;
+}
+
 export async function api(path: string, method = 'GET', data?: unknown, retry = true): Promise<any> {
-  const init: RequestInit = { method, credentials: 'same-origin', headers: { ...headers } };
+  const reqHeaders: Record<string, string> = { ...headers };
+  if (accessToken) reqHeaders['Authorization'] = `Bearer ${accessToken}`;
+  const init: RequestInit = { method, credentials: 'include', headers: reqHeaders };
   if (data instanceof FormData) init.body = data;
   else if (data !== undefined) {
     init.body = JSON.stringify(data);
-    (init.headers as Record<string, string>)['Content-Type'] = 'application/json';
+    reqHeaders['Content-Type'] = 'application/json';
   }
-  const response = await fetch('/api' + path, init);
+  const response = await fetch(API_BASE + '/api' + path, init);
   if (response.status === 401 && retry && (!path.startsWith('/auth/') || path === '/auth/me')) {
-    if (!refresh) refresh = fetch('/api/auth/refresh', { method: 'POST', headers }).finally(() => { refresh = undefined; });
+    if (!refresh) {
+      refresh = fetch(API_BASE + '/api/auth/refresh', { method: 'POST', credentials: 'include', headers })
+        .then(async (res) => {
+          if (res.ok) {
+            const payload = await res.clone().json().catch(() => ({}));
+            if (payload.access_token) accessToken = payload.access_token;
+          }
+          return res;
+        })
+        .finally(() => { refresh = undefined; });
+    }
     if ((await refresh).ok) return api(path, method, data, false);
   }
   if (!response.ok) {
@@ -23,7 +43,13 @@ export async function api(path: string, method = 'GET', data?: unknown, retry = 
     Object.assign(error, { status: response.status, mfa: body.mfa_required });
     throw error;
   }
-  return response.json();
+  const result = await response.json();
+  if (path === '/auth/logout' || (path === '/account' && method === 'DELETE')) {
+    accessToken = null;
+  } else if (result && typeof result === 'object' && typeof result.access_token === 'string') {
+    accessToken = result.access_token;
+  }
+  return result;
 }
 
 export function useLoad(path: string | null, version: number = 0) {

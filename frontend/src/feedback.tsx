@@ -1,3 +1,4 @@
+'use client';
 import React, { useEffect, useRef, useState } from 'react';
 import { Pencil } from 'lucide-react';
 import { Field, Modal } from './ui';

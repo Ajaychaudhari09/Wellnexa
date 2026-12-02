@@ -14,8 +14,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import Field
 from fastapi.responses import JSONResponse
 
-from . import schemas as S
-from .store import PRODUCTION, SIGNING_KEY, audit, connect, now, reveal, seal, uid
+from . import email_service, schemas as S
+from .store import ENVIRONMENT, PRODUCTION, SIGNING_KEY, audit, connect, now, reveal, seal, uid
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2, type=Type.ID)
@@ -55,7 +55,10 @@ def attempt(db, key, cap, window):
             return False
         db.execute("UPDATE limits SET count=count+1 WHERE key=?", (key,))
     else:
-        db.execute("INSERT OR REPLACE INTO limits VALUES(?,?,1)", (key, timestamp + window))
+        db.execute(
+            "INSERT INTO limits(key,expires,count) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET expires=excluded.expires, count=1",
+            (key, timestamp + window),
+        )
     return True
 
 
@@ -88,12 +91,15 @@ def public(user):
 
 
 def authenticate(request, db):
-    token = request.cookies.get("wn_access")
+    auth_header = request.headers.get("authorization", "")
+    token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else request.cookies.get("wn_access")
     try:
         claims = jwt.decode(token, SIGNING_KEY, algorithms=["HS256"], audience=AUDIENCE, issuer=ISSUER,
                             options={"require": ["sub", "sid", "exp", "iat"]})
     except jwt.InvalidTokenError:
         raise HTTPException(401, "Sign in to continue.") from None
+    if claims.get("purpose"):
+        raise HTTPException(401, "Sign in to continue.")
     user = db.execute("""SELECT u.*,s.id AS session FROM users u JOIN sessions s ON s.user_id=u.id
                         WHERE u.id=? AND s.id=? AND s.revoked=0 AND s.expires>?""",
                       (claims["sub"], claims["sid"], now())).fetchone()
@@ -119,20 +125,30 @@ def authorization(*roles, verified=False):
     return authorized
 
 
+def _cookie_settings():
+    is_local = ENVIRONMENT == "local" and not PRODUCTION
+    return {
+        "httponly": True,
+        "secure": not is_local,
+        "samesite": "lax" if is_local else "none",
+    }
+
+
 def cookies(response, user_id, family, refresh, expires):
     timestamp = now()
     access = jwt.encode({"sub": user_id, "sid": family, "iss": ISSUER, "aud": AUDIENCE,
                          "iat": timestamp, "exp": min(timestamp + ACCESS, expires)}, SIGNING_KEY, algorithm="HS256")
-    settings = {"httponly": True, "secure": PRODUCTION, "samesite": "strict"}
+    settings = _cookie_settings()
     response.set_cookie("wn_access", access, max_age=ACCESS, path="/api", **settings)
     response.set_cookie("wn_refresh", refresh, max_age=max(1, expires - timestamp), path="/api/auth", **settings)
+    return access
 
 
 def fresh(db, response, user_id):
     family, refresh, expires = uid(), secrets.token_urlsafe(32), now() + REFRESH
     db.execute("INSERT INTO sessions(id,user_id,expires) VALUES(?,?,?)", (family, user_id, expires))
     db.execute("INSERT INTO refresh(hash,family) VALUES(?,?)", (digest(refresh), family))
-    cookies(response, user_id, family, refresh, expires)
+    return cookies(response, user_id, family, refresh, expires)
 
 
 def consume_code(db, user, code, purpose="totp"):
@@ -160,8 +176,8 @@ def register(data: S.Register, request: Request, response: Response):
             raise HTTPException(409, "Unable to register with these details.")
         ident = create_user(db, **data.model_dump())
         audit(db, ident, "created", "account")
-        fresh(db, response, ident)
-        return public(db.execute("SELECT * FROM users WHERE id=?", (ident,)).fetchone())
+        access = fresh(db, response, ident)
+        return {**public(db.execute("SELECT * FROM users WHERE id=?", (ident,)).fetchone()), "access_token": access, "token_type": "bearer"}
 
 
 @router.post("/login")
@@ -175,9 +191,9 @@ def login(data: S.Login, request: Request, response: Response):
                 return JSONResponse({"detail": "Enter the six-digit authenticator code.", "mfa_required": True}, 401)
             if not user["totp"] or consume_code(db, user, data.code):
                 db.execute("UPDATE users SET failures=0,locked=0 WHERE id=?", (user["id"],))
-                fresh(db, response, user["id"])
+                access = fresh(db, response, user["id"])
                 audit(db, user["id"], "signed_in", "account")
-                return public(user)
+                return {**public(user), "access_token": access, "token_type": "bearer"}
         if user and user["locked"] <= now():
             failures = (user["failures"] if not user["locked"] else 0) + 1
             db.execute("UPDATE users SET failures=?,locked=? WHERE id=?",
@@ -200,8 +216,8 @@ def refresh(request: Request, response: Response):
                 new = secrets.token_urlsafe(32)
                 db.execute("UPDATE refresh SET used=1 WHERE hash=?", (digest(old),))
                 db.execute("INSERT INTO refresh(hash,family) VALUES(?,?)", (digest(new), row["id"]))
-                cookies(response, row["user_id"], row["id"], new, row["expires"])
-                return {"ok": True}
+                access = cookies(response, row["user_id"], row["id"], new, row["expires"])
+                return {"ok": True, "access_token": access, "token_type": "bearer"}
     raise HTTPException(401, "Sign in to continue.")
 
 
@@ -213,8 +229,9 @@ def logout(request: Request, response: Response):
         if row:
             db.execute("UPDATE sessions SET revoked=1 WHERE id=?", (row["id"],))
             audit(db, row["user_id"], "signed_out", "account")
-    response.delete_cookie("wn_access", path="/api")
-    response.delete_cookie("wn_refresh", path="/api/auth")
+    cookie_opts = _cookie_settings()
+    response.delete_cookie("wn_access", path="/api", httponly=cookie_opts["httponly"], secure=cookie_opts["secure"], samesite=cookie_opts["samesite"])
+    response.delete_cookie("wn_refresh", path="/api/auth", httponly=cookie_opts["httponly"], secure=cookie_opts["secure"], samesite=cookie_opts["samesite"])
     return {"ok": True}
 
 
@@ -334,3 +351,97 @@ def confirm_email_verification(data: VerifyEmailConfirm, request: Request):
         db.execute("DELETE FROM email_verifications WHERE user_id=?", (row["user_id"],))
         audit(db, row["user_id"], "email_verified", "account")
     return {"ok": True, "email_verified": True}
+
+
+@router.post("/forgot-password")
+def forgot_password_otp(data: S.Forgot, request: Request):
+    rate(request, "forgot_otp_ip", 20, 900)
+    otp_to_send = None
+    with connect() as db:
+        if not attempt(db, f"otp_req:{digest(data.email)}", 3, 900):
+            return {"message": "If an account exists, an OTP has been sent."}
+        user = db.execute("SELECT id,email FROM users WHERE email=?", (data.email,)).fetchone()
+        if user:
+            otp = f"{secrets.randbelow(900000) + 100000}"
+            otp_id = uid()
+            timestamp = now()
+            db.execute("UPDATE password_reset_otps SET used=1 WHERE user_id=? AND used=0", (user["id"],))
+            db.execute(
+                "INSERT INTO password_reset_otps(id,user_id,email,otp_hash,expires_at,attempts,used,created_at) VALUES(?,?,?,?,?,0,0,?)",
+                (otp_id, user["id"], user["email"], digest(f"{user['id']}:{otp}"), timestamp + 600, timestamp),
+            )
+            audit(db, user["id"], "otp_reset_requested", "account")
+            otp_to_send = otp
+    if otp_to_send:
+        email_service.send_password_reset_otp(data.email, otp_to_send)
+    return {"message": "If an account exists, an OTP has been sent."}
+
+
+@router.post("/verify-otp")
+def verify_otp(data: S.VerifyOtp, request: Request):
+    rate(request, "verify_otp_ip", 30, 900)
+    reset_token = None
+    with connect() as db:
+        row = db.execute(
+            """SELECT * FROM password_reset_otps
+               WHERE email=? AND used=0
+               ORDER BY created_at DESC LIMIT 1""",
+            (data.email,),
+        ).fetchone()
+        if row and row["expires_at"] > now() and row["attempts"] < 5:
+            expected = digest(f"{row['user_id']}:{data.otp}")
+            if secrets.compare_digest(row["otp_hash"], expected):
+                timestamp = now()
+                reset_token = jwt.encode(
+                    {
+                        "sub": row["user_id"],
+                        "jti": row["id"],
+                        "purpose": "password_reset",
+                        "iss": ISSUER,
+                        "aud": AUDIENCE,
+                        "iat": timestamp,
+                        "exp": timestamp + 300,
+                    },
+                    SIGNING_KEY,
+                    algorithm="HS256",
+                )
+            else:
+                db.execute("UPDATE password_reset_otps SET attempts=attempts+1 WHERE id=?", (row["id"],))
+    if not reset_token:
+        raise HTTPException(400, "Invalid or expired verification code.")
+    return {"reset_token": reset_token}
+
+
+@router.post("/reset-password")
+def reset_password_otp(data: S.ResetPasswordOtp, request: Request):
+    rate(request, "reset_otp_ip", 20, 900)
+    validate_password(data.new_password)
+    try:
+        claims = jwt.decode(
+            data.reset_token,
+            SIGNING_KEY,
+            algorithms=["HS256"],
+            audience=AUDIENCE,
+            issuer=ISSUER,
+            options={"require": ["sub", "jti", "purpose", "exp", "iat"]},
+        )
+    except jwt.InvalidTokenError:
+        raise HTTPException(400, "Reset token is invalid or expired.") from None
+    if claims.get("purpose") != "password_reset":
+        raise HTTPException(400, "Reset token is invalid or expired.")
+    with connect() as db:
+        row = db.execute(
+            "SELECT * FROM password_reset_otps WHERE id=? AND user_id=? AND used=0 AND expires_at>?",
+            (claims["jti"], claims["sub"], now()),
+        ).fetchone()
+        if not row:
+            raise HTTPException(400, "Reset token is invalid or expired.")
+        db.execute(
+            "UPDATE users SET password=?,failures=0,locked=0 WHERE id=?",
+            (ph.hash(data.new_password), row["user_id"]),
+        )
+        db.execute("UPDATE password_reset_otps SET used=1 WHERE id=?", (row["id"],))
+        db.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (row["user_id"],))
+        db.execute("UPDATE refresh SET used=1 WHERE family IN (SELECT id FROM sessions WHERE user_id=?)", (row["user_id"],))
+        audit(db, row["user_id"], "password_reset_otp", "account")
+    return {"ok": True}

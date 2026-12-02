@@ -1,3 +1,4 @@
+'use client';
 import React, { useEffect, useState } from 'react';
 import { Activity, Apple, BookOpen, Check, Droplets, Footprints, Gauge, Heart, Leaf, Moon, Scale, ShoppingBasket, Sparkles, Wind } from 'lucide-react';
 import { Add, Alert, after, api, Card, Chart, Confirm, count, day, DialogForm, Empty, Emergency, Field, list, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad } from './ui';

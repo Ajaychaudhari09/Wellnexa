@@ -14,6 +14,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Field, model_validator
 
 from . import schemas as S
+from . import storage
 from .auth import attempt, authenticate, transaction
 from .care import patient
 from .health import get_profile, local_day, owned, payload
@@ -127,8 +128,14 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
         if pending >= 5:
             raise HTTPException(429, "Wait for your queued documents to finish.")
         put(db, ident, "document", {"name": name, "media": media, "type": category, "status": "queued", "sha256": digest}, document_id)
-        db.execute("INSERT INTO documents(id,body,state) VALUES(?,?,'queued')",
-                   (document_id, seal_bytes(raw, f"file:{ident}:{document_id}")))
+        if storage.is_configured():
+            spath = storage.object_path(ident, document_id, name)
+            storage.upload_bytes(spath, raw, media)
+            db.execute("INSERT INTO documents(id,body,state,storage_path) VALUES(?,?,'queued',?)",
+                       (document_id, b"", spath))
+        else:
+            db.execute("INSERT INTO documents(id,body,state,storage_path) VALUES(?,?,'queued',NULL)",
+                       (document_id, seal_bytes(raw, f"file:{ident}:{document_id}")))
         audit(db, ident, "uploaded", "document")
     return {"id": document_id, "status": "queued"}
 
@@ -147,15 +154,28 @@ def read_document(ident: str, db=Depends(transaction, scope="function"), user=De
     return {k: v for k, v in item.items() if k != "idempotency_keys"}
 
 
+@router.get("/{ident}/signed-url")
+def signed_url(ident: str, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    owned(db, user["id"], ident, "document")
+    row = db.execute("SELECT storage_path FROM documents WHERE id=?", (ident,)).fetchone()
+    if not row or not row["storage_path"] or not storage.is_configured():
+        return {"signed_url": f"/api/health/documents/{ident}/download?inline=true"}
+    audit(db, user["id"], "signed_url", "document")
+    return {"signed_url": storage.create_signed_url(row["storage_path"], expires_in=300), "expires_in": 300}
+
+
 @router.get("/{ident}/download")
 def download(ident: str, inline: bool = False, db=Depends(transaction, scope="function"), user=Depends(patient)):
     doc = owned(db, user["id"], ident, "document")
-    value = db.execute("SELECT body FROM documents WHERE id=?", (ident,)).fetchone()
+    value = db.execute("SELECT body,storage_path FROM documents WHERE id=?", (ident,)).fetchone()
     if not value:
         raise HTTPException(404, "Document unavailable.")
     audit(db, user["id"], "downloaded", "document")
     extension = {"application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[doc["media"]]
-    content = open_bytes(value["body"], f'file:{user["id"]}:{ident}')
+    if value["storage_path"] and storage.is_configured():
+        content = storage.download_bytes(value["storage_path"])
+    else:
+        content = open_bytes(value["body"], f'file:{user["id"]}:{ident}')
     if inline:
         return Response(content, media_type=doc["media"],
                         headers={"Content-Disposition": f'inline; filename="wellnexa-document.{extension}"',
@@ -270,14 +290,17 @@ def retry_document(ident: str, db=Depends(transaction, scope="function"), user=D
 def run_one():
     with connect() as db:
         lease = now() + 75
-        row = db.execute("""SELECT e.*,d.body FROM documents d JOIN entries e ON e.id=d.id
+        row = db.execute("""SELECT e.*,d.body,d.storage_path FROM documents d JOIN entries e ON e.id=d.id
                             WHERE d.state='queued' OR (d.state='running' AND d.lease<?)
                             ORDER BY e.created LIMIT 1""", (now(),)).fetchone()
         if not row:
             return False
         db.execute("UPDATE documents SET state='running',lease=? WHERE id=?", (lease, row["id"]))
         item = unpack(row)
-    raw = open_bytes(row["body"], f'file:{row["owner"]}:{row["id"]}')
+    if row["storage_path"] and storage.is_configured():
+        raw = storage.download_bytes(row["storage_path"])
+    else:
+        raw = open_bytes(row["body"], f'file:{row["owner"]}:{row["id"]}')
     info = worker(raw, item["media"], item["type"], "extract")
     with connect() as db:
         changed = db.execute("UPDATE documents SET state='done',lease=0 WHERE id=? AND lease=?", (row["id"], lease))

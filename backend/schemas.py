@@ -41,6 +41,16 @@ class Reset(Input):
     password: Password
 
 
+class VerifyOtp(Input):
+    email: Email
+    otp: Code
+
+
+class ResetPasswordOtp(Input):
+    reset_token: str = Field(min_length=20, max_length=2048)
+    new_password: Password
+
+
 class TOTP(Input):
     code: Code
 

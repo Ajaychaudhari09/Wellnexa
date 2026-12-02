@@ -1,3 +1,4 @@
+'use client';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ClipboardList, Download, HeartPulse, LockKeyhole, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Alert, api, Brand, Card, DialogForm, Field, Form, list, Modal, number, PageHead, Row, title } from './ui';
@@ -8,23 +9,53 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
   const [needsCode, setNeedsCode] = useState(false);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resetEmail, setResetEmail] = useState('');
+  const [otpResetToken, setOtpResetToken] = useState('');
   const token = window.location.hash.startsWith('#reset=') ? window.location.hash.slice(7) : '';
   const view = token ? 'reset' : mode;
-  const specs: any = {login:['Welcome back','Sign in to your WellNexa workspace.','Sign in'], register:['Create your account','Choose the workspace that fits your role.','Create account'],
-    forgot:['Reset your password','Enter your email to request a password reset link.','Send reset link'], reset:['Choose a new password','Use a new password of at least 10 characters.','Reset password']};
+  const specs: any = {
+    login: ['Welcome back', 'Sign in to your WellNexa workspace.', 'Sign in'],
+    register: ['Create your account', 'Choose the workspace that fits your role.', 'Create account'],
+    forgot: ['Reset your password', 'Enter your email to receive a 6-digit verification code.', 'Send OTP'],
+    verify_otp: ['Verify code', 'Enter the 6-digit code sent to your email.', 'Verify code'],
+    reset: ['Choose a new password', 'Use a new password of at least 10 characters.', 'Reset password'],
+  };
   const [heading, description, label] = specs[view];
   function go(next: string) {
-    setMessage('');setNeedsCode(false);setMode(next);
-    if (window.location.hash.startsWith('#reset=')) history.replaceState(null,'',window.location.pathname);
+    setMessage(''); setNeedsCode(false); setMode(next);
+    if (next === 'login') { setResetEmail(''); setOtpResetToken(''); }
+    if (window.location.hash.startsWith('#reset=')) history.replaceState(null, '', window.location.pathname);
   }
   async function submit(v: any) {
-    if (view === 'forgot') { const result = await api('/auth/forgot','POST',{email:v.email});setMessage(result.message);return; }
-    if (view === 'reset') { await api('/auth/reset','POST',{token,password:v.password});go('login');setMessage('Password updated. Sign in with your new password.');return; }
-    if (view === 'register') {
-      setUser(await api('/auth/register','POST',{...v,role,registration:role === 'doctor' ? v.registration : null}));return;
+    if (view === 'forgot') {
+      const result = await api('/auth/forgot-password', 'POST', { email: v.email });
+      setResetEmail(v.email);
+      setMessage(result.message);
+      setMode('verify_otp');
+      return;
     }
-    try {setUser(await api('/auth/login','POST',v));}
-    catch (e: any) {if (e.mfa) setNeedsCode(true);throw e;}
+    if (view === 'verify_otp') {
+      const result = await api('/auth/verify-otp', 'POST', { email: resetEmail || v.email, otp: v.otp });
+      setOtpResetToken(result.reset_token);
+      setMessage('Code verified. Choose a new password.');
+      setMode('reset');
+      return;
+    }
+    if (view === 'reset') {
+      if (otpResetToken) {
+        await api('/auth/reset-password', 'POST', { reset_token: otpResetToken, new_password: v.password });
+      } else {
+        await api('/auth/reset', 'POST', { token, password: v.password });
+      }
+      go('login');
+      setMessage('Password updated. Sign in with your new password.');
+      return;
+    }
+    if (view === 'register') {
+      setUser(await api('/auth/register', 'POST', { ...v, role, registration: role === 'doctor' ? v.registration : null })); return;
+    }
+    try { setUser(await api('/auth/login', 'POST', v)); }
+    catch (e: any) { if (e.mfa) setNeedsCode(true); throw e; }
   }
   async function demoLogin(r: string) {
     setMessage('');setBusy(true);
@@ -43,8 +74,12 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
         {view === 'register' && <><div className="role-select" aria-label="Account role">{[['patient','Patient',UserRound],['doctor','Doctor',Stethoscope]].map(([key,text,Icon]: any) => <button type="button" key={key}
           className={key===role ? 'chosen' : ''} aria-pressed={key===role} onClick={() => setRole(key)}><Icon size={19}/>{text}</button>)}</div>
           <Field label="Full name" name="name" autoComplete="name" maxLength={200} required/></>}
-        {view !== 'reset' && <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={254} required/>}
-        {view !== 'forgot' && <Field label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
+        {view !== 'reset' && view !== 'verify_otp' && <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={254} required/>}
+        {view === 'verify_otp' && <>
+          {!resetEmail && <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={254} required/>}
+          <Field label="6-digit verification code" name="otp" autoComplete="one-time-code" pattern="[0-9]{6}" inputMode="numeric" maxLength={6} required/>
+        </>}
+        {view !== 'forgot' && view !== 'verify_otp' && <Field label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
           autoComplete={view==='login'?'current-password':'new-password'} required hint={view==='register'?'At least 10 characters. Choose a unique password.':undefined}/>}
         {view==='register' && role==='doctor' && <Field label="Professional registration number" name="registration" required maxLength={200}/>}
         {needsCode && view==='login' && <Field label="Authenticator code" name="code" autoComplete="one-time-code" pattern="[0-9]{6}" inputMode="numeric" required/>}

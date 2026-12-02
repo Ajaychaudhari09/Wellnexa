@@ -3,11 +3,31 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "jsx": "react-jsx",
+    "jsx": "preserve",
     "lib": ["DOM", "DOM.Iterable", "ES2022"],
+    "allowJs": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "types": ["vite/client"]
+    "strict": false,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "incremental": true,
+    "plugins": [{ "name": "next" }],
+    "paths": {
+      "@/*": ["./frontend/*"]
+    }
   },
-  "include": ["frontend/src"]
+  "include": [
+    "frontend/next-env.d.ts",
+    "frontend/types.d.ts",
+    "frontend/app/**/*.ts",
+    "frontend/app/**/*.tsx",
+    "frontend/src/**/*.ts",
+    "frontend/src/**/*.tsx",
+    "frontend/utils/**/*.ts",
+    "frontend/middleware.ts",
+    "frontend/.next/types/**/*.ts"
+  ],
+  "exclude": ["node_modules", "frontend/src/main.tsx"]
 }

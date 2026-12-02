@@ -2,6 +2,7 @@ import io
 import json
 import logging
 import os
+import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -12,7 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 
-from . import auth, care, education, files, health, schemas as S
+from . import auth, care, education, files, health, schemas as S, storage
 from pydantic import Field
 
 from .store import PRODUCTION, ROOT, audit, connect, entries, initialize, now, open_bytes, put, uid
@@ -21,8 +22,31 @@ STATIC = ROOT / "frontend" / "dist"
 DEMO = not PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1"
 DEMO_SOURCE = os.getenv("WELLNEXA_DEMO_SOURCE") if DEMO else None
 PUBLIC_URL = os.getenv("WELLNEXA_PUBLIC_URL", "").rstrip("/")
-if PRODUCTION and (not PUBLIC_URL.startswith("https://") or not os.getenv("WELLNEXA_SMTP_HOST")):
-    raise RuntimeError("Production requires an HTTPS public URL and SMTP settings.")
+FRONTEND_URL = os.getenv("FRONTEND_URL", "").rstrip("/")
+_RAW_ORIGINS = [
+    o.strip().rstrip("/")
+    for o in os.getenv("ALLOWED_ORIGINS", "").split(",")
+    if o.strip()
+]
+ALLOWED_ORIGINS = set(filter(None, [PUBLIC_URL, FRONTEND_URL, *_RAW_ORIGINS]))
+if not PRODUCTION:
+    ALLOWED_ORIGINS.update({"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8000", "http://127.0.0.1:8000"})
+VERCEL_PREVIEW_RE = re.compile(r"^https://[a-zA-Z0-9-]+\.vercel\.app$") if os.getenv("ALLOW_VERCEL_PREVIEWS", "1") == "1" else None
+
+_has_mail = bool(os.getenv("WELLNEXA_SMTP_HOST") or os.getenv("EMAIL_HOST") or os.getenv("EMAIL_PROVIDER", "").lower() in ("resend", "gmail_smtp"))
+if PRODUCTION and (not PUBLIC_URL.startswith("https://") or not _has_mail):
+    raise RuntimeError("Production requires an HTTPS public URL and email settings (EMAIL_PROVIDER or WELLNEXA_SMTP_HOST).")
+
+
+def _is_allowed_origin(origin: str | None) -> bool:
+    if not origin:
+        return False
+    clean = origin.rstrip("/")
+    if clean in ALLOWED_ORIGINS:
+        return True
+    if VERCEL_PREVIEW_RE and VERCEL_PREVIEW_RE.match(clean):
+        return True
+    return False
 
 
 @asynccontextmanager
@@ -55,6 +79,7 @@ class Security:
         request_id = uid()
         host = urlsplit(PUBLIC_URL).netloc if PUBLIC_URL else request.url.netloc
         origin = request.headers.get("origin")
+        origin_allowed = _is_allowed_origin(origin)
         is_api = request.url.path.startswith("/api/")
         unsafe = request.method in ("POST", "PUT", "PATCH", "DELETE")
         mime = request.headers.get("content-type", "").split(";")[0]
@@ -72,18 +97,38 @@ class Security:
                     "X-Content-Type-Options": "nosniff", "X-Frame-Options": "DENY",
                     "Referrer-Policy": "no-referrer", "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
                 })
+                if origin and origin_allowed:
+                    headers["Access-Control-Allow-Origin"] = origin.rstrip("/")
+                    headers["Access-Control-Allow-Credentials"] = "true"
+                    headers["Vary"] = "Origin"
                 if is_api:
                     headers["Cache-Control"] = "no-store"
                 if PRODUCTION:
                     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
             await send(message)
 
+        if request.method == "OPTIONS" and is_api:
+            cors_headers = {
+                "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
+                "Access-Control-Allow-Headers": "Content-Type, Authorization, X-WellNexa-Request",
+                "Access-Control-Max-Age": "600",
+                "Vary": "Origin",
+            }
+            if origin and origin_allowed:
+                cors_headers["Access-Control-Allow-Origin"] = origin.rstrip("/")
+                cors_headers["Access-Control-Allow-Credentials"] = "true"
+            await Response(status_code=204, headers=cors_headers)(scope, receive, protected_send)
+            return
+
         response = None
         body = bytearray()
         if PRODUCTION and request.headers.get("host", "") != host:
             response = JSONResponse({"detail": "Unknown application host."}, 400)
-        elif unsafe and (request.headers.get("x-wellnexa-request") != "1" or request.headers.get("sec-fetch-site") == "cross-site" or
-                         (origin and (urlsplit(origin).netloc != host or (PRODUCTION and origin != PUBLIC_URL)))):
+        elif unsafe and (
+            request.headers.get("x-wellnexa-request") != "1"
+            or (origin and not origin_allowed and urlsplit(origin).netloc != host)
+            or (not origin and request.headers.get("sec-fetch-site") == "cross-site")
+        ):
             response = JSONResponse({"detail": "The request origin could not be verified."}, 403)
         elif unsafe:
             size = request.headers.get("content-length")
@@ -133,6 +178,11 @@ async def validation_errors(request, error):
 
 for router in (auth.router, care.router, health.router, files.router, education.router):
     app.include_router(router)
+
+
+@app.get("/health")
+def health_check():
+    return {"ok": True}
 
 
 @app.get("/api/status")
@@ -245,6 +295,9 @@ def delete_account(data: S.DeleteAccount, response: Response, user=Depends(care.
     if not auth.verify(data.password, user["password"]):
         raise HTTPException(401, "Check your password.")
     audit(db, ident, "deleted_account", "account")
+    if storage.is_configured():
+        for row in db.execute("SELECT d.storage_path FROM documents d JOIN entries e ON e.id=d.id WHERE e.owner=? AND d.storage_path IS NOT NULL", (ident,)):
+            storage.delete_object(row["storage_path"])
     db.execute("DELETE FROM users WHERE id=?", (ident,))
     response.delete_cookie("wn_access", path="/api")
     response.delete_cookie("wn_refresh", path="/api/auth")
