@@ -12,6 +12,29 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _load_dotenv():
+    if os.getenv("WELLNEXA_TESTING") == "1" or os.getenv("PYTEST_CURRENT_TEST"):
+        return
+    env_file = ROOT / ".env"
+    if not env_file.is_file():
+        return
+    for raw in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip()
+        if len(val) >= 2 and val[0] == val[-1] and val[0] in ('"', "'"):
+            val = val[1:-1]
+        if key:
+            os.environ.setdefault(key, val)
+
+
+_load_dotenv()
+
 STATE = Path(os.getenv("WELLNEXA_STATE", ROOT / ".state"))
 PRODUCTION = os.getenv("WELLNEXA_ENV") == "production"
 ENVIRONMENT = os.getenv("ENVIRONMENT", "production" if PRODUCTION else "local").lower()
@@ -297,7 +320,8 @@ class _PgConn:
 
     def execute(self, sql: str, params=()):
         cur = self._conn.cursor(row_factory=_hybrid_row_factory)
-        cur.execute(_translate_sql(sql), params)
+        pg_params = tuple(int(p) if isinstance(p, bool) else p for p in params) if params else params
+        cur.execute(_translate_sql(sql), pg_params)
         return cur
 
     def commit(self):

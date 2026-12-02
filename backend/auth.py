@@ -10,7 +10,7 @@ import jwt
 import pyotp
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import VerificationError
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import Field
 from fastapi.responses import JSONResponse
 
@@ -74,7 +74,7 @@ def create_user(db, *, name, email, password, role, registration=None, verified=
     db.execute("""INSERT INTO users(id,email,name,role,password,registration,verified)
                   VALUES (?,?,?,?,?,?,?)""",
                (ident, email, name, role, ph.hash(password),
-                seal(registration, f"registration:{ident}") if registration else None, verified))
+                seal(registration, f"registration:{ident}") if registration else None, int(bool(verified))))
     return ident
 
 
@@ -354,7 +354,7 @@ def confirm_email_verification(data: VerifyEmailConfirm, request: Request):
 
 
 @router.post("/forgot-password")
-def forgot_password_otp(data: S.Forgot, request: Request):
+def forgot_password_otp(data: S.Forgot, request: Request, background_tasks: BackgroundTasks):
     rate(request, "forgot_otp_ip", 20, 900)
     otp_to_send = None
     with connect() as db:
@@ -373,7 +373,7 @@ def forgot_password_otp(data: S.Forgot, request: Request):
             audit(db, user["id"], "otp_reset_requested", "account")
             otp_to_send = otp
     if otp_to_send:
-        email_service.send_password_reset_otp(data.email, otp_to_send)
+        background_tasks.add_task(email_service.send_password_reset_otp, data.email, otp_to_send)
     return {"message": "If an account exists, an OTP has been sent."}
 
 
