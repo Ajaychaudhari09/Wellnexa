@@ -1,0 +1,217 @@
+"""Read-only hosted release checks. No schema writes, user records, or Storage objects."""
+import argparse
+import os
+import re
+import sys
+from pathlib import Path
+
+import httpx
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
+
+from backend import storage
+from backend.schema_models import metadata
+
+REVISION_PATH = Path(__file__).resolve().parents[1] / "alembic.ini"
+
+# Runtime features (auth, OCR, timeline, maintenance) all use this one restricted DB role.
+REQUIRED = {
+    "alembic_version": ("SELECT",),
+    "appointments": ("SELECT", "INSERT", "UPDATE"),
+    "audit": ("SELECT", "INSERT", "DELETE"),
+    "documents": ("SELECT", "INSERT", "UPDATE"),
+    "email_verifications": ("SELECT", "INSERT", "DELETE"),
+    "entries": ("SELECT", "INSERT", "UPDATE", "DELETE"),
+    "grants": ("SELECT", "INSERT", "UPDATE"),
+    "knowledge": ("SELECT", "INSERT"),  # bootstrap currently inserts seed material
+    "limits": ("SELECT", "INSERT", "UPDATE", "DELETE"),
+    "password_reset_otps": ("SELECT", "INSERT", "UPDATE"),
+    "refresh": ("SELECT", "INSERT", "UPDATE"),
+    "resets": ("SELECT", "INSERT", "DELETE"),
+    "sessions": ("SELECT", "INSERT", "UPDATE", "DELETE"),
+    "users": ("SELECT", "INSERT", "DELETE"),
+}
+USER_UPDATE = ("email_verified", "failures", "locked", "password", "pending_totp", "totp", "totp_step")
+CLIENT_ROLES = ("anon", "authenticated")
+DANGEROUS_ROLES = ("pg_read_all_data", "pg_write_all_data", "pg_read_server_files",
+                   "pg_write_server_files", "pg_execute_server_program")
+
+
+def hosted_url(value, project):
+    if not re.fullmatch(r"[a-z0-9]{16,32}", project):
+        raise ValueError("Expected a Supabase project reference.")
+    if value.startswith("postgres://"):
+        value = "postgresql://" + value[len("postgres://"):]
+    try:
+        url = make_url(value)
+    except Exception:
+        raise ValueError("Set a valid WELLNEXA_PREFLIGHT_URL without sharing it.") from None
+    if url.drivername not in {"postgresql", "postgresql+psycopg"} or not url.host:
+        raise ValueError("The preflight DSN must use PostgreSQL over the Supabase network endpoint.")
+    if set(url.query) - {"sslmode", "sslrootcert", "connect_timeout", "application_name"}:
+        raise ValueError("The preflight DSN must not override its dashboard endpoint or use a service file.")
+    if url.query.get("sslmode") != "verify-full":
+        raise ValueError("The preflight requires sslmode=verify-full.")
+    if url.host == f"db.{project}.supabase.co":
+        pass
+    elif (
+        re.fullmatch(r"aws-[a-z0-9-]+\.pooler\.supabase\.com", url.host)
+        and (url.username or "").endswith("." + project)
+        and url.port in (5432, 6543)
+    ):
+        pass
+    else:
+        raise ValueError("Database endpoint and login suffix do not identify the expected Supabase project.")
+    return url.set(drivername="postgresql+psycopg")
+
+
+def database_issues(conn):
+    """Inspect privilege and schema metadata using the exact runtime login."""
+    issues = []
+    if conn.execute(text("""
+        SELECT rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls OR rolreplication
+        FROM pg_catalog.pg_roles WHERE rolname=current_user
+    """)).scalar_one():
+        issues.append("Runtime login has elevated database attributes.")
+    if conn.execute(text("""
+        SELECT has_schema_privilege('public','CREATE') OR has_database_privilege(current_database(),'CREATE')
+    """)).scalar_one():
+        issues.append("Runtime login can create schema objects.")
+    for role in DANGEROUS_ROLES:
+        if conn.execute(text("SELECT pg_has_role(:role,'MEMBER')"), {"role": role}).scalar_one():
+            issues.append(f"Runtime login is a member of {role}.")
+    inspector = inspect(conn)
+    names = {table.name for table in metadata.tables.values() if table.schema in (None, "public")} | {"alembic_version"}
+    tables = set(inspector.get_table_names(schema="public"))
+    if names - tables:
+        issues.append("Missing application tables: " + ", ".join(sorted(names - tables)) + ".")
+    for table in metadata.tables.values():
+        if table.schema in (None, "public") and table.name in tables:
+            columns = {c["name"] for c in inspector.get_columns(table.name, schema="public")}
+            if not set(table.c.keys()) <= columns:
+                issues.append(f"Missing modeled columns in public.{table.name}.")
+    for name in sorted(names & tables):
+        target = f"public.{name}"
+        for privilege in REQUIRED.get(name, ()):
+            if not conn.execute(text("SELECT has_table_privilege(:table,:privilege)"),
+                                {"table": target, "privilege": privilege}).scalar_one():
+                issues.append(f"Runtime login needs {privilege} on {target}.")
+        if conn.execute(text("""
+            SELECT pg_has_role(c.relowner,'MEMBER') FROM pg_catalog.pg_class c
+            WHERE c.oid=CAST(:table AS regclass)
+        """), {"table": target}).scalar_one():
+            issues.append(f"Runtime login owns or can act as the owner of {target}.")
+        if conn.execute(text("SELECT has_table_privilege(:table,'TRUNCATE')"), {"table": target}).scalar_one():
+            issues.append(f"Runtime login can truncate {target}.")
+        if name in REQUIRED and conn.execute(text("SELECT row_security_active(CAST(:table AS regclass))"),
+                                             {"table": target}).scalar_one():
+            issues.append(f"Runtime row-security policies for {target} require isolated CRUD review.")
+        for role in CLIENT_ROLES:
+            public_access = conn.execute(text("""
+                SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=:role)
+                  THEN has_any_column_privilege(:role,:table,'SELECT,INSERT,UPDATE,REFERENCES')
+                       OR has_table_privilege(:role,:table,'DELETE,TRUNCATE,TRIGGER')
+                  ELSE false END
+            """), {"role": role, "table": target}).scalar_one()
+            if public_access:
+                issues.append(f"Browser-facing Supabase role {role} has grants on {target}.")
+    if conn.execute(text("""
+        SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='wellnexa_ops')
+    """)).scalar_one() and conn.execute(text("""
+        SELECT has_schema_privilege('wellnexa_ops','USAGE') OR has_schema_privilege('wellnexa_ops','CREATE')
+    """)).scalar_one():
+        issues.append("Runtime login can access the private operator schema.")
+    if {"users", "audit"} <= tables:
+        expected_triggers = {
+            ("audit", "wellnexa_audit_protect_update"), ("audit", "wellnexa_audit_protect_delete"),
+            ("users", "wellnexa_audit_anonymize"),
+        }
+        triggers = set(conn.execute(text("""
+            SELECT c.relname, t.tgname FROM pg_catalog.pg_trigger t
+            JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='public' AND c.relname IN ('users','audit')
+              AND NOT t.tgisinternal AND t.tgenabled IN ('O','A')
+        """)).tuples())
+        if not expected_triggers <= triggers:
+            issues.append("Required PostgreSQL audit triggers are missing or disabled.")
+    if "users" in tables:
+        for column in USER_UPDATE:
+            if not conn.execute(text("SELECT has_column_privilege('public.users',:col,'UPDATE')"),
+                                {"col": column}).scalar_one():
+                issues.append(f"Runtime login needs UPDATE on public.users.{column}.")
+        for column in ("role", "verified"):
+            if conn.execute(text("SELECT has_column_privilege('public.users',:col,'UPDATE')"),
+                            {"col": column}).scalar_one():
+                issues.append(f"Runtime login can change privileged public.users.{column}.")
+    if "audit" in tables:
+        if not conn.execute(text("""
+            SELECT COALESCE(has_sequence_privilege(pg_get_serial_sequence('public.audit','id'),'USAGE'),false)
+        """)).scalar_one():
+            issues.append("Runtime login needs USAGE on the audit ID sequence.")
+        if conn.execute(text("SELECT has_any_column_privilege('public.audit','UPDATE')")).scalar_one():
+            issues.append("Runtime login can change existing audit events.")
+    if "alembic_version" in tables and "Runtime login needs SELECT on public.alembic_version." not in issues:
+        active = set(conn.scalars(text("SELECT version_num FROM public.alembic_version")))
+        required = set(ScriptDirectory.from_config(Config(str(REVISION_PATH))).get_heads())
+        if active != required:
+            issues.append("Database Alembic revision is not the release head.")
+    return issues
+
+
+def storage_issue(project):
+    if (
+        storage.SUPABASE_URL != f"https://{project}.supabase.co"
+        or not storage.is_configured()
+        or not re.fullmatch(r"[a-zA-Z0-9._-]{1,100}", storage.SUPABASE_BUCKET_NAME)
+        or storage.SUPABASE_SERVICE_ROLE_KEY.startswith("sb_publishable_")
+    ):
+        return "Storage configuration does not match the expected project and backend-private key."
+    try:
+        response = httpx.get(f"{storage.SUPABASE_URL}/storage/v1/bucket/{storage.SUPABASE_BUCKET_NAME}",
+                             headers=storage._headers(), timeout=10, follow_redirects=False)
+        response.raise_for_status()
+        info = response.json()
+    except (httpx.HTTPError, ValueError):
+        return "Could not read Storage bucket metadata using the configured backend key."
+    if not isinstance(info, dict) or info.get("id") != storage.SUPABASE_BUCKET_NAME or info.get("public") is not False:
+        return "Bucket identity or private status did not match."
+    return None
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--expected-project-ref", required=True)
+    args = parser.parse_args()
+    try:
+        url = hosted_url(os.getenv("WELLNEXA_PREFLIGHT_URL", ""), args.expected_project_ref)
+    except ValueError as exc:
+        print(f"Blocked: {exc}", file=sys.stderr)
+        return 1
+    engine = create_engine(url, hide_parameters=True, connect_args={"prepare_threshold": None})
+    try:
+        with engine.begin() as conn:
+            conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+            conn.exec_driver_sql("SET LOCAL statement_timeout TO '10s'")
+            issues = database_issues(conn)
+    except Exception:
+        print("Blocked: could not complete the read-only database inspection. Verify the DSN, certificate, and grants privately.",
+              file=sys.stderr)
+        return 1
+    finally:
+        engine.dispose()
+    storage_error = storage_issue(args.expected_project_ref)
+    if storage_error:
+        issues.append(storage_error)
+    for issue in issues:
+        print(f"Blocked: {issue}", file=sys.stderr)
+    if issues:
+        return 1
+    print("Read-only database and private-bucket checks passed. Restore rehearsal and synthetic workflow checks remain required.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

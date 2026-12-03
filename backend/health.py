@@ -5,9 +5,11 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from . import ml, nlp, schemas as S, storage
+from . import nlp, schemas as S, storage
 from .auth import transaction
 from .care import appointments, patient, timestamp
+from .fitness_sync import HISTORY_KIND, fingerprint, history_id, remember_key
+from .fitness_trends import trend_summary
 from .store import ROOT, audit, entries, now, put, uid, unpack
 
 router = APIRouter(prefix="/api", tags=["Patient health"])
@@ -357,20 +359,30 @@ def record_dose(ident: str, data: S.Dose, db=Depends(transaction, scope="functio
                  if (item["medicine"], item["day"], item["time"]) == (ident, data.day.isoformat(), text_time)), None)
     previous = prev and prev["status"]
     since = (now() if previous != data.status else prev.get("changed", now()))
-    qty = float(med.get("dosage_quantity", 1.0))
-    delta = (int(previous == "taken") - int(data.status == "taken")) * qty
-    if med.get("quantity") is not None and delta:
-        if delta > 0 and prev and (not prev.get("stock_debited") or prev.get("stock_cycle") != med.get("stock_cycle")):
-            delta = 0
+    cycle = med.get("stock_cycle")
+    stock_debited = False
+    stock_debited_amount = None
+    if previous == data.status:
+        stock_debited = prev.get("stock_debited", False)
+        stock_debited_amount = prev.get("stock_debited_amount")
+        cycle = prev.get("stock_cycle")
+    elif med.get("quantity") is not None:
         before = float(med["quantity"])
-        updated_qty = max(0.0, round(before + delta, 4))
-        med["quantity"] = int(updated_qty) if updated_qty.is_integer() else updated_qty
-        save(db, user, "medicine", payload(med), ident)
-    else:
-        before = None
-    stock_debited = prev.get("stock_debited", False) if prev and data.status == previous else delta < 0 and before is not None and before > 0
+        if data.status == "taken":
+            updated = round(max(0.0, before - med.get("dosage_quantity", 1.0)), 4)
+            stock_debited_amount = round(max(0.0, before - updated), 4)
+            stock_debited = stock_debited_amount > 0
+        elif previous == "taken" and prev.get("stock_cycle") == cycle:
+            # Older entries kept only a boolean, so the actual amount is not recoverable.
+            updated = round(before + (prev.get("stock_debited_amount") or 0), 4)
+        else:
+            updated = before
+        if updated != before:
+            med["quantity"] = int(updated) if updated.is_integer() else updated
+            save(db, user, "medicine", payload(med), ident)
     result = save(db, user, "dose", {"medicine": ident, "day": data.day.isoformat(), "time": text_time,
-                                      "status": data.status, "changed": since, "stock_debited": stock_debited, "stock_cycle": prev.get("stock_cycle") if prev and previous == data.status else med.get("stock_cycle")},
+                                      "status": data.status, "changed": since, "stock_debited": stock_debited,
+                                      "stock_debited_amount": stock_debited_amount, "stock_cycle": cycle},
                   prev and prev["id"])
     if previous != data.status:
         put(db, user["id"], "dose_event", {"medicine": ident, "day": data.day.isoformat(), "time": text_time,
@@ -567,41 +579,61 @@ def revoke_device(device_id: str, db=Depends(transaction, scope="function"), use
 
 @router.post("/health/sync/fitness")
 def sync_fitness(data: S.FitnessSyncBatch, db=Depends(transaction, scope="function"), user=Depends(patient)):
-    devices = {d["device_id"]: d for d in entries(db, user["id"], ["device"]) if not d.get("revoked")}
-    existing_fitness = entries(db, user["id"], ["fitness"])
-    seen_keys = {item.get("idempotency_key") for item in existing_fitness if item.get("idempotency_key")}
-    today = local_day(get_profile(db, user["id"]))
+    owner = user["id"]
+    devices = {d["device_id"]: d for d in entries(db, owner, ["device"]) if not d.get("revoked")}
+    aggregates, legacy_keys, histories = {}, defaultdict(set), {}
+    for item in entries(db, owner, ["fitness"]):
+        scope = item["day"], item["metric"], item.get("source")
+        current = aggregates.get(scope)
+        if not current or (item.get("synced_at") or item["created"]) > (current.get("synced_at") or current["created"]):
+            aggregates[scope] = item
+        if item.get("device_id") and item.get("idempotency_key"):
+            legacy_keys[scope].add(fingerprint(item["device_id"], item["idempotency_key"]))
+    today = local_day(get_profile(db, owner))
     accepted, deduplicated = 0, 0
+    synced_at = now()
     for rec in data.records:
         if rec.device_id not in devices:
             raise HTTPException(403, "Device is not authorized for this account.")
         if rec.day > today:
             raise HTTPException(422, "Cannot sync future fitness dates.")
-        if rec.idempotency_key in seen_keys:
+        scope = rec.day.isoformat(), rec.metric, rec.source
+        ident = history_id(owner, scope)
+        if scope not in histories:
+            stored = db.execute("SELECT * FROM entries WHERE id=?", (ident,)).fetchone()
+            if stored and (stored["owner"] != owner or stored["kind"] != HISTORY_KIND):
+                raise HTTPException(409, "Fitness sync history could not be updated.")
+            stored_keys = unpack(stored).get("keys", []) if stored else []
+            # Carry the old current-key marker forward across the first update.
+            histories[scope] = list(dict.fromkeys([*sorted(legacy_keys[scope]), *stored_keys]))
+        keys = histories[scope]
+        token = fingerprint(rec.device_id, rec.idempotency_key)
+        if token in keys:
             deduplicated += 1
             continue
-        seen_keys.add(rec.idempotency_key)
-        # Update existing daily aggregate for same (day, metric, source) instead of summing
-        match = next((f for f in existing_fitness if f.get("day") == rec.day.isoformat() and f.get("metric") == rec.metric and f.get("source") == rec.source), None)
+        # Keep all keys seen in this request in memory, even when disk retention trims.
+        keys.append(token)
+        match = aggregates.get(scope)
         entry_payload = {
             "metric": rec.metric,
             "value": rec.value,
             "unit": rec.unit,
-            "day": rec.day.isoformat(),
+            "day": scope[0],
             "detail": f"Synced via {rec.source}",
             "source": rec.source,
             "device_id": rec.device_id,
-            "idempotency_key": rec.idempotency_key,
             "timezone": rec.timezone,
-            "synced_at": now(),
+            "synced_at": synced_at,
         }
-        save(db, user, "fitness", entry_payload, match and match["id"])
+        saved = save(db, user, "fitness", entry_payload, match and match["id"])
+        aggregates[scope] = {**entry_payload, **saved}
+        put(db, owner, HISTORY_KIND, {"keys": remember_key(keys[:-1], token)}, ident)
         accepted += 1
     for dev_id in {r.device_id for r in data.records}:
         dev = devices[dev_id]
-        dev["last_sync"] = now()
+        dev["last_sync"] = synced_at
         save(db, user, "device", payload(dev), dev["id"])
-    return {"accepted": accepted, "deduplicated": deduplicated, "synced_at": now()}
+    return {"accepted": accepted, "deduplicated": deduplicated, "synced_at": synced_at}
 
 
 @router.get("/health/sync/status")
@@ -615,7 +647,7 @@ def sync_status(db=Depends(transaction, scope="function"), user=Depends(patient)
 @router.get("/health/analytics/trends")
 def analytics_trends(db=Depends(transaction, scope="function"), user=Depends(patient)):
     rows = entries(db, user["id"], ["vital", "fitness"])
-    return ml.analyze_trends(rows)
+    return trend_summary(rows, local_day(get_profile(db, user["id"])))
 
 
 @router.get("/health/wellness/summary")

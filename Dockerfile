@@ -12,4 +12,4 @@ COPY --chown=10001:10001 alembic.ini alembic.ini
 COPY --chown=10001:10001 migrations migrations
 USER 10001:10001
 EXPOSE 8000
-CMD ["sh", "-c", "python -m uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --no-access-log"]
+CMD ["sh", "-c", "exec python -m uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --no-access-log"]

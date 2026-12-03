@@ -14,10 +14,10 @@ def is_configured() -> bool:
 
 
 def _headers(extra: dict[str, str] | None = None) -> dict[str, str]:
-    headers = {
-        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
-        "apikey": SUPABASE_SERVICE_ROLE_KEY,
-    }
+    headers = {"apikey": SUPABASE_SERVICE_ROLE_KEY}
+    # New Supabase secret API keys are not JWTs. The legacy service_role key is.
+    if not SUPABASE_SERVICE_ROLE_KEY.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {SUPABASE_SERVICE_ROLE_KEY}"
     if extra:
         headers.update(extra)
     return headers

@@ -2,7 +2,7 @@
 import os
 from pathlib import PurePosixPath
 
-from sqlalchemy import create_engine, pool
+from sqlalchemy import create_engine, event, pool
 from sqlalchemy.engine import make_url
 
 
@@ -26,5 +26,18 @@ def migration_engine():
     ) and "hostaddr" not in url.query
     if not local and url.query.get("sslmode") != "verify-full":
         raise RuntimeError("Remote migration connections require sslmode=verify-full.")
-    return create_engine(url, poolclass=pool.NullPool, hide_parameters=True,
-                         connect_args={"options": "-c search_path=public"})
+    engine = create_engine(url, poolclass=pool.NullPool, hide_parameters=True)
+
+    @event.listens_for(engine, "connect", insert=True)
+    def public_schema(dbapi_connection, _):
+        # Apply as a session command instead of relying on a pooler's support
+        # for libpq startup options. Migrations require direct/session mode.
+        current_autocommit = dbapi_connection.autocommit
+        try:
+            dbapi_connection.autocommit = True
+            with dbapi_connection.cursor() as cursor:
+                cursor.execute("SET search_path TO public")
+        finally:
+            dbapi_connection.autocommit = current_autocommit
+
+    return engine

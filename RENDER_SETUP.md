@@ -33,7 +33,7 @@ RESEND_API_KEY=<production-transactional-mail-credential>
 RESEND_FROM=WellNexa <verified-sender@example.org>
 ```
 
-Keep the bucket private. Keep database URLs, signing/encryption keys and storage credentials on the backend. Set Vercel's `NEXT_PUBLIC_API_URL` to the actual Render API origin, not a placeholder or the frontend URL. Explicitly list each trusted preview origin if one is needed; never allow arbitrary preview domains.
+Keep the bucket private. Keep database URLs, signing/encryption keys and storage credentials on the backend. Set Vercel's `NEXT_PUBLIC_API_URL` to the actual Render API origin, not a placeholder or the frontend URL. Vercel builds proxy only `/api/auth/*` through the frontend origin so session cookies are first-party; direct data and document requests still use the Render origin and must be on its explicit CORS allowlist. Verify tenant hostnames before cutover rather than guessing from service names. Explicitly list each trusted preview origin if one is needed; never allow arbitrary preview domains.
 
 ## Private clinical operations
 
@@ -49,4 +49,8 @@ Run a loopback-only Mailpit inbox or a private local Compose Mailpit service. Se
 
 ## Release checks
 
-From an ordinary browser, verify a synthetic signup, inbox delivery for verification and reset, successful login and logout, a private OCR upload and confirmed timeline result, and access rejection for another role or owner. Verify normal-only status and that local administrator routes are absent. Check the application’s user counts through restricted operations access, not Supabase Auth. Record the exact app revision and schema revision before declaring release ready. Render Free blocks standard outbound SMTP ports, so verify Resend delivery rather than falling back to Gmail SMTP.
+From an ordinary browser, verify a synthetic signup, inbox delivery for verification and reset, successful login and logout, a private OCR upload and confirmed timeline result, and access rejection for another role or owner. Verify normal-only status and that local administrator routes are absent. Check the application’s user counts through restricted operations access, not Supabase Auth. After cutover, verify `/ready` can reach PostgreSQL and `/api/status` reports normal-only mode and the intended Render commit. Verify website registration, reload, and logout with third-party cookies disabled. Record the actual app and schema revisions. The readiness endpoint does not check mail or Storage, which need independent smoke tests. Render Free blocks standard outbound SMTP ports, so verify Resend delivery rather than falling back to Gmail SMTP.
+
+## Cutover order
+
+Do not merge or redeploy the old public service merely to test its configuration. Establish database and bucket ownership and a successful restore first with the [migration runbook](migrations/README.md). Use a non-production restore that is not publicly exposed. Then verify the runtime-role and private-bucket preflight, mail sender, database revision and health. Only cut over the Render hostname the Vercel build uses. Do not redeploy the duplicate API service. Confirm the exact Render and Vercel revisions after rollout. If a step fails, keep the old traffic route and investigate the failed gate; a code rollback does not roll back database or object changes.

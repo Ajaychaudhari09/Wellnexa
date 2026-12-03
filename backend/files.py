@@ -9,6 +9,8 @@ from datetime import date
 from pathlib import PurePath
 from typing import Literal
 
+import httpx
+from cryptography.exceptions import InvalidTag
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from pydantic import Field, model_validator
@@ -57,7 +59,8 @@ class ConfirmItem(S.Input):
 
 
 class ConfirmRequest(S.Input):
-    idempotency_key: str = Field(min_length=1, max_length=64)
+    # The web client combines a document ID and a candidate ID into a 73-character key.
+    idempotency_key: str = Field(min_length=1, max_length=96)
     items: list[ConfirmItem] = Field(min_length=1, max_length=100)
 
 
@@ -168,8 +171,14 @@ def original_document_bytes(row, owner_id: str) -> bytes:
     if row["storage_path"]:
         if not storage.is_configured():
             raise HTTPException(503, "Document storage is temporarily unavailable.")
-        return storage.download_bytes(row["storage_path"])
-    return open_bytes(row["body"], f"file:{owner_id}:{row['id']}")
+        try:
+            return storage.download_bytes(row["storage_path"])
+        except httpx.HTTPError:
+            raise HTTPException(503, "Document storage is temporarily unavailable.") from None
+    try:
+        return open_bytes(row["body"], f"file:{owner_id}:{row['id']}")
+    except (InvalidTag, KeyError, ValueError):
+        raise HTTPException(503, "The original document could not be read.") from None
 
 
 @router.get("/{ident}/download")
@@ -302,8 +311,14 @@ def run_one():
             return False
         db.execute("UPDATE documents SET state='running',lease=? WHERE id=?", (lease, row["id"]))
         item = unpack(row)
-    raw = original_document_bytes(row, row["owner"])
-    info = worker(raw, item["media"], item["type"], "extract")
+    try:
+        raw = original_document_bytes(row, row["owner"])
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        info = {"error": "The original document could not be read. Retry extraction when it is available."}
+    else:
+        info = worker(raw, item["media"], item["type"], "extract")
     with connect() as db:
         changed = db.execute("UPDATE documents SET state='done',lease=0 WHERE id=? AND lease=?", (row["id"], lease))
         if changed.rowcount:

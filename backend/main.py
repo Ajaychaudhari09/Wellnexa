@@ -196,9 +196,24 @@ def health_check():
     return {"ok": True}
 
 
+@app.get("/ready")
+def readiness():
+    """Check database reachability without writing data or exposing connection details."""
+    try:
+        with connect(write=False) as db:
+            db.execute("SELECT 1").fetchone()
+    except Exception:
+        return JSONResponse({"ok": False}, status_code=503)
+    return {"ok": True}
+
+
 @app.get("/api/status")
 def status():
-    return {"ok": True, "demo": DEMO, "source": bool(DEMO_SOURCE and Path(DEMO_SOURCE).is_file())}
+    git_revision = os.getenv("RENDER_GIT_COMMIT", "").lower()
+    result = {"ok": True, "demo": DEMO, "source": bool(DEMO_SOURCE and Path(DEMO_SOURCE).is_file())}
+    if len(git_revision) == 40 and all(c in "0123456789abcdef" for c in git_revision):
+        result["revision"] = git_revision
+    return result
 
 
 @app.get("/api/demo/source")

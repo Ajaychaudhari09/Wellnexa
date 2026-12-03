@@ -223,10 +223,18 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
   }
   const [consent, setConsent] = useState<any>(null);
   const [consentMsg, setConsentMsg] = useState('');
+  const [consentError, setConsentError] = useState('');
+  const [consentBusy, setConsentBusy] = useState(false);
+  async function loadConsent() {
+    setConsentError(''); setConsentBusy(true);
+    try { setConsent(await api('/health/consent')); }
+    catch (error) { setConsentError((error as Error).message); }
+    finally { setConsentBusy(false); }
+  }
   React.useEffect(() => {
-    if (tab === 'data' && !consent) {
-      api('/health/consent').then(setConsent).catch(() => {});
-    }
+    if (tab === 'data' && !consent) void loadConsent();
+  // Load on the first visit, or when re-entering after a failed request.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
   const p = info.profile;
   const close = () => setModal('');
@@ -273,16 +281,21 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
       <Card title="Privacy & consent preferences" note="Control AI record analysis and doctor sharing.">
         {consent ? <form className="form" onSubmit={async e => {
           e.preventDefault();
-          const saved = await api('/health/consent', 'PUT', consent);
-          setConsent(saved);
-          setConsentMsg('Preferences saved.');
+          if (consentBusy) return;
+          setConsentBusy(true); setConsentError(''); setConsentMsg('');
+          try {
+            setConsent(await api('/health/consent', 'PUT', consent));
+            setConsentMsg('Preferences saved.');
+          } catch (error) { setConsentError((error as Error).message); }
+          finally { setConsentBusy(false); }
         }}>
           <label className="check"><input type="checkbox" checked={Boolean(consent.allow_ai_analysis)} onChange={e => setConsent({...consent, allow_ai_analysis: e.target.checked})}/>Allow AI analysis over saved records</label>
           <label className="check"><input type="checkbox" checked={Boolean(consent.allow_doctor_sharing)} onChange={e => setConsent({...consent, allow_doctor_sharing: e.target.checked})}/>Allow doctor sharing</label>
-          <p className="muted">There is no automatic deletion schedule in this version.</p>
+          <p className="muted">Turning doctor sharing off pauses existing grants. Turning it back on restores any unexpired grants you have not revoked. Revoke individual grants in Care to remove access permanently.</p>
           {consentMsg && <Alert>{consentMsg}</Alert>}
-          <button className="button primary small">Save preferences</button>
-        </form> : <p className="muted">Loading privacy preferences…</p>}
+          <button className="button primary small" disabled={consentBusy}>{consentBusy ? 'Saving…' : 'Save preferences'}</button>
+        </form> : consentBusy && <p className="muted" role="status">Loading privacy preferences…</p>}
+        {consentError && <Alert danger>{consentError} {!consent && <button type="button" className="text-button" onClick={loadConsent}>Try again</button>}</Alert>}
       </Card>
       <Card title="Export your data" note="Download the health data held in your account. JSON includes the original files.">
         <div className="action-row top-gap">

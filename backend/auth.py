@@ -234,8 +234,18 @@ def refresh(request: Request, response: Response):
 @router.post("/logout")
 def logout(request: Request, response: Response):
     with connect() as db:
-        row = db.execute("""SELECT s.id,s.user_id FROM refresh r JOIN sessions s ON s.id=r.family
-                            WHERE r.hash=? AND r.used=0""", (digest(request.cookies.get("wn_refresh", "")),)).fetchone()
+        try:
+            user = authenticate(request, db)
+        except HTTPException as exc:
+            if exc.status_code != 401:
+                raise
+            user = None
+        if user is not None:
+            row = {"id": user["session"], "user_id": user["id"]}
+        else:
+            row = db.execute("""SELECT s.id,s.user_id FROM refresh r JOIN sessions s ON s.id=r.family
+                                WHERE r.hash=? AND r.used=0 AND s.revoked=0""",
+                             (digest(request.cookies.get("wn_refresh", "")),)).fetchone()
         if row:
             db.execute("UPDATE sessions SET revoked=1 WHERE id=?", (row["id"],))
             audit(db, row["user_id"], "signed_out", "account")

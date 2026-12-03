@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, CalendarDays, Check, CircleAlert, HeartPulse, Plus, ScanLine, X } from 'lucide-react';
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+const AUTH_BASE = process.env.NEXT_PUBLIC_WELLNEXA_SAME_ORIGIN_AUTH === '1' ? '' : API_BASE;
+const recoverableAuth = new Set(['/auth/me','/auth/totp/setup','/auth/totp/confirm','/auth/verify-email/request','/auth/verify-email/confirm']);
 let refresh: Promise<Response> | undefined;
 let accessToken: string | null = null;
 const headers = { 'X-WellNexa-Request': '1' };
@@ -21,18 +23,23 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
     init.body = JSON.stringify(data);
     reqHeaders['Content-Type'] = 'application/json';
   }
-  const response = await fetch(API_BASE + '/api' + path, init);
-  if (response.status === 401 && retry && (!path.startsWith('/auth/') || path === '/auth/me')) {
+  const authRequest = path.startsWith('/auth/');
+  const response = await fetch((authRequest ? AUTH_BASE : API_BASE) + '/api' + path, init);
+  if (response.status === 401 && retry && (!authRequest || recoverableAuth.has(path))) {
     if (!refresh) {
-      refresh = fetch(API_BASE + '/api/auth/refresh', { method: 'POST', credentials: 'include', headers })
-        .then(async (res) => {
-          if (res.ok) {
-            const payload = await res.clone().json().catch(() => ({}));
-            if (payload.access_token) accessToken = payload.access_token;
-          }
-          return res;
-        })
-        .finally(() => { refresh = undefined; });
+      const rotate = async () => {
+        const res = await fetch(AUTH_BASE + '/api/auth/refresh', { method: 'POST', credentials: 'include', headers });
+        if (res.ok) {
+          const payload = await res.clone().json().catch(() => ({}));
+          if (typeof payload.access_token === 'string') accessToken = payload.access_token;
+        }
+        return res;
+      };
+      // A tab must not use a token another tab is in the middle of rotating.
+      const rotateWithLock = async (): Promise<Response> => navigator.locks
+        ? await navigator.locks.request('wellnexa-auth-refresh', rotate)
+        : await rotate();
+      refresh = rotateWithLock().finally(() => { refresh = undefined; });
     }
     if ((await refresh).ok) return apiResponse(path, method, data, false, signal);
   }
