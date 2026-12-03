@@ -1,7 +1,7 @@
 'use client';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ClipboardList, Download, HeartPulse, LockKeyhole, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
-import { Alert, api, Brand, Card, DialogForm, Field, Form, list, Modal, number, PageHead, Row, title } from './ui';
+import { Alert, api, Brand, Card, DialogForm, downloadAccountExport, Field, Form, list, Modal, number, PageHead, Row, State, title, useLoad } from './ui';
 
 export function Auth({ setUser, demo, source, mode: initial }: any) {
   const [mode, setMode] = useState(initial || 'login');
@@ -52,7 +52,11 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
       return;
     }
     if (view === 'register') {
-      setUser(await api('/auth/register', 'POST', { ...v, role, registration: role === 'doctor' ? v.registration : null })); return;
+      const {council, registration, ...account} = v;
+      setUser(await api('/auth/register', 'POST', {
+        ...account, role, registration: role === 'doctor' ? council.trim() + ' · ' + registration.trim() : null,
+      }));
+      return;
     }
     try { setUser(await api('/auth/login', 'POST', v)); }
     catch (e: any) { if (e.mfa) setNeedsCode(true); throw e; }
@@ -81,12 +85,24 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
         </>}
         {view !== 'forgot' && view !== 'verify_otp' && <Field label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
           autoComplete={view==='login'?'current-password':'new-password'} required hint={view==='register'?'At least 10 characters. Choose a unique password.':undefined}/>}
-        {view==='register' && role==='doctor' && <Field label="Professional registration number" name="registration" required maxLength={200}/>}
+        {view==='register' && role==='doctor' && <>
+          <Field label="Issuing State Medical Council" name="council" required maxLength={120}/>
+          <Field label="Professional registration number" name="registration" required maxLength={75}/>
+        </>}
         {needsCode && view==='login' && <Field label="Authenticator code" name="code" autoComplete="one-time-code" pattern="[0-9]{6}" inputMode="numeric" required/>}
         {view === 'login' && <button type="button" className="text-button" onClick={() => go('forgot')}>Forgot password?</button>}
       </Form>
       {view === 'login' ? <p className="auth-switch">New to WellNexa? <button className="text-button" onClick={() => go('register')}>Create an account</button></p> :
         <button className="text-button auth-switch" onClick={() => go('login')}><ArrowLeft size={16}/>Back to sign in</button>}
+      {view === 'login' && <details className="top-gap">
+        <summary>How WellNexa works</summary>
+        <ol>
+          <li>Create a patient account and verify your email.</li>
+          <li>Upload a health report, check the extracted values, and confirm them in your timeline.</li>
+          <li>Choose what to share with a verified doctor and revoke access when needed.</li>
+        </ol>
+        <p className="muted">This walkthrough does not sign you in or use sample accounts.</p>
+      </details>}
       {demo && view === 'login' && <div className="demo-options"><span>Explore with synthetic records</span><div className="action-row">
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('patient')}>Patient demo</button>
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button>
@@ -121,6 +137,19 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
   const [tab, setTab] = useState('profile');
   const [modal, setModal] = useState('');
   const [verifyMsg, setVerifyMsg] = useState('');
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportError, setExportError] = useState('');
+  const [sessionsVersion, setSessionsVersion] = useState(0);
+  const [sessionBusy, setSessionBusy] = useState(false);
+  const [sessionMessage, setSessionMessage] = useState('');
+  const sessions = useLoad(tab === 'security' ? '/account/sessions' : null, sessionsVersion);
+  async function exportData(format: 'json' | 'pdf') {
+    setExportError('');
+    setExportBusy(true);
+    try { await downloadAccountExport(format); }
+    catch (e) { setExportError((e as Error).message); }
+    finally { setExportBusy(false); }
+  }
   const [consent, setConsent] = useState<any>(null);
   const [consentMsg, setConsentMsg] = useState('');
   React.useEffect(() => {
@@ -149,8 +178,8 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
           {!user.email_verified && <>
             <button className="button secondary small" onClick={async () => {
               await api('/auth/verify-email/request', 'POST', {});
-              setVerifyMsg('Verification link requested. Check your email or development console.');
-            }}>Send link</button>
+              setVerifyMsg('Check your inbox for the verification token, then choose Enter token to confirm.');
+            }}>Send verification email</button>
             <button className="button primary small" onClick={() => setModal('verify-email')}>Enter token</button>
           </>}
         </Row>
@@ -160,9 +189,27 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
         <Row Icon={ShieldCheck} title={user.mfa ? 'Authenticator enabled' : 'Add an authenticator'} note="Use a time-based code in addition to your password.">
           {!user.mfa && <button className="button primary small" onClick={() => setModal('mfa')}>Set up authenticator</button>}</Row>
       </Card>
+      <Card title="Other signed-in sessions" note="Sign out other browsers without signing out this one.">
+        <State state={sessions}>{(value: {other_active_sessions: number}) => <>
+          <Row Icon={LockKeyhole} title={String(value.other_active_sessions)} note="Other active sessions">
+            <button type="button" className="button secondary small" disabled={sessionBusy || value.other_active_sessions === 0}
+              onClick={async () => {
+                setSessionBusy(true);
+                setSessionMessage('');
+                try {
+                  const result = await api('/account/sessions/revoke-others', 'POST');
+                  setSessionMessage('Other sessions signed out: ' + result.revoked + '.');
+                  setSessionsVersion(v => v + 1);
+                } catch (error) { setSessionMessage((error as Error).message); }
+                finally { setSessionBusy(false); }
+              }}>Sign out other sessions</button>
+          </Row>
+          {sessionMessage && <Alert>{sessionMessage}</Alert>}
+        </>}</State>
+      </Card>
     </div>}
     {tab === 'data' && <div className="grid columns">
-      <Card title="Privacy & consent preferences" note="Control AI record analysis, doctor sharing defaults, and retention window.">
+      <Card title="Privacy & consent preferences" note="Control AI record analysis and doctor sharing.">
         {consent ? <form className="form" onSubmit={async e => {
           e.preventDefault();
           const saved = await api('/health/consent', 'PUT', consent);
@@ -171,13 +218,17 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
         }}>
           <label className="check"><input type="checkbox" checked={Boolean(consent.allow_ai_analysis)} onChange={e => setConsent({...consent, allow_ai_analysis: e.target.checked})}/>Allow AI analysis over saved records</label>
           <label className="check"><input type="checkbox" checked={Boolean(consent.allow_doctor_sharing)} onChange={e => setConsent({...consent, allow_doctor_sharing: e.target.checked})}/>Allow doctor sharing</label>
-          <Field label="Data retention (days)" type="number" min="30" max="3650" value={consent.data_retention_days ?? 365} onChange={(e: any) => setConsent({...consent, data_retention_days: number(e.target.value)})}/>
+          <p className="muted">There is no automatic deletion schedule in this version.</p>
           {consentMsg && <Alert>{consentMsg}</Alert>}
           <button className="button primary small">Save preferences</button>
         </form> : <p className="muted">Loading privacy preferences…</p>}
       </Card>
       <Card title="Export your data" note="Download the health data held in your account. JSON includes the original files.">
-        <div className="action-row top-gap"><a className="button secondary" href="/api/account/export/json" download><Download size={17}/>Export JSON</a><a className="button secondary" href="/api/account/export/pdf" download><Download size={17}/>Export PDF</a></div>
+        <div className="action-row top-gap">
+          <button type="button" className="button secondary" disabled={exportBusy} onClick={() => exportData('json')}><Download size={17}/>Export JSON</button>
+          <button type="button" className="button secondary" disabled={exportBusy} onClick={() => exportData('pdf')}><Download size={17}/>Export PDF</button>
+        </div>
+        {exportError && <Alert danger>{exportError}</Alert>}
       </Card>
       <Card title="Delete your account" note="This permanently removes your account and associated health records."><button className="button danger-btn top-gap" onClick={() => setModal('delete')}>Delete account</button></Card>
     </div>}

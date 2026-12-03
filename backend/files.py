@@ -164,18 +164,23 @@ def signed_url(ident: str, db=Depends(transaction, scope="function"), user=Depen
     return {"signed_url": storage.create_signed_url(row["storage_path"], expires_in=300), "expires_in": 300}
 
 
+def original_document_bytes(row, owner_id: str) -> bytes:
+    if row["storage_path"]:
+        if not storage.is_configured():
+            raise HTTPException(503, "Document storage is temporarily unavailable.")
+        return storage.download_bytes(row["storage_path"])
+    return open_bytes(row["body"], f"file:{owner_id}:{row['id']}")
+
+
 @router.get("/{ident}/download")
 def download(ident: str, inline: bool = False, db=Depends(transaction, scope="function"), user=Depends(patient)):
     doc = owned(db, user["id"], ident, "document")
-    value = db.execute("SELECT body,storage_path FROM documents WHERE id=?", (ident,)).fetchone()
+    value = db.execute("SELECT id,body,storage_path FROM documents WHERE id=?", (ident,)).fetchone()
     if not value:
         raise HTTPException(404, "Document unavailable.")
     audit(db, user["id"], "downloaded", "document")
     extension = {"application/pdf": "pdf", "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp"}[doc["media"]]
-    if value["storage_path"] and storage.is_configured():
-        content = storage.download_bytes(value["storage_path"])
-    else:
-        content = open_bytes(value["body"], f'file:{user["id"]}:{ident}')
+    content = original_document_bytes(value, user["id"])
     if inline:
         return Response(content, media_type=doc["media"],
                         headers={"Content-Disposition": f'inline; filename="wellnexa-document.{extension}"',
@@ -297,10 +302,7 @@ def run_one():
             return False
         db.execute("UPDATE documents SET state='running',lease=? WHERE id=?", (lease, row["id"]))
         item = unpack(row)
-    if row["storage_path"] and storage.is_configured():
-        raw = storage.download_bytes(row["storage_path"])
-    else:
-        raw = open_bytes(row["body"], f'file:{row["owner"]}:{row["id"]}')
+    raw = original_document_bytes(row, row["owner"])
     info = worker(raw, item["media"], item["type"], "extract")
     with connect() as db:
         changed = db.execute("UPDATE documents SET state='done',lease=0 WHERE id=? AND lease=?", (row["id"], lease))

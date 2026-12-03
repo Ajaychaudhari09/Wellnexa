@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from . import ml, nlp, schemas as S
+from . import ml, nlp, schemas as S, storage
 from .auth import transaction
 from .care import appointments, patient, timestamp
 from .store import ROOT, audit, entries, now, put, uid, unpack
@@ -377,14 +377,25 @@ def foods(user=Depends(patient)):
     return list(FOODS.values())
 
 
-@router.post("/health/foods", status_code=201)
-def log_food(data: S.Food, db=Depends(transaction, scope="function"), user=Depends(patient)):
+def food_entry(data: S.Food, today):
     food = FOODS.get(data.food)
     if not food:
         raise HTTPException(422, "Choose a food from the catalog.")
-    if data.day > local_day(get_profile(db, user["id"])):
+    if data.day > today:
         raise HTTPException(422, "Choose today or an earlier date.")
-    return save(db, user, "food", {**data.model_dump(mode="json"), "nutrients": {key: round(food[key] * data.grams / 100, 2) for key in MACROS}})
+    return {**data.model_dump(mode="json"), "nutrients": {key: round(food[key] * data.grams / 100, 2) for key in MACROS}}
+
+
+@router.post("/health/foods", status_code=201)
+def log_food(data: S.Food, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    return save(db, user, "food", food_entry(data, local_day(get_profile(db, user["id"]))))
+
+
+@router.post("/health/foods/batch", status_code=201)
+def log_food_batch(data: S.FoodBatch, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    today = local_day(get_profile(db, user["id"]))
+    payloads = [food_entry(item, today) for item in data.items]
+    return {"items": [save(db, user, "food", item) for item in payloads]}
 
 
 @router.post("/health/foods/parse")
@@ -509,6 +520,9 @@ def delete_record(ident: str, db=Depends(transaction, scope="function"), user=De
         raise HTTPException(409, "This record cannot be removed here.")
     linked = []
     if kind == "document":
+        original = db.execute("SELECT storage_path FROM documents WHERE id=?", (ident,)).fetchone()
+        if original and original["storage_path"]:
+            storage.delete_object(original["storage_path"])
         linked = [row["id"] for row in entries(db, user["id"], ["lab", "prescription"]) if row.get("document") == ident]
     if kind == "medicine":
         linked = [row["id"] for row in entries(db, user["id"], ["dose", "dose_event"]) if row.get("medicine") == ident]

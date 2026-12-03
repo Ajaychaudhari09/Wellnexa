@@ -150,6 +150,10 @@ class Food(Input):
     day: date
 
 
+class FoodBatch(Input):
+    items: list[Food] = Field(min_length=1, max_length=20)
+
+
 class Condition(Input):
     name: Text
     diagnosed_date: date | None = None

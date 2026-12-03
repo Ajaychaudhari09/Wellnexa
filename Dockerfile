@@ -8,6 +8,8 @@ RUN --mount=type=secret,id=wellnexa_ca \
     if [ -f /run/secrets/wellnexa_ca ]; then export PIP_CERT=/run/secrets/wellnexa_ca; fi; pip install --no-cache-dir -r requirements.lock
 COPY --chown=10001:10001 backend backend
 COPY --chown=10001:10001 data data
+COPY --chown=10001:10001 alembic.ini alembic.ini
+COPY --chown=10001:10001 migrations migrations
 USER 10001:10001
 EXPOSE 8000
 CMD ["sh", "-c", "python -m uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-8000} --no-access-log"]

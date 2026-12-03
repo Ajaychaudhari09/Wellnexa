@@ -1,86 +1,52 @@
-# WellNexa AI — Render & Vercel Deployment Guide
+# WellNexa hosted release | Vercel, Render, Supabase
 
-## 1. Push Code to GitHub
-Commit and push your updated code (`Dockerfile`, `render.yaml`, `vercel.json`, `backend/`, `frontend/`, `requirements.txt`, `requirements.lock`) to `Ajaychaudhari09/Wellnexa` (`main` branch).
-> **Note:** Never commit `.env` or `frontend/.env` (they are gitignored).
+One Next.js/FastAPI application. The production web app has patient and doctor sign-in only. Demo data, demo shortcuts and the administrator console are local-only. Do not approve live doctors by editing Supabase tables manually; provision the private reviewer workflow below before enabling live doctor onboarding.
 
----
+## Before changing anything
 
-## 2. Create Render Web Service
-1. Go to [dashboard.render.com](https://dashboard.render.com) → **New +** → **Web Service** (or **Blueprint** to use `render.yaml`).
-2. Connect repository: **`Ajaychaudhari09/Wellnexa`** (`main` branch).
-3. Service settings:
-   - **Name:** `wellnexa-api`
-   - **Region:** `Singapore` (closest to `ap-southeast-1` Supabase)
-   - **Language / Runtime:** `Docker`
-   - **Dockerfile Path:** `./Dockerfile`
-   - **Instance Type:** `Free`
-   - **Health Check Path:** `/health`
+1. Identify the current Render backend URL, Vercel frontend, Supabase database and bucket. Do not assume that a green /health verifies the database, email, privacy, or accounts.
+2. Back up PostgreSQL and private Storage objects separately. Save the existing data-key mapping securely. Prove restoration on an isolated environment. A Supabase database backup alone omits original Storage files.
+3. Rehearse reviewed, forward-only schema changes against an isolated restore before applying them. Run the release cutover only with explicit approval. Do not recreate existing databases, delete tables, rotate keys blindly, or copy local accounts/secrets to production.
+4. Run reviewed Alembic migrations separately. The review branch verifies the database revision at startup and does not apply PostgreSQL DDL. The runtime DB role should have only the documented application permissions, including SELECT on public.alembic_version.
 
----
+## Production-only settings
 
-## 3. Render Environment Variables (Copy & Paste)
-In **Render → Environment → Add Environment Variable** (or **Add from .env**):
+Use placeholders below as guidance. Put actual values into the hosting dashboards, never Git or chat.
 
 ```env
-PORT=8000
 ENVIRONMENT=production
 WELLNEXA_ENV=production
 WELLNEXA_DEMO=0
-WELLNEXA_STATE=/var/lib/wellnexa
-WELLNEXA_OCR_LANG=eng
-
-# Replace with your actual Render service URL after creation:
-WELLNEXA_PUBLIC_URL=https://wellnexa.onrender.com
-
-# Vercel Frontend & CORS:
-FRONTEND_URL=https://wellnexa-health.vercel.app
-ALLOWED_ORIGINS=https://wellnexa-health.vercel.app,http://localhost:3000
-ALLOW_VERCEL_PREVIEWS=1
-
-# Security Keys (copy exact values from your local .env):
-WELLNEXA_JWT_KEY=<COPY_FROM_LOCAL_.env>
-WELLNEXA_DATA_KEY=<COPY_FROM_LOCAL_.env>
-WELLNEXA_KEY_ID=v1
-WELLNEXA_OLD_KEYS={}
-
-# Supabase PostgreSQL (copy exact URL-encoded IPv4 pooler URIs from your local .env):
-DATABASE_URL=<COPY_FROM_LOCAL_.env>
-DIRECT_URL=<COPY_FROM_LOCAL_.env>
-
-# Supabase Private Storage:
-SUPABASE_URL=https://tmrqsvzxtojdbjmfbkop.supabase.co
+WELLNEXA_PUBLIC_URL=https://<actual-api-host>
+FRONTEND_URL=https://<actual-frontend-host>
+ALLOWED_ORIGINS=https://<actual-frontend-host>
+DATABASE_URL=<production-runtime-postgresql-url-with-sslmode-verify-full>
+SUPABASE_URL=https://<production-project-ref>.supabase.co
 SUPABASE_BUCKET_NAME=wellnexa-documents
-SUPABASE_SERVICE_ROLE_KEY=<COPY_FROM_LOCAL_.env>
-
-# Email / OTP SMTP (copy exact values from your local .env):
-EMAIL_HOST=smtp.gmail.com
-EMAIL_PORT=587
-EMAIL_SECURE=false
-EMAIL_USER=<COPY_FROM_LOCAL_.env>
-EMAIL_PASS=<COPY_FROM_LOCAL_.env>
-EMAIL_FROM_NAME=WellNexa AI
-EMAIL_FROM_ADDRESS=<COPY_FROM_LOCAL_.env>
-SUPPORT_EMAIL=<COPY_FROM_LOCAL_.env>
+SUPABASE_SERVICE_ROLE_KEY=<backend-only-storage-credential>
+WELLNEXA_JWT_KEY=<existing-production-signing-key-or-new-key-for-empty-environment>
+WELLNEXA_DATA_KEY=<existing-production-encryption-key>
+WELLNEXA_KEY_ID=<current-production-key-id>
+WELLNEXA_OLD_KEYS=<existing-production-key-map-if-applicable>
+EMAIL_PROVIDER=resend
+RESEND_API_KEY=<production-transactional-mail-credential>
+RESEND_FROM=WellNexa <verified-sender@example.org>
 ```
 
----
+Keep the bucket private. Keep database URLs, signing/encryption keys and storage credentials on the backend. Set Vercel's `NEXT_PUBLIC_API_URL` to the actual Render API origin, not a placeholder or the frontend URL. Explicitly list each trusted preview origin if one is needed; never allow arbitrary preview domains.
 
-## 4. Verify Render Deployment
-Once Render shows **Live**, test the health endpoint:
-```bash
-curl -i https://wellnexa-api.onrender.com/health
-```
-Expected: `200 OK` with `{"ok":true}`.
+## Private clinical operations
 
----
+Use [the migration runbook](migrations/README.md) with a separately scoped `WELLNEXA_MIGRATION_URL` on the operator workstation. Do not set that privileged URL in Render. Use the provider's CA and certificate verification for remote PostgreSQL connections.
 
-## 5. Connect Render to Vercel (`wellnexa-health.vercel.app`)
-1. Go to [vercel.com](https://vercel.com) → **`morefusion`** → **`wellnexa`** → **Settings → Environment Variables**.
-2. Add:
-   ```env
-   NEXT_PUBLIC_API_URL=https://wellnexa.onrender.com
-   NEXT_PUBLIC_SUPABASE_URL=https://tmrqsvzxtojdbjmfbkop.supabase.co
-   NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=sb_publishable_3D0NZiqufrlcG0uLZFkg8g_dRa0Vn_T
-   ```
-3. Click **Redeploy** in Vercel, then open `https://wellnexa-health.vercel.app/`.
+The public app does not expose an admin login or administration API. For doctor onboarding, provision individual PostgreSQL reviewer logins in the dedicated NOLOGIN reviewer group, separate from runtime and migration users. Give them only the function execution and schema access described in the runbook. Run `python -m backend.operator_doctors approve <application-reference>` from a trusted workstation after the doctor has verified email and enrolled in MFA. Match their council credential and separately verify the applicant. The command records the named database operator and evidence; do not approve by directly updating the users table. Review earlier clinician approvals separately rather than labeling them as newly checked.
+
+Existing password-reset OTPs issued before this version may become invalid when the HMAC verifier is introduced. Test with a newly requested code after rollout.
+
+## Local email
+
+Run a loopback-only Mailpit inbox or a private local Compose Mailpit service. Set `EMAIL_PROVIDER=mailpit`, `MAILPIT_HOST=127.0.0.1` (or `mailpit` inside the private network), `MAILPIT_PORT=1025`, and `FRONTEND_URL` to the local Next.js origin. Use separate local PostgreSQL databases for demo and normal modes; the synthetic inbox must not forward to real recipients. Do not carry local secrets or demo users into production.
+
+## Release checks
+
+From an ordinary browser, verify a synthetic signup, inbox delivery for verification and reset, successful login and logout, a private OCR upload and confirmed timeline result, and access rejection for another role or owner. Verify normal-only status and that local administrator routes are absent. Check the application’s user counts through restricted operations access, not Supabase Auth. Record the exact app revision and schema revision before declaring release ready. Render Free blocks standard outbound SMTP ports, so verify Resend delivery rather than falling back to Gmail SMTP.

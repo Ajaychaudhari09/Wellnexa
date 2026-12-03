@@ -26,7 +26,9 @@ def clean_db():
             db.execute("DELETE FROM users WHERE id=?", (u,))
 
 
-def test_health_and_cors_preflight():
+def test_health_and_cors_preflight(monkeypatch):
+    from backend import main
+    monkeypatch.setattr(main, "ALLOWED_ORIGINS", {"https://wellnexa-preview.vercel.app"})
     c = TestClient(app)
     r = c.get("/health")
     assert r.status_code == 200
@@ -42,6 +44,11 @@ def test_health_and_cors_preflight():
     assert opt.status_code == 204
     assert opt.headers.get("access-control-allow-origin") == "https://wellnexa-preview.vercel.app"
     assert opt.headers.get("access-control-allow-credentials") == "true"
+    unknown = c.options("/api/auth/login", headers={
+        "Origin": "https://unlisted-preview.vercel.app",
+        "Access-Control-Request-Method": "POST",
+    })
+    assert "access-control-allow-origin" not in unknown.headers
 
     bad = c.post(
         "/api/auth/login",

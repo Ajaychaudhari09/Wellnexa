@@ -3,8 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node scripts.mjs",
-    "dev:web": "next dev frontend -p 3000",
+    "dev": "node scripts.mjs normal",
+    "dev:demo": "node scripts.mjs demo",
+    "dev:normal": "node scripts.mjs normal",
+    "dev:web": "next dev frontend -H 127.0.0.1 -p 3000",
     "build": "next build frontend",
     "start": "next start frontend",
     "test": "python -m pytest -q",

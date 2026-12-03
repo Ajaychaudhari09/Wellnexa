@@ -123,16 +123,17 @@ function MedicineFields({ initial = {}, today }: any) {
 }
 
 const PHARMACIES = [
-  {name: 'Netmeds', url: (q: string) => 'https://www.netmeds.com/catalogsearch/result?q=' + encodeURIComponent(q)},
-  {name: 'Truemeds', url: (q: string) => 'https://www.truemeds.in/search/' + encodeURIComponent(q)},
-  {name: 'Apollo Pharmacy', url: (q: string) => 'https://www.apollopharmacy.in/search-medicines/' + encodeURIComponent(q)},
+  {name: 'Netmeds', url: 'https://www.netmeds.com/'},
+  {name: 'Truemeds', url: 'https://www.truemeds.in/'},
+  {name: 'Apollo Pharmacy', url: 'https://www.apollopharmacy.in/'},
+  {name: 'Tata 1mg', url: 'https://www.1mg.com/'},
+  {name: 'PharmEasy', url: 'https://pharmeasy.in/'},
 ];
 
 export function Medicines({ info, change, run, version }: any) {
   const [tab, setTab] = useState('today');
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
-  const [buyQuery, setBuyQuery] = useState('');
   const docs = useLoad(tab === 'prescriptions' ? '/health/documents' : null, version);
   const medicines = info.rows.filter((r: any) => r.kind === 'medicine');
   const prescriptions = info.rows.filter((r: any) => r.kind === 'prescription');
@@ -160,10 +161,9 @@ export function Medicines({ info, change, run, version }: any) {
         {[7,30].map(days => { const a = info.adherence[days]; return <div key={days} className="goal-item"><div><span>Last {days} days</span><strong>{a.percent === null ? '—' : a.percent + '%'}</strong></div><Progress value={a.taken} max={a.scheduled} label={'Adherence for ' + days + ' days'}/><small>{a.taken} of {a.scheduled} scheduled doses logged as taken</small></div>; })}
         <button className="button secondary" onClick={() => setModal('dose')} disabled={!medicines.length}>Log a past dose</button>
       </Card>
-      <Card title="Buy medicines online" note="Search and order directly on external pharmacies (requires a valid prescription for Rx items).">
-        <Field label="Search medicine name" value={buyQuery} onChange={(e: any) => setBuyQuery(e.target.value)} placeholder="e.g. Metformin 500mg"/>
+      <Card title="External pharmacies" note="Search on the pharmacy’s site. WellNexa does not send medicine details, upload prescriptions, or manage orders.">
         <div className="action-row top-gap">
-          {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url(buyQuery.trim() || medicines[0]?.name || 'medicine')} target="_blank" rel="noopener noreferrer">{ph.name}</a>)}
+          {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url} target="_blank" rel="noopener noreferrer">{ph.name}</a>)}
         </div>
       </Card>
     </div>}
@@ -176,7 +176,7 @@ export function Medicines({ info, change, run, version }: any) {
     {tab === 'prescriptions' && <div className="grid columns">
       <Card title="Your prescriptions" note="Clinician-issued prescriptions appear here when they are issued.">
         {prescriptions.length ? prescriptions.map((item: any) => <Row key={item.id} Icon={ClipboardList} title={item.medicines.map((d: any) => d.name).join(', ')}
-          note={'By ' + item.author + ' · ' + when(item.created, info.profile.timezone)}>{item.clinician && <Pill value="Clinician-issued"/>}
+          note={(item.clinician ? 'Clinician-issued · ' + item.author : item.document ? 'From an upload · patient-confirmed' : 'Patient-entered') + ' · ' + when(item.created, info.profile.timezone)}>{item.clinician && <Pill value="Clinician-issued"/>}
           <button className="button small secondary" onClick={() => {setTarget(item);setModal('view');}}>View</button>
           {!item.clinician && <button className="button small secondary" onClick={() => {setTarget(item);setModal('remove');}}>Delete</button>}
         </Row>) : <Empty Icon={ClipboardList}>You have no saved prescriptions.</Empty>}
@@ -229,7 +229,6 @@ function MedicineRow({ item, setTarget, setModal, change }: any) {
     {item.status === 'stopped' && <Pill value="Stopped"/>}
     {item.allergy && <Pill value="Allergy match"/>}
     {alert && <Pill value="refill"/>}
-    {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url(item.name)} target="_blank" rel="noopener noreferrer">Buy · {ph.name}</a>)}
     <button className="button secondary small" onClick={() => {setTarget(item);setModal('history');}}>History</button>
     <button className="button secondary small" onClick={() => {setTarget(item);setModal('stock');}}>Update stock</button>
     <button className="button secondary small" onClick={async () => {

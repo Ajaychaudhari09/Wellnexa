@@ -1,4 +1,3 @@
-import sqlite3
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,11 +7,13 @@ from .auth import authorization, transaction
 from .store import audit, entries, now, put, reveal, seal, uid
 
 router = APIRouter(prefix="/api", tags=["Care"])
+admin_router = APIRouter(prefix="/api", tags=["Local administrator"])
 patient = authorization("patient")
 doctor = authorization("doctor", verified=True)
 staff = authorization("admin")
 clinician = authorization("doctor")
 member = authorization("patient", "doctor")
+VISIT_SECONDS = 30 * 60
 CATEGORY = {"profile": ("profile",), "labs": ("lab",), "medicines": ("medicine",),
             "vitals": ("vital",), "fitness": ("fitness",), "nutrition": ("food",)}
 
@@ -81,13 +82,23 @@ def book(data: S.Appointment, db=Depends(transaction, scope="function"), user=De
     slot = slot // 60 * 60
     if slot <= now():
         raise HTTPException(422, "Choose a future appointment time.")
+    # The write transaction serializes this interval check and insert.
+    lower, upper = slot - VISIT_SECONDS, slot + VISIT_SECONDS
+    if db.execute("""SELECT 1 FROM appointments
+                     WHERE patient=? AND slot>? AND slot<?
+                       AND status IN ('requested','approved','scheduled') LIMIT 1""",
+                  (user["id"], lower, upper)).fetchone() or (data.doctor and db.execute(
+                      """SELECT 1 FROM appointments WHERE doctor=? AND slot>? AND slot<?
+                         AND status IN ('requested','approved') LIMIT 1""",
+                      (data.doctor, lower, upper)).fetchone()):
+        raise HTTPException(409, "That time overlaps another appointment.")
     ident = uid()
-    try:
-        db.execute("INSERT INTO appointments VALUES(?,?,?,?,?,?)",
-                   (ident, user["id"], data.doctor, slot, "requested" if data.doctor else "scheduled",
-                    seal({"external": data.external, "reason": data.reason}, f'appointment:{ident}:{user["id"]}')))
-    except sqlite3.IntegrityError:
-        raise HTTPException(409, "That time is already booked.") from None
+    inserted = db.execute("""INSERT INTO appointments VALUES(?,?,?,?,?,?)
+                             ON CONFLICT DO NOTHING""",
+                          (ident, user["id"], data.doctor, slot, "requested" if data.doctor else "scheduled",
+                           seal({"external": data.external, "reason": data.reason}, f'appointment:{ident}:{user["id"]}')))
+    if inserted.rowcount != 1:
+        raise HTTPException(409, "That time is already booked.")
     audit(db, user["id"], "booked", "appointments")
     return {"id": ident}
 
@@ -141,7 +152,7 @@ def issued(db=Depends(transaction, scope="function"), user=Depends(doctor)):
 def grants(db=Depends(transaction, scope="function"), user=Depends(patient)):
     audit(db, user["id"], "viewed", "sharing")
     return [dict(row) for row in db.execute("""SELECT g.id,g.category,g.expires,g.revoked,u.name
-                 FROM grants g JOIN users u ON g.doctor=u.id WHERE g.patient=? ORDER BY g.rowid DESC""", (user["id"],))]
+                 FROM grants g JOIN users u ON g.doctor=u.id WHERE g.patient=? ORDER BY g.expires DESC, g.id DESC""", (user["id"],))]
 
 
 def sharing_allowed(db, patient_id):
@@ -231,14 +242,26 @@ def add_note(ident: str, data: S.ClinicalNote, db=Depends(transaction, scope="fu
     return {"id": note}
 
 
-@router.get("/admin/users")
+@admin_router.get("/admin/account-activity")
+def account_activity(db=Depends(transaction, scope="function"), user=Depends(staff)):
+    since = now() - 7 * 86400
+    counts = db.execute("""SELECT
+        COUNT(CASE WHEN action='created' THEN 1 END) AS registrations,
+        COUNT(CASE WHEN action='signed_in' THEN 1 END) AS sign_ins,
+        COUNT(DISTINCT CASE WHEN action='signed_in' THEN actor END) AS signed_in_users
+        FROM audit WHERE category='account' AND time>=?""", (since,)).fetchone()
+    accounts = db.execute("SELECT count(*) FROM users").fetchone()[0]
+    return {"current_accounts": accounts, "window_days": 7, **dict(counts)}
+
+
+@admin_router.get("/admin/users")
 def users(db=Depends(transaction, scope="function"), user=Depends(staff)):
     audit(db, user["id"], "viewed", "users")
     return [{**dict(row), "registration": reveal(row["registration"], f'registration:{row["id"]}') if row["registration"] else None}
             for row in db.execute("SELECT id,name,email,role,registration,verified FROM users ORDER BY role,name")]
 
 
-@router.post("/admin/users/{ident}/approve")
+@admin_router.post("/admin/users/{ident}/approve")
 def approve(ident: str, db=Depends(transaction, scope="function"), user=Depends(staff)):
     changed = db.execute("UPDATE users SET verified=1 WHERE id=? AND role='doctor' AND verified=0 AND totp IS NOT NULL", (ident,))
     if changed.rowcount != 1:
@@ -247,7 +270,7 @@ def approve(ident: str, db=Depends(transaction, scope="function"), user=Depends(
     return {"ok": True}
 
 
-@router.patch("/admin/users/{ident}/role")
+@admin_router.patch("/admin/users/{ident}/role")
 def change_role(ident: str, data: S.Role, db=Depends(transaction, scope="function"), user=Depends(staff)):
     account = db.execute("SELECT role,totp FROM users WHERE id=?", (ident,)).fetchone()
     if not account or ident == user["id"] or account["role"] == "doctor":
@@ -262,19 +285,19 @@ def change_role(ident: str, data: S.Role, db=Depends(transaction, scope="functio
     return {"ok": True}
 
 
-@router.get("/admin/audit")
+@admin_router.get("/admin/audit")
 def audit_log(db=Depends(transaction, scope="function"), user=Depends(staff)):
     audit(db, user["id"], "viewed", "audit")
     return [dict(row) for row in db.execute("SELECT * FROM audit ORDER BY id DESC LIMIT 500")]
 
 
-@router.get("/admin/knowledge")
+@admin_router.get("/admin/knowledge")
 def knowledge(db=Depends(transaction, scope="function"), user=Depends(staff)):
     audit(db, user["id"], "viewed", "knowledge")
     return [dict(row) for row in db.execute("SELECT * FROM knowledge ORDER BY title")]
 
 
-@router.post("/admin/knowledge", status_code=201)
+@admin_router.post("/admin/knowledge", status_code=201)
 def add_knowledge(data: S.Knowledge, db=Depends(transaction, scope="function"), user=Depends(staff)):
     if data.url.scheme != "https":
         raise HTTPException(422, "Use an HTTPS source.")
@@ -285,7 +308,7 @@ def add_knowledge(data: S.Knowledge, db=Depends(transaction, scope="function"), 
     return {"id": ident}
 
 
-@router.delete("/admin/knowledge/{ident}")
+@admin_router.delete("/admin/knowledge/{ident}")
 def remove_knowledge(ident: str, db=Depends(transaction, scope="function"), user=Depends(staff)):
     if not db.execute("DELETE FROM knowledge WHERE id=?", (ident,)).rowcount:
         raise HTTPException(404, "Source unavailable.")

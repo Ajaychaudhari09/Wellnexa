@@ -12,7 +12,7 @@ export function setAccessToken(token: string | null) {
   accessToken = token;
 }
 
-export async function api(path: string, method = 'GET', data?: unknown, retry = true): Promise<any> {
+async function apiResponse(path: string, method: string, data?: unknown, retry = true): Promise<Response> {
   const reqHeaders: Record<string, string> = { ...headers };
   if (accessToken) reqHeaders['Authorization'] = `Bearer ${accessToken}`;
   const init: RequestInit = { method, credentials: 'include', headers: reqHeaders };
@@ -34,7 +34,7 @@ export async function api(path: string, method = 'GET', data?: unknown, retry = 
         })
         .finally(() => { refresh = undefined; });
     }
-    if ((await refresh).ok) return api(path, method, data, false);
+    if ((await refresh).ok) return apiResponse(path, method, data, false);
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -43,13 +43,35 @@ export async function api(path: string, method = 'GET', data?: unknown, retry = 
     Object.assign(error, { status: response.status, mfa: body.mfa_required });
     throw error;
   }
-  const result = await response.json();
+  return response;
+}
+
+export async function api(path: string, method = 'GET', data?: unknown): Promise<any> {
+  const result = await (await apiResponse(path, method, data)).json();
   if (path === '/auth/logout' || (path === '/account' && method === 'DELETE')) {
     accessToken = null;
   } else if (result && typeof result === 'object' && typeof result.access_token === 'string') {
     accessToken = result.access_token;
   }
   return result;
+}
+
+export async function downloadAccountExport(format: 'json' | 'pdf') {
+  const response = await apiResponse('/account/export/' + format, 'GET');
+  const expected = format === 'json' ? 'application/json' : 'application/pdf';
+  if (!response.headers.get('content-type')?.startsWith(expected)) {
+    throw new Error('The server did not return the expected export.');
+  }
+  const url = URL.createObjectURL(await response.blob());
+  try {
+    const link = Object.assign(document.createElement('a'), {
+      href: url, download: 'wellnexa-health.' + format,
+    });
+    document.body.append(link);
+    try { link.click(); } finally { link.remove(); }
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export function useLoad(path: string | null, version: number = 0) {

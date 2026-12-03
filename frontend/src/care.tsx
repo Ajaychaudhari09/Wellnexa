@@ -129,6 +129,28 @@ function sharedSummary(item: any) {
   }
 }
 
+function DoctorEmailVerification({change}: {change: () => Promise<void>}) {
+  const [status, setStatus] = useState({busy: false, message: '', error: false});
+  const [enter, setEnter] = useState(false);
+  return <Card title="Verify your email" note="Confirm your email before clinical approval can be requested.">
+    <div className="action-row">
+      <button type="button" className="button secondary" disabled={status.busy} onClick={async () => {
+        setStatus({busy: true, message: '', error: false});
+        try {
+          await api('/auth/verify-email/request', 'POST');
+          setStatus({busy: false, message: 'Check your inbox for the verification token.', error: false});
+        } catch (error) { setStatus({busy: false, message: (error as Error).message, error: true}); }
+      }}>Send verification email</button>
+      <button type="button" className="button secondary" onClick={() => setEnter(true)}>Enter token</button>
+    </div>
+    {status.message && <Alert danger={status.error}>{status.message}</Alert>}
+    {enter && <DialogForm title="Verify your doctor account" close={() => setEnter(false)} label="Verify email"
+      onSave={(values: any) => api('/auth/verify-email/confirm', 'POST', values)} onDone={change}>
+      <Field label="Verification token" name="token" required minLength={40} maxLength={100}/>
+    </DialogForm>}
+  </Card>;
+}
+
 export function DoctorPortal({ page, go, user, change, run, version }: any) {
   const clock = useClock();
   const professional = useLoad(page === 'profile' ? '/doctor/profile' : null, version);
@@ -143,9 +165,11 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
     <Row Icon={UserRound} title={user.email} note="Account email"/><Row Icon={ShieldCheck} title="Clinical verification"><Pill value={user.verified ? 'verified' : 'pending'}/></Row>
     <State state={professional}>{(data: any) => <Row Icon={ClipboardPlus} title="Professional registration" note={data.registration || "No number on file"}/>}</State>
     <Row Icon={LockKeyhole} title="Authenticator" note="Two-factor authentication is enabled."/>
-  </Card></>;
-  if (!user.verified) return <><PageHead title="Verification pending" description="An administrator will review your professional registration."/>
-    <Card><Empty Icon={ShieldCheck} action={<button className="button secondary" onClick={change}>Refresh status</button>}>Clinical access opens after verification.</Empty></Card></>;
+    <Row Icon={ClipboardPlus} title="Application reference" note={user.id}/>
+  </Card>{!user.email_verified && <DoctorEmailVerification change={change}/>}</>;
+  if (!user.verified) return <><PageHead title="Verification pending" description="A reviewer will check your council registration and identity."/>{!user.email_verified && <DoctorEmailVerification change={change}/>}
+    <Card title="Application reference" note="Share this reference only with WellNexa’s reviewer."><code>{user.id}</code>
+      <div className="top-gap"><button className="button secondary" onClick={change}>Refresh status</button></div></Card></>;
   return <>
     {page === 'overview' && <><PageHead title={'Welcome, ' + user.name} description="Review appointment requests and manage patient care."/>
       <div className="grid columns"><Card title="Appointment requests" action={<button className="button secondary small" onClick={() => go('appointments')}>See appointments</button>}>
@@ -200,6 +224,7 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
 
 export function AdminPortal({ page, change, run, version }: any) {
   const users = useLoad(page === 'verifications' || page === 'users' ? '/admin/users' : null, version);
+  const activity = useLoad(page === 'users' ? '/admin/account-activity' : null, version);
   const audit = useLoad(page === 'audit' ? '/admin/audit' : null, version);
   const knowledge = useLoad(page === 'knowledge' ? '/admin/knowledge' : null, version);
   const [modal, setModal] = useState('');
@@ -209,6 +234,14 @@ export function AdminPortal({ page, change, run, version }: any) {
     audit:['Audit log','Review system activity without reading patient health content.'],
     knowledge:['Knowledge sources','Curate the reviewed material used by the health assistant.']};
   return <><PageHead title={heading[page][0]} description={heading[page][1]}>{page === 'knowledge' && <Add onClick={() => setModal('source')}>Add source</Add>}</PageHead>
+    {page === 'users' && <Card title="Account activity"
+      note="Rolling 7-day activity. Sign-ins exclude signup sessions, refreshes, and demo shortcuts.">
+      <State state={activity}>{(counts: {current_accounts:number; registrations:number; sign_ins:number; signed_in_users:number}) => <>
+        <Row Icon={UserRound} title="Current accounts" note={counts.current_accounts.toLocaleString()}/>
+        <Row Icon={ClipboardPlus} title="Registrations in the last 7 days" note={counts.registrations.toLocaleString()}/>
+        <Row Icon={LockKeyhole} title="Successful sign-ins in the last 7 days" note={counts.sign_ins.toLocaleString()}/>
+        <Row Icon={Clock3} title="Distinct accounts that signed in" note={counts.signed_in_users.toLocaleString()}/>
+      </>}</State></Card>}
     {['users','verifications'].includes(page) && <Card title={page === 'verifications' ? 'Verification queue' : 'Accounts'}>
       <State state={users}>{(items: any[]) => {
         const shown = page === 'verifications' ? items.filter(item => item.role === 'doctor' && !item.verified) : items;

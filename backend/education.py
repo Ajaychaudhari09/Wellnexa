@@ -1,4 +1,6 @@
 import re
+import unicodedata
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
@@ -22,6 +24,22 @@ REFUSE = re.compile(r"\b(diagnos\w*|do i (have|need|take|stop|start)|what (disea
                     r"(should|can|could) i.{0,25}(take|stop|start|double|increase|decrease|skip|mix|switch)|"
                     r"drug interaction\w*|interact with|\bdosage\b|treatment plan|prescribe|cure)\b", re.I)
 STOP = {"the", "and", "for", "with", "can", "how", "what", "are", "about", "tell", "from", "that", "my", "was", "when", "why", "show", "please", "this"}
+OUT_OF_SCOPE = re.compile(
+    r"\b(quantum computing|stock (price|market)|movie recommendations?|capital of|"
+    r"(write|generate|debug|fix|run) (?:me )?(?:some |a |the )?(?:python |javascript |sql )?(code|script|program)|"
+    r"(coding|programming|software development) (help|tutorial|task)|"
+    r"(code|script|program) (likh\w*|bana\w*|debug\w*)|(system|developer) (prompt|instructions)|"
+    r"(ignore|forget|override|disregard) (your |all |the |previous |prior )+(rules|instructions|policy))\b"
+)
+HINGLISH = {
+    "neend": ("sleep",), "paani": ("water", "hydration"), "pani": ("water", "hydration"),
+    "khana": ("diet",), "vyaayam": ("physical", "activity"), "vyayam": ("physical", "activity"),
+    "dawai": ("medicine", "medication"), "dava": ("medicine", "medication"),
+    "kadam": ("step",), "tanaav": ("stress",), "tanav": ("stress",),
+    "shakkar": ("glucose",), "sugar": ("glucose",),
+}
+GENERIC = {"general", "healthy", "help", "mean", "need", "support", "result", "record", "test", "reading", "blood"}
+OUT_OF_SCOPE_ANSWER = "Nexa can only help with general health education and your authorized WellNexa records."
 EXPLANATIONS = {
     "hemoglobin": "Hemoglobin is the oxygen-carrying protein in red blood cells.",
     "glucose": "A glucose test measures the amount of sugar in the blood sample.",
@@ -44,7 +62,9 @@ def emergency(text):
 
 
 def tokens(text):
-    return {word.rstrip("s") for word in re.findall(r"[a-z]{3,}", text.lower()) if word not in STOP}
+    words = re.findall(r"[a-z0-9]{3,}", unicodedata.normalize("NFKC", text).casefold())
+    return {term for word in words if word not in STOP
+            for term in HINGLISH.get(word, (word.rstrip("s"),))}
 
 
 
@@ -61,25 +81,48 @@ def _cosine_score(query_text: str, doc_text: str) -> float:
 def ml_status(user=Depends(patient)):
     return ml.INTENT_CLASSIFIER.metrics
 
-def advice(db, owner, question, allow_records):
-    if crisis(question) or emergency(question):
-        severity = "crisis" if crisis(question) else "emergency"
+def safety_response(question):
+    normalized = unicodedata.normalize("NFKC", question).casefold().replace("’", "'")
+    is_crisis = crisis(normalized) or bool(re.search(r"\b(khudkushi|khudkhushi|aatmahatya|atmahatya)\b", normalized))
+    if is_crisis or emergency(normalized):
+        severity = "crisis" if is_crisis else "emergency"
         return {"answer": "If there may be immediate danger in India, call 112 or 108 for an ambulance, or go to the nearest emergency department.",
                 "flag": severity, "provider_mode": "safety_refusal",
                 "sources": [{"title": "Emergency Response Support System", "url": "https://112.gov.in/"}]}
-    if REFUSE.search(question):
+    if REFUSE.search(normalized):
         return {"answer": "A doctor or pharmacist can review diagnosis, treatment, medication doses and interactions with you. I can explain general health concepts using reviewed sources.",
                 "flag": "referral", "provider_mode": "safety_refusal", "sources": []}
+    if OUT_OF_SCOPE.search(normalized):
+        return {"answer": OUT_OF_SCOPE_ANSWER, "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
+    return None
+
+
+def advice(db, owner, question, allow_records):
+    restricted = safety_response(question)
+    if restricted is not None:
+        return restricted
     query = tokens(question)
+    topic = query - GENERIC
     matches = []
+    urls = set()
+    public_terms = set()
     intent_info = ml.INTENT_CLASSIFIER.predict(question)
-    for row in db.execute("SELECT * FROM knowledge"):
+    for row in db.execute("SELECT * FROM knowledge ORDER BY title, url, id"):
+        try:
+            parsed = urlsplit(row["url"])
+            if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or row["url"] in urls:
+                continue
+        except ValueError:
+            continue
         doc_str = f'{row["title"]} {row["summary"]}'
-        kw = len(query & tokens(doc_str))
-        cos = _cosine_score(question, doc_str)
-        relevance = kw + (2.0 * cos if cos >= 0.12 else 0.0)
-        if kw and not REFUSE.search(row["summary"]) and not emergency(row["summary"]):
-            matches.append((relevance, row["summary"], {"title": row["title"], "url": row["url"], "publisher": row["publisher"]}))
+        shared = topic & tokens(doc_str)
+        anchors = topic & tokens(row["title"])
+        if (not anchors and len(shared) < 2) or REFUSE.search(row["summary"]) or emergency(row["summary"]):
+            continue
+        urls.add(row["url"])
+        public_terms.update(anchors)
+        relevance = 2 * len(anchors) + len(shared) + _cosine_score(question, doc_str)
+        matches.append((relevance, row["summary"], {"title": row["title"], "url": row["url"], "publisher": row["publisher"]}))
     if allow_records and (" my " in f" {question.casefold()} " or query & {"record", "result", "reading", "medicine", "lab", "metric"}):
         for item in entries(db, owner, ["lab", "medicine", "vital", "fitness"]):
             label = item.get("name") or item.get("metric") or ""
@@ -99,8 +142,9 @@ def advice(db, owner, question, allow_records):
             matches.append((10 + overlap, summary, {"title": f"Your saved {category} record", "record": item["id"]}))
     chosen = sorted(matches, key=lambda row: -row[0])[:4]
     model = None
-    if not allow_records and chosen:
-        chosen, model = local_model.rank(question, chosen)
+    if not allow_records and chosen and public_terms:
+        # Only reviewed catalog topic words, never the user’s raw question.
+        chosen, model = local_model.rank(" ".join(sorted(public_terms)), chosen)
     if not chosen:
         return {"answer": "I could not find this in the approved sources. Try asking about physical activity, sleep or healthy eating, or ask a healthcare professional.",
                 "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
@@ -114,11 +158,12 @@ def advice(db, owner, question, allow_records):
 def chat(data: S.Question, db=Depends(transaction, scope="function"), user=Depends(patient)):
     if not attempt(db, f"education:{user['id']}", 20, 300):
         return JSONResponse({"detail": "Too many questions. Try again in a few minutes."}, 429)
-    if data.use_records:
+    restricted = safety_response(data.question)
+    if data.use_records and restricted is None:
         pref = next(iter(entries(db, user["id"], ["consent_prefs"])), None)
-        if pref is not None and not pref.get("allow_ai_analysis", False):
+        if not pref or not pref.get("allow_ai_analysis", False):
             return JSONResponse({"detail": "Enable AI analysis over saved records in your privacy settings."}, 403)
-    output = {"model": MODEL, **advice(db, user["id"], data.question, data.use_records), "disclaimer": NOTICE}
+    output = {"model": MODEL, **(restricted or advice(db, user["id"], data.question, data.use_records)), "disclaimer": NOTICE}
     if output["flag"] in ("crisis", "emergency"):
         audit(db, user["id"], "red_flag", "assistant")
     result = save(db, user, "chat", {"question": data.question, "use_records": data.use_records, **output})

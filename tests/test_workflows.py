@@ -19,6 +19,8 @@ DATE = "2025-10-01"
 @pytest.fixture
 def guest():
     with TestClient(app, headers=HEAD) as test:
+        with connect() as db:
+            db.execute("DELETE FROM limits WHERE key<>'seed:knowledge'")
         yield test
 
 
@@ -67,6 +69,21 @@ def book(browser, doctor, hours=48):
     return browser.post("/api/appointments", json={"doctor": doctor, "when": (datetime.now(timezone.utc) + timedelta(hours=hours)).replace(second=0, microsecond=0).isoformat(), "reason": "Synthetic review"})
 
 
+def test_admin_account_activity(guest):
+    admin = administrator()
+    before = admin.get("/api/admin/account-activity").json()
+    patient = register(guest)
+    assert guest.get("/api/admin/account-activity").status_code == 403
+    second_browser = client()
+    assert second_browser.post("/api/auth/login", json={"email": patient["email"], "password": PASS}).status_code == 200
+    assert second_browser.post("/api/auth/login", json={"email": patient["email"], "password": PASS}).status_code == 200
+    after = admin.get("/api/admin/account-activity").json()
+    assert after["current_accounts"] == before["current_accounts"] + 1
+    assert after["registrations"] == before["registrations"] + 1
+    assert after["sign_ins"] == before["sign_ins"] + 2
+    assert after["signed_in_users"] == before["signed_in_users"] + 1
+
+
 def test_patient_doctor_admin_and_consent(guest):
     patient = register(guest)
     other = client()
@@ -87,6 +104,11 @@ def test_patient_doctor_admin_and_consent(guest):
     assert visit.status_code == 201, visit.text
     ident = visit.json()["id"]
     assert book(other, doctor["id"]).status_code == 409
+    next_slot = datetime.fromtimestamp(guest.get("/api/appointments").json()[0]["when"], timezone.utc)
+    overlaps = {"doctor": doctor["id"], "when": (next_slot + timedelta(minutes=15)).isoformat()}
+    assert other.post("/api/appointments", json=overlaps).status_code == 409
+    after_slot = {**overlaps, "when": (next_slot + timedelta(minutes=30)).isoformat()}
+    assert other.post("/api/appointments", json=after_slot).status_code == 201
     assert other.patch(f"/api/appointments/{ident}", json={"status": "cancelled"}).status_code == 404
     assert guest.patch(f"/api/appointments/{ident}", json={"status": "approved"}).status_code == 409
     rx = {"medicines": [{"name": "Synthetic medicine", "dose": "As recorded", "frequency": "As recorded", "duration": "As recorded"}]}
@@ -184,6 +206,7 @@ def test_medicine_food_fitness_wellness_and_assistant(guest):
     assert guest.post("/api/education/chat",json={"question":"How many mg should I take?"}).json()["flag"] == "referral"
     assert guest.post("/api/education/chat",json={"question":"I have chest pain and shortness of breath"}).json()["flag"] == "emergency"
     assert guest.post("/api/education/chat",json={"question":"Show my steps","use_records":False}).json()["sources"] == []
+    assert guest.put("/api/health/consent", json={"allow_ai_analysis": True, "allow_doctor_sharing": True}).status_code == 200
     assert guest.post("/api/education/chat",json={"question":"Show my steps","use_records":True}).json()["sources"][0]["record"]
     assert guest.delete("/api/education/chat").status_code == 200
     assert guest.get("/api/education/chat").json() == []
@@ -213,14 +236,19 @@ def test_auth_lockout_refresh_csrf_and_data_deletion(guest):
         assert not db.execute("SELECT 1 FROM audit WHERE actor=? OR subject=?", (account["id"],account["id"])).fetchone()
 
 
-def test_password_reset_and_clinical_admin(guest, capsys):
+def test_password_reset_and_clinical_admin(guest, monkeypatch):
     import re
     import sqlite3
 
+    messages = []
+    monkeypatch.setattr(auth.email_service, "send_email", lambda *args: messages.append(args) or True)
+    monkeypatch.setenv("FRONTEND_URL", "https://wellnexa.example")
     account = register(guest)
     response = guest.post("/api/auth/forgot", json={"email":account["email"]})
     assert response.status_code == 200
-    token = re.search(r"#reset=([\w-]+)", capsys.readouterr().out)[1]
+    assert messages[-1][0] == account["email"]
+    assert "https://wellnexa.example/#reset=" in messages[-1][2]
+    token = re.search(r"#reset=([\w-]+)", messages[-1][2])[1]
     new_password = "Synthetic-reset-Phrase-2049!"
     assert guest.post("/api/auth/reset", json={"token":token,"password":new_password}).status_code == 200
     assert guest.get("/api/auth/me").status_code == 401
@@ -377,3 +405,27 @@ def test_encrypted_backup_restores_synthetic_database(tmp_path):
         assert db.execute("SELECT v FROM samples").fetchone()[0] == "synthetic backup record"
     with pytest.raises(FileExistsError):
         restore(archive, restored, key)
+
+
+def test_sign_out_other_sessions_keeps_current_session(guest):
+    reg = register(guest)
+    other = client()
+    assert other.post("/api/auth/login", json={"email": reg["email"], "password": PASS}).status_code == 200
+    unrelated = client()
+    register(unrelated)
+    assert guest.get("/api/account/sessions").json() == {"other_active_sessions": 1}
+    assert guest.post("/api/account/sessions/revoke-others").json() == {"revoked": 1}
+    assert guest.get("/api/auth/me").status_code == 200
+    assert other.get("/api/auth/me").status_code == 401
+    assert unrelated.get("/api/auth/me").status_code == 200
+
+
+def test_meal_batch_validates_all_items_before_logging(guest):
+    register(guest)
+    original = guest.get("/api/health/workspace").json()
+    food = {"food": "Banana", "grams": 100, "meal": "Breakfast", "day": original["today"]}
+    unknown = {**food, "food": "Not a catalog item"}
+    assert guest.post("/api/health/foods/batch", json={"items": [food, unknown]}).status_code == 422
+    assert guest.get("/api/health/workspace").json()["nutrition"]["kcal"] == original["nutrition"]["kcal"]
+    assert guest.post("/api/health/foods/batch", json={"items": [food]}).status_code == 201
+    assert guest.get("/api/health/workspace").json()["nutrition"]["kcal"] == original["nutrition"]["kcal"] + 89

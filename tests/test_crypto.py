@@ -101,7 +101,12 @@ def test_schema_migrations_recorded():
         assert {1, 2}.issubset(versions)
 
 
-def test_email_verification_lifecycle_and_throttling(capsys):
+def test_email_verification_lifecycle_and_throttling(monkeypatch):
+    from backend import email_service
+
+    messages = []
+    monkeypatch.setattr(email_service, "send_email", lambda *args: messages.append(args) or True)
+    monkeypatch.setenv("FRONTEND_URL", "https://wellnexa.example")
     with TestClient(app, headers=HEAD) as c:
         acc = reg(c)
         assert acc["email_verified"] is False
@@ -109,8 +114,11 @@ def test_email_verification_lifecycle_and_throttling(capsys):
 
         req1 = c.post("/api/auth/verify-email/request")
         assert req1.status_code == 200
-        out = capsys.readouterr().out
-        token = re.search(r"#verify-email=([\w-]+)", out)[1]
+        recipient, subject, body = messages[-1]
+        assert recipient == acc["email"]
+        assert subject == "Verify your WellNexa email"
+        assert "https://wellnexa.example/#settings" in body
+        token = re.search(r"Verification token: ([\w-]+)", body)[1]
 
         conf = c.post("/api/auth/verify-email/confirm", json={"token": token})
         assert conf.status_code == 200

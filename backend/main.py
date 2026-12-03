@@ -2,7 +2,6 @@ import io
 import json
 import logging
 import os
-import re
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -16,7 +15,7 @@ from starlette.datastructures import MutableHeaders
 from . import auth, care, education, files, health, schemas as S, storage
 from pydantic import Field
 
-from .store import PRODUCTION, ROOT, audit, connect, entries, initialize, now, open_bytes, put, uid
+from .store import ON_RENDER, PRODUCTION, ROOT, audit, connect, entries, initialize, now, put, uid
 
 STATIC = ROOT / "frontend" / "dist"
 DEMO = not PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1"
@@ -31,22 +30,25 @@ _RAW_ORIGINS = [
 ALLOWED_ORIGINS = set(filter(None, [PUBLIC_URL, FRONTEND_URL, *_RAW_ORIGINS]))
 if not PRODUCTION:
     ALLOWED_ORIGINS.update({"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8000", "http://127.0.0.1:8000"})
-VERCEL_PREVIEW_RE = re.compile(r"^https://[a-zA-Z0-9-]+\.vercel\.app$") if os.getenv("ALLOW_VERCEL_PREVIEWS", "1") == "1" else None
 
 _has_mail = bool(os.getenv("WELLNEXA_SMTP_HOST") or os.getenv("EMAIL_HOST") or os.getenv("EMAIL_PROVIDER", "").lower() in ("resend", "gmail_smtp"))
-if PRODUCTION and (not PUBLIC_URL.startswith("https://") or not _has_mail):
-    raise RuntimeError("Production requires an HTTPS public URL and email settings (EMAIL_PROVIDER or WELLNEXA_SMTP_HOST).")
+if PRODUCTION and (not PUBLIC_URL.startswith("https://") or not FRONTEND_URL.startswith("https://") or not _has_mail):
+    raise RuntimeError("Production requires HTTPS API and frontend URLs and transactional email settings.")
+if ON_RENDER and (
+    os.getenv("EMAIL_PROVIDER", "").strip().lower() != "resend"
+    or not os.getenv("RESEND_API_KEY", "").strip()
+    or not os.getenv("RESEND_FROM", "").strip()
+):
+    raise RuntimeError("Render requires a configured Resend HTTPS provider and sender.")
+if PRODUCTION and not storage.is_configured():
+    raise RuntimeError("Production requires private document storage configuration.")
 
 
 def _is_allowed_origin(origin: str | None) -> bool:
     if not origin:
         return False
     clean = origin.rstrip("/")
-    if clean in ALLOWED_ORIGINS:
-        return True
-    if VERCEL_PREVIEW_RE and VERCEL_PREVIEW_RE.match(clean):
-        return True
-    return False
+    return clean in ALLOWED_ORIGINS
 
 
 @asynccontextmanager
@@ -178,6 +180,8 @@ async def validation_errors(request, error):
 
 for router in (auth.router, care.router, health.router, files.router, education.router):
     app.include_router(router)
+if not PRODUCTION:
+    app.include_router(care.admin_router)
 
 
 @app.get("/health")
@@ -271,6 +275,27 @@ def update_consent(data: ConsentPreferences, user=Depends(care.patient), db=Depe
     return payload
 
 
+@app.get("/api/account/sessions")
+def account_sessions(db=Depends(auth.transaction, scope="function"),
+                     user=Depends(auth.authorization("patient", "doctor"))):
+    count = db.execute(
+        "SELECT count(*) FROM sessions WHERE user_id=? AND id<>? AND revoked=0 AND expires>?",
+        (user["id"], user["session"], now()),
+    ).fetchone()[0]
+    return {"other_active_sessions": count}
+
+
+@app.post("/api/account/sessions/revoke-others")
+def revoke_other_sessions(db=Depends(auth.transaction, scope="function"),
+                          user=Depends(auth.authorization("patient", "doctor"))):
+    revoked = db.execute(
+        "UPDATE sessions SET revoked=1 WHERE user_id=? AND id<>? AND revoked=0 AND expires>?",
+        (user["id"], user["session"], now()),
+    ).rowcount
+    audit(db, user["id"], "revoked_other_sessions", "account")
+    return {"revoked": revoked}
+
+
 @app.get("/api/account/export/{format}")
 def export(format: str, user=Depends(care.patient), db=Depends(auth.transaction, scope="function")):
     if format not in ("json", "pdf"):
@@ -281,9 +306,16 @@ def export(format: str, user=Depends(care.patient), db=Depends(auth.transaction,
     if format == "pdf":
         return Response(export_pdf(data), media_type="application/pdf", headers=headers)
     import base64
-    docs = db.execute("""SELECT d.id,d.body FROM documents d JOIN entries e ON e.id=d.id WHERE e.owner=?""", (user["id"],))
-    data["original_documents_base64"] = {row["id"]: base64.b64encode(open_bytes(row["body"], f'file:{user["id"]}:{row["id"]}')).decode()
-                                         for row in docs}
+    docs = db.execute("""SELECT d.id,d.body,d.storage_path FROM documents d JOIN entries e ON e.id=d.id WHERE e.owner=?""", (user["id"],))
+    originals = {}
+    total = 0
+    for row in docs:
+        original = files.original_document_bytes(row, user["id"])
+        total += len(original)
+        if total > 64 * 1024 * 1024:
+            raise HTTPException(413, "Export is too large. Download original documents individually.")
+        originals[row["id"]] = base64.b64encode(original).decode("ascii")
+    data["original_documents_base64"] = originals
     return JSONResponse(data, headers=headers)
 
 
@@ -295,9 +327,8 @@ def delete_account(data: S.DeleteAccount, response: Response, user=Depends(care.
     if not auth.verify(data.password, user["password"]):
         raise HTTPException(401, "Check your password.")
     audit(db, ident, "deleted_account", "account")
-    if storage.is_configured():
-        for row in db.execute("SELECT d.storage_path FROM documents d JOIN entries e ON e.id=d.id WHERE e.owner=? AND d.storage_path IS NOT NULL", (ident,)):
-            storage.delete_object(row["storage_path"])
+    for row in db.execute("SELECT d.storage_path FROM documents d JOIN entries e ON e.id=d.id WHERE e.owner=? AND d.storage_path IS NOT NULL", (ident,)):
+        storage.delete_object(row["storage_path"])
     db.execute("DELETE FROM users WHERE id=?", (ident,))
     response.delete_cookie("wn_access", path="/api")
     response.delete_cookie("wn_refresh", path="/api/auth")

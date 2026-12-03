@@ -18,6 +18,8 @@ export function Nutrition({ info, change, version }: any) {
   useEffect(() => { if (savedGroceries.data?.items) setGroceries(savedGroceries.data.items); }, [savedGroceries.data]);
   const [nlText, setNlText] = useState('');
   const [nlResult, setNlResult] = useState<any>(null);
+  const [portions, setPortions] = useState<string[]>([]);
+  const [mealType, setMealType] = useState('Lunch');
   async function parseMealText(e: any) {
     e.preventDefault();
     if (!nlText.trim()) return;
@@ -25,14 +27,21 @@ export function Nutrition({ info, change, version }: any) {
     try {
       const res = await api('/health/foods/parse', 'POST', {text: nlText});
       setNlResult(res);
+      setPortions(res.items.map((item: any) => String(item.grams)));
     } catch (err) { setError((err as Error).message); }
   }
   async function confirmParsedMeal() {
-    if (!nlResult?.items?.length) return;
-    for (const item of nlResult.items) {
-      await api('/health/foods', 'POST', {food: item.food, grams: item.grams, meal: 'Lunch', day: dayFilter});
-    }
-    setNlResult(null); setNlText(''); change();
+    if (!nlResult?.items?.length || busy) return;
+    setBusy(true); setError('');
+    try {
+      await api('/health/foods/batch', 'POST', {
+        items: nlResult.items.map((item: any, index: number) => ({
+          food: item.food, grams: Number(portions[index]), meal: mealType, day: dayFilter,
+        })),
+      });
+      setNlResult(null); setNlText(''); change();
+    } catch (err) { setError((err as Error).message); }
+    finally { setBusy(false); }
   }
   const target = info.indicators.calorie_target;
   const all = info.rows.filter((r: any) => r.kind === 'food' && r.day === dayFilter);
@@ -72,9 +81,20 @@ export function Nutrition({ info, change, version }: any) {
       </form>
       {nlResult && <div className="subsection" style={{marginTop: '12px'}}>
         {nlResult.items?.length ? <>
-          {nlResult.items.map((it: any, i: number) => <Row key={i} Icon={Apple} title={it.food} note={it.grams + ' g · ' + it.nutrients.kcal + ' kcal'} />)}
+          <p className="muted">Check each portion and meal type. Values are catalog estimates. Unlisted nutrients are unknown.</p>
+          <Field label="Meal type" options={['Breakfast','Lunch','Dinner','Snack']} value={mealType} onChange={(e: any) => setMealType(e.target.value)}/>
+          {nlResult.items.map((it: any, i: number) => {
+            const scale = Number(portions[i]) / it.grams;
+            const profile = [['kcal','kcal'],['protein','g protein'],['carbs','g carbs'],['fat','g fat']]
+              .map(([key, unit]) => count(it.nutrients[key] * scale) + ' ' + unit).join(' · ');
+            return <Row key={i} Icon={Apple} title={it.food} note={scale > 0 ? profile : 'Enter a serving size'}>
+              <Field label={it.food + ' portion (g)'} type="number" min="0.1" max="5000" step="0.1" value={portions[i]}
+                onChange={(e: any) => setPortions(portions.map((value, index) => index === i ? e.target.value : value))}/>
+            </Row>;
+          })}
           {nlResult.assumptions?.map((a: string, i: number) => <p className="muted" key={i}>{a}</p>)}
-          <button className="button primary small" onClick={confirmParsedMeal}>Confirm & log meal</button>
+          {nlResult.unresolved?.length > 0 && <p className="muted">Not matched: {nlResult.unresolved.join(', ')}. Those items won’t be logged.</p>}
+          <button className="button primary small" disabled={busy || portions.some(v => !(Number(v)>0 && Number(v)<=5000))} onClick={confirmParsedMeal}>Confirm & log meal</button>
         </> : <p className="muted">No catalog foods matched. Try logging from the catalog button above.</p>}
       </div>}
     </Card>

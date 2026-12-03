@@ -1,10 +1,9 @@
 import hashlib
+import hmac
 import os
 import secrets
-import smtplib
-import ssl
-from email.message import EmailMessage
 from functools import lru_cache
+from urllib.parse import urlsplit
 
 import jwt
 import pyotp
@@ -15,7 +14,7 @@ from pydantic import Field
 from fastapi.responses import JSONResponse
 
 from . import email_service, schemas as S
-from .store import ENVIRONMENT, PRODUCTION, SIGNING_KEY, audit, connect, now, reveal, seal, uid
+from .store import ENVIRONMENT, PRODUCTION, SIGNING_KEY, USE_POSTGRES, audit, connect, now, reveal, seal, uid
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2, type=Type.ID)
@@ -49,17 +48,15 @@ def digest(token):
 
 def attempt(db, key, cap, window):
     timestamp = now()
-    row = db.execute("SELECT count,expires FROM limits WHERE key=?", (key,)).fetchone()
-    if row and row["expires"] > timestamp:
-        if row["count"] >= cap:
-            return False
-        db.execute("UPDATE limits SET count=count+1 WHERE key=?", (key,))
-    else:
-        db.execute(
-            "INSERT INTO limits(key,expires,count) VALUES(?,?,1) ON CONFLICT(key) DO UPDATE SET expires=excluded.expires, count=1",
-            (key, timestamp + window),
-        )
-    return True
+    row = db.execute("""
+        INSERT INTO limits(key,expires,count) VALUES(?,?,1)
+        ON CONFLICT(key) DO UPDATE SET
+            expires=CASE WHEN limits.expires<=? THEN excluded.expires ELSE limits.expires END,
+            count=CASE WHEN limits.expires<=? THEN 1 ELSE limits.count+1 END
+        WHERE limits.expires<=? OR limits.count<?
+        RETURNING count
+        """, (key, timestamp + window, timestamp, timestamp, timestamp, cap)).fetchone()
+    return row is not None
 
 
 def rate(request, channel, maximum, window):
@@ -103,7 +100,7 @@ def authenticate(request, db):
     user = db.execute("""SELECT u.*,s.id AS session FROM users u JOIN sessions s ON s.user_id=u.id
                         WHERE u.id=? AND s.id=? AND s.revoked=0 AND s.expires>?""",
                       (claims["sub"], claims["sid"], now())).fetchone()
-    if not user:
+    if not user or (PRODUCTION and user["role"] == "admin"):
         raise HTTPException(401, "Sign in to continue.")
     return user
 
@@ -152,6 +149,8 @@ def fresh(db, response, user_id):
 
 
 def consume_code(db, user, code, purpose="totp"):
+    if purpose not in ("totp", "pending_totp"):
+        raise ValueError("Invalid authenticator credential.")
     encrypted = user[purpose]
     if not encrypted or not code or len(code) != 6 or not code.isascii() or not code.isdigit():
         return None
@@ -160,8 +159,12 @@ def consume_code(db, user, code, purpose="totp"):
     current = now() // 30
     for step in (current, current - 1, current + 1):
         if step > user["totp_step"] and secrets.compare_digest(totp.generate_otp(step), code):
-            db.execute("UPDATE users SET totp_step=? WHERE id=?", (step, user["id"]))
-            return secret
+            claim = db.execute(
+                f"UPDATE users SET totp_step=? WHERE id=? AND totp_step<? AND {purpose}=? RETURNING id",
+                (step, user["id"], step, encrypted),
+            ).fetchone()
+            if claim:
+                return secret
     return None
 
 
@@ -185,6 +188,8 @@ def login(data: S.Login, request: Request, response: Response):
     rate(request, "login", 45, 900)
     with connect() as db:
         user = db.execute("SELECT * FROM users WHERE email=?", (data.email,)).fetchone()
+        if user and PRODUCTION and user["role"] == "admin":
+            user = None
         valid = verify(data.password, user["password"] if user else dummy_hash())
         if user and valid and user["locked"] <= now():
             if user["totp"] and not data.code:
@@ -204,17 +209,20 @@ def login(data: S.Login, request: Request, response: Response):
 
 @router.post("/refresh")
 def refresh(request: Request, response: Response):
-    old = request.cookies.get("wn_refresh", "")
+    old = digest(request.cookies.get("wn_refresh", ""))
     with connect() as db:
-        row = db.execute("""SELECT r.used,s.* FROM refresh r JOIN sessions s ON s.id=r.family
-                            WHERE r.hash=?""", (digest(old),)).fetchone()
-        if row and not row["revoked"] and row["expires"] > now():
-            if row["used"]:
+        # Lock the family before changing tokens, in the same order as revocation.
+        session_lock = " FOR UPDATE OF s" if USE_POSTGRES else ""
+        row = db.execute("""SELECT s.*,u.role FROM refresh r JOIN sessions s ON s.id=r.family
+                            JOIN users u ON u.id=s.user_id WHERE r.hash=?""" + session_lock, (old,)).fetchone()
+        if row and not (PRODUCTION and row["role"] == "admin") and not row["revoked"] and row["expires"] > now():
+            claimed = db.execute("UPDATE refresh SET used=1 WHERE hash=? AND used=0 RETURNING hash",
+                                 (old,)).fetchone()
+            if not claimed:
                 db.execute("UPDATE sessions SET revoked=1 WHERE id=?", (row["id"],))
                 audit(db, row["user_id"], "refresh_reuse", "account")
             else:
                 new = secrets.token_urlsafe(32)
-                db.execute("UPDATE refresh SET used=1 WHERE hash=?", (digest(old),))
                 db.execute("INSERT INTO refresh(hash,family) VALUES(?,?)", (digest(new), row["id"]))
                 access = cookies(response, row["user_id"], row["id"], new, row["expires"])
                 return {"ok": True, "access_token": access, "token_type": "bearer"}
@@ -262,36 +270,38 @@ def confirm(data: S.TOTP, db=Depends(transaction, scope="function"), user=Depend
     return {**public(user), "needs_mfa": False, "mfa": True}
 
 
+def frontend_origin():
+    origin = (os.getenv("FRONTEND_URL") or ("" if PRODUCTION else "http://127.0.0.1:3000")).strip().rstrip("/")
+    try:
+        parsed = urlsplit(origin)
+        if (parsed.scheme in (("https",) if PRODUCTION else ("http", "https"))
+                and parsed.hostname and parsed.username is None and not parsed.query and not parsed.fragment
+                and not parsed.path and "\\" not in origin and not any(c.isspace() for c in origin)
+                and parsed.port != 0):
+            return origin
+    except ValueError:
+        pass
+    raise HTTPException(503, "Account email is temporarily unavailable.")
+
+
 @router.post("/forgot")
-def forgot(data: S.Forgot, request: Request):
+def forgot(data: S.Forgot, request: Request, background_tasks: BackgroundTasks):
     rate(request, "forgot", 12, 3600)
+    origin = frontend_origin()
+    token = secrets.token_urlsafe(32)
+    allowed = False
     with connect() as db:
-        user = db.execute("SELECT id FROM users WHERE email=?", (data.email,)).fetchone()
-        token = secrets.token_urlsafe(32)
-        if user:
+        user = db.execute("SELECT id,role FROM users WHERE email=?", (data.email,)).fetchone()
+        if user and not (PRODUCTION and user["role"] == "admin"):
             allowed = attempt(db, f"reset:{user['id']}", 3, 3600)
             if allowed:
                 db.execute("DELETE FROM resets WHERE user_id=?", (user["id"],))
                 db.execute("INSERT INTO resets VALUES(?,?,?)", (digest(token), user["id"], now() + 1800))
                 audit(db, user["id"], "reset_requested", "account")
-    if user and allowed:
-        origin = os.getenv("WELLNEXA_PUBLIC_URL", str(request.base_url).rstrip("/"))
-        link = f"{origin.rstrip('/')}/#reset={token}"
-        host = os.getenv("WELLNEXA_SMTP_HOST")
-        if host:
-            message = EmailMessage()
-            message["To"], message["From"], message["Subject"] = data.email, os.environ["WELLNEXA_SMTP_FROM"], "Reset your WellNexa password"
-            message.set_content(f"Open this single-use link within 30 minutes: {link}")
-            try:
-                with smtplib.SMTP_SSL(host, int(os.getenv("WELLNEXA_SMTP_PORT", "465")), timeout=5, context=ssl.create_default_context()) as smtp:
-                    if os.getenv("WELLNEXA_SMTP_USER"):
-                        smtp.login(os.environ["WELLNEXA_SMTP_USER"], os.environ["WELLNEXA_SMTP_PASSWORD"])
-                    smtp.send_message(message)
-            except (OSError, KeyError, smtplib.SMTPException):
-                import logging
-                logging.getLogger("wellnexa").warning("Password reset mail delivery failed")
-        elif not PRODUCTION:
-            print(f"Development password reset link: {link}", flush=True)
+    if allowed:
+        link = f"{origin}/#reset={token}"
+        background_tasks.add_task(email_service.send_email, data.email, "Reset your WellNexa password",
+                                  f"Open this single-use link within 30 minutes: {link}")
     return {"message": "If the account exists, a reset link has been requested."}
 
 
@@ -300,7 +310,8 @@ def reset(data: S.Reset, request: Request):
     rate(request, "reset", 20, 3600)
     validate_password(data.password)
     with connect() as db:
-        row = db.execute("SELECT * FROM resets WHERE hash=? AND expires>?", (digest(data.token), now())).fetchone()
+        row = db.execute("DELETE FROM resets WHERE hash=? AND expires>? RETURNING user_id",
+                         (digest(data.token), now())).fetchone()
         if not row:
             raise HTTPException(400, "This password reset link is invalid or expired.")
         db.execute("UPDATE users SET password=?,failures=0,locked=0 WHERE id=?", (ph.hash(data.password), row["user_id"]))
@@ -311,32 +322,21 @@ def reset(data: S.Reset, request: Request):
 
 
 @router.post("/verify-email/request")
-def request_email_verification(request: Request, db=Depends(transaction, scope="function"), user=Depends(identity)):
+def request_email_verification(background_tasks: BackgroundTasks,
+                               db=Depends(transaction, scope="function"), user=Depends(identity)):
     if user["email_verified"]:
         return {"ok": True, "already_verified": True}
+    origin = frontend_origin()
     token = secrets.token_urlsafe(32)
     if not attempt(db, f"verify_email:{user['id']}", 3, 3600):
         return JSONResponse({"detail": "Too many verification requests. Try again later."}, 429)
     db.execute("DELETE FROM email_verifications WHERE user_id=?", (user["id"],))
     db.execute("INSERT INTO email_verifications VALUES(?,?,?)", (digest(token), user["id"], now() + 1800))
     audit(db, user["id"], "email_verification_requested", "account")
-    origin = os.getenv("WELLNEXA_PUBLIC_URL", str(request.base_url).rstrip("/"))
-    link = f"{origin.rstrip('/')}/#verify-email={token}"
-    host = os.getenv("WELLNEXA_SMTP_HOST")
-    if host:
-        message = EmailMessage()
-        message["To"], message["From"], message["Subject"] = user["email"], os.environ["WELLNEXA_SMTP_FROM"], "Verify your WellNexa email"
-        message.set_content(f"Open this single-use link within 30 minutes: {link}")
-        try:
-            with smtplib.SMTP_SSL(host, int(os.getenv("WELLNEXA_SMTP_PORT", "465")), timeout=5, context=ssl.create_default_context()) as smtp:
-                if os.getenv("WELLNEXA_SMTP_USER"):
-                    smtp.login(os.environ["WELLNEXA_SMTP_USER"], os.environ["WELLNEXA_SMTP_PASSWORD"])
-                smtp.send_message(message)
-        except (OSError, KeyError, smtplib.SMTPException):
-            import logging
-            logging.getLogger("wellnexa").warning("Verification mail delivery failed")
-    elif not PRODUCTION:
-        print(f"Development email verification link: {link}", flush=True)
+    text = (f"Open {origin}/#settings and select Security → Enter token.\n\n"
+            f"Verification token: {token}\n\n"
+            "This token is single-use and expires in 30 minutes.")
+    background_tasks.add_task(email_service.send_email, user["email"], "Verify your WellNexa email", text)
     return {"ok": True}
 
 
@@ -344,13 +344,24 @@ def request_email_verification(request: Request, db=Depends(transaction, scope="
 def confirm_email_verification(data: VerifyEmailConfirm, request: Request):
     rate(request, "verify_email_confirm", 20, 3600)
     with connect() as db:
-        row = db.execute("SELECT * FROM email_verifications WHERE hash=? AND expires>?", (digest(data.token), now())).fetchone()
+        row = db.execute("DELETE FROM email_verifications WHERE hash=? AND expires>? RETURNING user_id",
+                         (digest(data.token), now())).fetchone()
         if not row:
             raise HTTPException(400, "This verification link is invalid or expired.")
         db.execute("UPDATE users SET email_verified=1 WHERE id=?", (row["user_id"],))
         db.execute("DELETE FROM email_verifications WHERE user_id=?", (row["user_id"],))
         audit(db, row["user_id"], "email_verified", "account")
     return {"ok": True, "email_verified": True}
+
+
+def otp_fingerprint(user_id, code):
+    # The code has low entropy; a data-only disclosure must not allow offline guesses.
+    message = f"WellNexa:password-reset-otp:v1:{user_id}:{code}".encode()
+    return "otp:" + hmac.digest(SIGNING_KEY, message, "sha256").hex()
+
+
+def reset_grant_fingerprint(token):
+    return "grant:" + digest(token)
 
 
 @router.post("/forgot-password")
@@ -360,15 +371,15 @@ def forgot_password_otp(data: S.Forgot, request: Request, background_tasks: Back
     with connect() as db:
         if not attempt(db, f"otp_req:{digest(data.email)}", 3, 900):
             return {"message": "If an account exists, an OTP has been sent."}
-        user = db.execute("SELECT id,email FROM users WHERE email=?", (data.email,)).fetchone()
-        if user:
+        user = db.execute("SELECT id,email,role FROM users WHERE email=?", (data.email,)).fetchone()
+        if user and not (PRODUCTION and user["role"] == "admin"):
             otp = f"{secrets.randbelow(900000) + 100000}"
             otp_id = uid()
             timestamp = now()
             db.execute("UPDATE password_reset_otps SET used=1 WHERE user_id=? AND used=0", (user["id"],))
             db.execute(
                 "INSERT INTO password_reset_otps(id,user_id,email,otp_hash,expires_at,attempts,used,created_at) VALUES(?,?,?,?,?,0,0,?)",
-                (otp_id, user["id"], user["email"], digest(f"{user['id']}:{otp}"), timestamp + 600, timestamp),
+                (otp_id, user["id"], user["email"], otp_fingerprint(user["id"], otp), timestamp + 600, timestamp),
             )
             audit(db, user["id"], "otp_reset_requested", "account")
             otp_to_send = otp
@@ -385,28 +396,36 @@ def verify_otp(data: S.VerifyOtp, request: Request):
         row = db.execute(
             """SELECT * FROM password_reset_otps
                WHERE email=? AND used=0
-               ORDER BY created_at DESC LIMIT 1""",
+               ORDER BY created_at DESC,id DESC LIMIT 1""",
             (data.email,),
         ).fetchone()
-        if row and row["expires_at"] > now() and row["attempts"] < 5:
-            expected = digest(f"{row['user_id']}:{data.otp}")
+        if row and row["otp_hash"].startswith("otp:") and row["expires_at"] > now() and row["attempts"] < 5:
+            expected = otp_fingerprint(row["user_id"], data.otp)
+            timestamp = now()
+            conditions = (row["id"], row["otp_hash"], timestamp)
             if secrets.compare_digest(row["otp_hash"], expected):
-                timestamp = now()
-                reset_token = jwt.encode(
-                    {
-                        "sub": row["user_id"],
-                        "jti": row["id"],
-                        "purpose": "password_reset",
-                        "iss": ISSUER,
-                        "aud": AUDIENCE,
-                        "iat": timestamp,
-                        "exp": timestamp + 300,
-                    },
+                candidate = jwt.encode(
+                    {"sub": row["user_id"], "jti": row["id"], "nonce": secrets.token_urlsafe(16),
+                     "purpose": "password_reset", "iss": ISSUER, "aud": AUDIENCE,
+                     "iat": timestamp, "exp": min(timestamp + 300, row["expires_at"])},
                     SIGNING_KEY,
                     algorithm="HS256",
                 )
+                # Replace the code's verifier with the one-time grant fingerprint after claiming it.
+                # No second OTP verification can mint another grant.
+                claim = db.execute(
+                    """UPDATE password_reset_otps SET otp_hash=?
+                       WHERE id=? AND otp_hash=? AND used=0 AND expires_at>? AND attempts<5 RETURNING id""",
+                    (reset_grant_fingerprint(candidate), *conditions),
+                ).fetchone()
+                if claim:
+                    reset_token = candidate
             else:
-                db.execute("UPDATE password_reset_otps SET attempts=attempts+1 WHERE id=?", (row["id"],))
+                db.execute(
+                    """UPDATE password_reset_otps SET attempts=attempts+1
+                       WHERE id=? AND otp_hash=? AND used=0 AND expires_at>? AND attempts<5""",
+                    conditions,
+                )
     if not reset_token:
         raise HTTPException(400, "Invalid or expired verification code.")
     return {"reset_token": reset_token}
@@ -431,8 +450,9 @@ def reset_password_otp(data: S.ResetPasswordOtp, request: Request):
         raise HTTPException(400, "Reset token is invalid or expired.")
     with connect() as db:
         row = db.execute(
-            "SELECT * FROM password_reset_otps WHERE id=? AND user_id=? AND used=0 AND expires_at>?",
-            (claims["jti"], claims["sub"], now()),
+            """UPDATE password_reset_otps SET used=1
+               WHERE id=? AND user_id=? AND used=0 AND expires_at>? AND otp_hash=? RETURNING user_id""",
+            (claims["jti"], claims["sub"], now(), reset_grant_fingerprint(data.reset_token)),
         ).fetchone()
         if not row:
             raise HTTPException(400, "Reset token is invalid or expired.")
@@ -440,7 +460,6 @@ def reset_password_otp(data: S.ResetPasswordOtp, request: Request):
             "UPDATE users SET password=?,failures=0,locked=0 WHERE id=?",
             (ph.hash(data.new_password), row["user_id"]),
         )
-        db.execute("UPDATE password_reset_otps SET used=1 WHERE id=?", (row["id"],))
         db.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (row["user_id"],))
         db.execute("UPDATE refresh SET used=1 WHERE family IN (SELECT id FROM sessions WHERE user_id=?)", (row["user_id"],))
         audit(db, row["user_id"], "password_reset_otp", "account")
