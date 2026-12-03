@@ -77,6 +77,11 @@ Create an **empty, disposable** PostgreSQL database on loopback named
 `wellnexa_pg_test_rehearsal`. Set `WELLNEXA_PG_TEST_URL` to that database as a
 `postgresql+psycopg://` URL and run
 `PYTHONPATH=. python tests/postgres_rehearsal.py`. The script checks that runtime
-makes no DDL, exercises legacy reconciliation without a false stamp, and
-registers and persists a synthetic lab through FastAPI. It leaves only fixtures
-in the explicitly disposable database.
+makes no DDL and exercises legacy reconciliation without a false stamp.
+Install Tesseract with English language data to run the full rehearsal.
+Its synthetic FastAPI workflows cover profile and dashboard, Tesseract
+scan/review/idempotent confirmation and linked deletion, local doctor review
+and consent, medicines and reminders, nutrition, fitness API deduplication and
+disconnect, mood and private journal, and Nexa citations/scope/record consent.
+It leaves only fixtures in the disposable database. It does not exercise a
+hosted email inbox, Supabase Storage, or a physical Android device.

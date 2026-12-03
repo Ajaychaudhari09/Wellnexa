@@ -23,12 +23,14 @@ export function Nutrition({ info, change, version }: any) {
   async function parseMealText(e: any) {
     e.preventDefault();
     if (!nlText.trim()) return;
-    setError('');
+    if (busy) return;
+    setBusy(true); setError(''); setNlResult(null); setPortions([]);
     try {
       const res = await api('/health/foods/parse', 'POST', {text: nlText});
       setNlResult(res);
       setPortions(res.items.map((item: any) => String(item.grams)));
     } catch (err) { setError((err as Error).message); }
+    finally { setBusy(false); }
   }
   async function confirmParsedMeal() {
     if (!nlResult?.items?.length || busy) return;
@@ -58,9 +60,13 @@ export function Nutrition({ info, change, version }: any) {
     } catch (e) {setError((e as Error).message);} finally {setBusy(false);}
   }
   async function toggleGrocery(index: number) {
-    const next = groceries.map((g, i) => i === index ? {...g, checked: !g.checked} : g);
-    setGroceries(next);
-    await api('/health/grocery-list', 'PUT', {items: next});
+    if (busy) return;
+    const previous = groceries;
+    const next = previous.map((g, i) => i === index ? {...g, checked: !g.checked} : g);
+    setBusy(true); setError(''); setGroceries(next);
+    try { await api('/health/grocery-list', 'PUT', {items: next}); }
+    catch (err) { setGroceries(previous); setError((err as Error).message); }
+    finally { setBusy(false); }
   }
   const close = () => setModal('');
   const profile = info.profile;
@@ -73,11 +79,12 @@ export function Nutrition({ info, change, version }: any) {
   </PageHead>
   <div className="tabs">{[['log','Food log'],['plan','Meal plan & groceries']].map(([key,text]) => <button className={key===tab ? 'selected' : ''} aria-pressed={key===tab} key={key} onClick={() => setTab(key)}>{text}</button>)}</div>
   {profile.allergies?.length > 0 && <Alert>Recorded allergies: {profile.allergies.join(', ')}. Verify ingredient labels and cross-contact information.</Alert>}
+  {error && <Alert danger>{error}</Alert>}
   {tab === 'log' && <div className="grid columns">
     <Card title="Natural-language food logger" note="Describe a meal in plain English or Hinglish (e.g. 'two rotis, one dal and 100g paneer').">
       <form className="form" onSubmit={parseMealText}>
-        <Field label="What did you eat?" value={nlText} onChange={(e: any) => setNlText(e.target.value)} placeholder="I ate two rotis, one bowl of dal and 100 grams of paneer" />
-        <button className="button secondary" type="submit" disabled={!nlText.trim()}>Parse meal</button>
+        <Field label="What did you eat?" value={nlText} disabled={busy} onChange={(e: any) => {setNlText(e.target.value);setNlResult(null);setPortions([]);setError('');}} placeholder="I ate two rotis, one bowl of dal and 100 grams of paneer" />
+        <button className="button secondary" type="submit" disabled={busy || !nlText.trim()}>Parse meal</button>
       </form>
       {nlResult && <div className="subsection" style={{marginTop: '12px'}}>
         {nlResult.items?.length ? <>
@@ -116,14 +123,14 @@ export function Nutrition({ info, change, version }: any) {
   {tab === 'plan' && <div className="grid columns">
     <Card title="Daily meal plan" note="A general wellness suggestion based on your diet, allergies and calorie target."
       action={<button className="button primary small" disabled={busy} onClick={generate}>{busy ? 'Generating…':'Generate plan'}</button>}>
-      {error && <Alert danger>{error}</Alert>}{mealPlan ? <>
+      {mealPlan ? <>
         <div className="chart-value"><strong>{count(mealPlan.total)}</strong><span>kcal of {count(mealPlan.target)}</span></div>
         {mealPlan.items.map((item: any, i: number) => <Row key={i} Icon={Leaf} title={item.food} note={item.meal + ' · ' + item.grams + ' g · ' + item.reason}><strong>{item.kcal} kcal</strong></Row>)}
         <p className="muted">Food data from <a href={mealPlan.source} target="_blank" rel="noreferrer">USDA FoodData Central</a>. Follow your clinician’s or dietitian’s guidance for a medical condition.</p>
       </> : <Empty Icon={Leaf}>Generate a plan to see food suggestions.</Empty>}
     </Card>
     <Card title="Grocery list" note="Check ingredients off as you shop.">
-      {groceries.length ? <div className="shopping">{groceries.map((item: any, idx: number) => <label className="check" key={item.name + '-' + idx}><input type="checkbox" checked={Boolean(item.checked)} onChange={() => toggleGrocery(idx)}/><span>{item.name}</span><small>{item.amount}</small></label>)}</div> : <Empty Icon={ShoppingBasket}>Your meal plan supplies the grocery list.</Empty>}
+      {groceries.length ? <div className="shopping">{groceries.map((item: any, idx: number) => <label className="check" key={item.name + '-' + idx}><input type="checkbox" checked={Boolean(item.checked)} disabled={busy} onChange={() => toggleGrocery(idx)}/><span>{item.name}</span><small>{item.amount}</small></label>)}</div> : <Empty Icon={ShoppingBasket}>Your meal plan supplies the grocery list.</Empty>}
     </Card>
   </div>}
   {modal === 'food' && <DialogForm title="Log food" close={close} label="Save food entry" onDone={change}
@@ -269,7 +276,7 @@ export function Wellness({ info, change, version }: any) {
     <Field label="Tags" name="tags" placeholder="rest, gratitude" hint="Optional, separated by commas."/><Field label="Date" name="day" type="date" defaultValue={info.today} max={info.today} required/>
   </DialogForm>}
   {modal === 'exercise' && <Modal title={target.name} close={() => {setTimer(0);close();}}><p>{target.instruction}</p>
-    <div className="timer" aria-live="off">{finish ? <Check size={44}/> : timer + 's'}</div><p role="status">{finish ? 'Exercise complete.' : 'Pause or stop any time if you feel uncomfortable.'}</p>
+    <div className="timer" aria-live="off">{finish ? <Check size={44}/> : timer + 's'}</div><p role="status">{finish ? 'Exercise complete.' : 'Stop any time if you feel uncomfortable.'}</p>
     <button className="button secondary" onClick={() => {setTimer(0);close();}}>{finish ? 'Done' : 'Stop exercise'}</button></Modal>}
   {modal === 'delete' && <Confirm title="Delete journal entry?" close={close} label="Delete entry" onDone={change} onSave={() => api('/health/record/' + target.id,'DELETE')}>This entry will be permanently deleted.</Confirm>}
   </>;

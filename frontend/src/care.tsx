@@ -1,5 +1,6 @@
 'use client';
 import React, { useEffect, useState } from 'react';
+import { EmailVerification } from './account';
 import { Bell, CalendarDays, ClipboardPlus, Clock3, FileText, HeartHandshake, LockKeyhole, Pill as PillIcon, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Add, Alert, api, AppointmentRow, Card, Confirm, DialogForm, Field, Empty, Form, Modal, PageHead, Pill, Row, State, day, title, useLoad, when } from './ui';
 
@@ -52,12 +53,14 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const [outside, setOutside] = useState(false);
   const tz = info.profile.timezone;
   const close = () => setModal('');
+  const hasDoctors = Boolean(doctors.data?.length);
   const opts = [placeholder, ...(doctors.data || []).map((d: any) => [d.id, d.name])];
+  const book = () => { setOutside(!hasDoctors); setModal('book'); };
   const section = reminderOnly ? 'reminders' : tab;
   return <>
     <PageHead title={reminderOnly ? 'Reminders' : 'Care'} description={reminderOnly ? 'Manage reminders for the things you want to stay on top of.' : 'Book appointments, connect with doctors and manage what you share.'}>
-      {section === 'appointments' && <Add onClick={() => { setOutside(false); setModal('book'); }}>Book appointment</Add>}
-      {section === 'sharing' && <Add onClick={() => setModal('share')}>Share records</Add>}
+      {section === 'appointments' && <Add onClick={book}>Book appointment</Add>}
+      {section === 'sharing' && hasDoctors && <Add onClick={() => setModal('share')}>Share records</Add>}
       {section === 'reminders' && <Add onClick={() => setModal('reminder')}>New reminder</Add>}
     </PageHead>
     {!reminderOnly && <div className="tabs" aria-label="Care sections">{[['appointments','Appointments'], ['sharing','Record sharing'], ['reminders','Reminders']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)} aria-pressed={tab === key}>{label}</button>)}</div>}
@@ -66,7 +69,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         {info.appointments.length ? info.appointments.map((item: any) => <AppointmentRow key={item.id} item={item} tz={tz}>
           {['requested','approved','scheduled'].includes(item.status) && <button className="button small secondary" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button>}
           {item.status === 'scheduled' && item.when * 1000 < Date.now() && <button className="button small secondary" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Mark complete</button>}
-        </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={() => setModal('book')}>Book a visit</button>}>You don’t have any appointments yet.</Empty>}
+        </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={book}>Book a visit</button>}>You don’t have any appointments yet.</Empty>}
       </Card>
       <Card title="Verified doctors" note="Available for appointment requests and record sharing.">
         <State state={doctors}>{(rows: any[]) => rows.length ? rows.map(d => <Row key={d.id} Icon={Stethoscope} title={d.name} note="Registered clinician"><Pill value="verified"/></Row>) : <Empty Icon={Stethoscope}>No verified doctors yet. You can still log an external appointment.</Empty>}</State>
@@ -79,7 +82,10 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
           return <Row key={item.id} Icon={HeartHandshake} title={item.name} note={title(item.category) + ' · Until ' + when(item.expires, tz)}>
             <Pill value={status}/>{status === 'active' && <button className="button small secondary" onClick={() => { setTarget(item); setModal('revoke'); }}>Revoke</button>}
           </Row>;
-        }) : <Empty Icon={LockKeyhole} action={<button className="button secondary" onClick={() => setModal('share')}>Grant access</button>}>Your records are private. No sharing permissions have been granted.</Empty>}</State>
+        }) : <Empty Icon={LockKeyhole} action={hasDoctors ? <button className="button secondary" onClick={() => setModal('share')}>Grant access</button> : undefined}>Your records are private. No sharing permissions have been granted.</Empty>}</State>
+        {!hasDoctors && (doctors.pending ? <p role="status">Loading verified doctors…</p> :
+          doctors.error ? <Alert danger>Could not load verified doctors. Try again before sharing.</Alert> :
+          <p className="muted">You can grant access when a verified doctor is available.</p>)}
       </Card>
       <Card title="Record access history" note="See who viewed or updated information connected to your care.">
         <State state={access}>{(rows: any[]) => rows.length ? rows.map((item, i) => <Row key={i} Icon={ShieldCheck} title={item.name || 'Former user'} note={title(item.action) + ' · ' + title(item.category) + ' · ' + when(item.time, tz)}/>) : <Empty Icon={ShieldCheck}>No clinician access has been recorded.</Empty>}</State>
@@ -94,13 +100,18 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     </Card>}
     {modal === 'book' && <DialogForm title="Book an appointment" close={close} label={outside ? 'Save appointment' : 'Request appointment'} onDone={change}
       onSave={(values: any) => api('/appointments', 'POST', {doctor: outside ? null : values.doctor, external: outside ? values.external : null, when: dateTime(values.when), reason: values.reason})}>
-      <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform','Verified WellNexa doctor'],['outside','External appointment']]}/>
+      {hasDoctors ? <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform','Verified WellNexa doctor'],['outside','External appointment']]}/> :
+        <p className="muted">You can log an external visit. {doctors.pending ? 'Verified doctors are loading.' : doctors.error ? 'The verified doctor list is unavailable.' : 'No verified doctors are available yet.'}</p>}
       {outside ? <Field label="Clinician or clinic name" name="external" required maxLength={200}/> : <Field label="Doctor" name="doctor" options={opts} required/>}
       <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Choose a future time in your device time zone."/>
       <Field label="Reason for visit" name="reason" area/>
     </DialogForm>}
     {modal === 'share' && <DialogForm title="Share selected records" close={close} label="Grant access" onDone={change}
-      onSave={(_: any, form: FormData) => api('/grants', 'POST', {doctor: form.get('doctor'), categories: form.getAll('category'), days: Number(form.get('days'))})}>
+      onSave={(_: any, form: FormData) => {
+        const selected = form.getAll('category');
+        if (selected.length === 0) throw new Error('Choose at least one record category to share.');
+        return api('/grants', 'POST', {doctor: form.get('doctor'), categories: selected, days: Number(form.get('days'))});
+      }}>
       <Field label="Verified doctor" name="doctor" options={opts} required/>
       <fieldset><legend>Allow access to</legend><div className="check-grid">{categories.map(([key,label]) => <label className="check" key={key}><input type="checkbox" name="category" value={key}/>{label}</label>)}</div></fieldset>
       <Field label="Access duration (days)" type="number" name="days" defaultValue="14" min="1" max="90" required/>
@@ -129,28 +140,6 @@ function sharedSummary(item: any) {
   }
 }
 
-function DoctorEmailVerification({change}: {change: () => Promise<void>}) {
-  const [status, setStatus] = useState({busy: false, message: '', error: false});
-  const [enter, setEnter] = useState(false);
-  return <Card title="Verify your email" note="Confirm your email before clinical approval can be requested.">
-    <div className="action-row">
-      <button type="button" className="button secondary" disabled={status.busy} onClick={async () => {
-        setStatus({busy: true, message: '', error: false});
-        try {
-          await api('/auth/verify-email/request', 'POST');
-          setStatus({busy: false, message: 'Check your inbox for the verification token.', error: false});
-        } catch (error) { setStatus({busy: false, message: (error as Error).message, error: true}); }
-      }}>Send verification email</button>
-      <button type="button" className="button secondary" onClick={() => setEnter(true)}>Enter token</button>
-    </div>
-    {status.message && <Alert danger={status.error}>{status.message}</Alert>}
-    {enter && <DialogForm title="Verify your doctor account" close={() => setEnter(false)} label="Verify email"
-      onSave={(values: any) => api('/auth/verify-email/confirm', 'POST', values)} onDone={change}>
-      <Field label="Verification token" name="token" required minLength={40} maxLength={100}/>
-    </DialogForm>}
-  </Card>;
-}
-
 export function DoctorPortal({ page, go, user, change, run, version }: any) {
   const clock = useClock();
   const professional = useLoad(page === 'profile' ? '/doctor/profile' : null, version);
@@ -166,8 +155,8 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
     <State state={professional}>{(data: any) => <Row Icon={ClipboardPlus} title="Professional registration" note={data.registration || "No number on file"}/>}</State>
     <Row Icon={LockKeyhole} title="Authenticator" note="Two-factor authentication is enabled."/>
     <Row Icon={ClipboardPlus} title="Application reference" note={user.id}/>
-  </Card>{!user.email_verified && <DoctorEmailVerification change={change}/>}</>;
-  if (!user.verified) return <><PageHead title="Verification pending" description="A reviewer will check your council registration and identity."/>{!user.email_verified && <DoctorEmailVerification change={change}/>}
+  </Card><EmailVerification email={user.email} verified={user.email_verified} onVerified={change}/></>;
+  if (!user.verified) return <><PageHead title="Verification pending" description="A reviewer will check your council registration and identity."/><EmailVerification email={user.email} verified={user.email_verified} onVerified={change}/>
     <Card title="Application reference" note="Share this reference only with WellNexa’s reviewer."><code>{user.id}</code>
       <div className="top-gap"><button className="button secondary" onClick={change}>Refresh status</button></div></Card></>;
   return <>

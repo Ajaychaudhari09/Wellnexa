@@ -3,6 +3,7 @@ import hmac
 import os
 import secrets
 from functools import lru_cache
+from typing import Annotated
 from urllib.parse import urlsplit
 
 import jwt
@@ -10,7 +11,7 @@ import pyotp
 from argon2 import PasswordHasher, Type
 from argon2.exceptions import VerificationError
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
-from pydantic import Field
+from pydantic import StringConstraints
 from fastapi.responses import JSONResponse
 
 from . import email_service, schemas as S
@@ -76,7 +77,8 @@ def create_user(db, *, name, email, password, role, registration=None, verified=
 
 
 class VerifyEmailConfirm(S.Input):
-    token: str = Field(min_length=40, max_length=100)
+    token: Annotated[str, StringConstraints(strip_whitespace=True, min_length=40, max_length=100,
+                                            pattern=r"^[A-Za-z0-9_-]+$")]
 
 
 def public(user):
@@ -333,7 +335,12 @@ def request_email_verification(background_tasks: BackgroundTasks,
     db.execute("DELETE FROM email_verifications WHERE user_id=?", (user["id"],))
     db.execute("INSERT INTO email_verifications VALUES(?,?,?)", (digest(token), user["id"], now() + 1800))
     audit(db, user["id"], "email_verification_requested", "account")
-    text = (f"Open {origin}/#settings and select Security → Enter token.\n\n"
+    destination, instructions = (
+        ("profile", "After signing in, open Professional profile and select Enter token.")
+        if user["role"] == "doctor"
+        else ("settings", "After signing in, open Settings → Security and select Enter token.")
+    )
+    text = (f"Open {origin}/#{destination}. {instructions}\n\n"
             f"Verification token: {token}\n\n"
             "This token is single-use and expires in 30 minutes.")
     background_tasks.add_task(email_service.send_email, user["email"], "Verify your WellNexa email", text)
@@ -344,10 +351,11 @@ def request_email_verification(background_tasks: BackgroundTasks,
 def confirm_email_verification(data: VerifyEmailConfirm, request: Request):
     rate(request, "verify_email_confirm", 20, 3600)
     with connect() as db:
-        row = db.execute("DELETE FROM email_verifications WHERE hash=? AND expires>? RETURNING user_id",
-                         (digest(data.token), now())).fetchone()
+        user = authenticate(request, db)
+        row = db.execute("DELETE FROM email_verifications WHERE hash=? AND user_id=? AND expires>? RETURNING user_id",
+                         (digest(data.token), user["id"], now())).fetchone()
         if not row:
-            raise HTTPException(400, "This verification link is invalid or expired.")
+            raise HTTPException(400, "This verification token is invalid or expired. Check it or request a new one.")
         db.execute("UPDATE users SET email_verified=1 WHERE id=?", (row["user_id"],))
         db.execute("DELETE FROM email_verifications WHERE user_id=?", (row["user_id"],))
         audit(db, row["user_id"], "email_verified", "account")

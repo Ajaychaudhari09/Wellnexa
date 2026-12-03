@@ -173,9 +173,16 @@ app.add_middleware(Security)
 
 @app.exception_handler(RequestValidationError)
 async def validation_errors(request, error):
-    errors = [{"field": ".".join(str(part) for part in issue["loc"][1:]), "message": issue["msg"]}
-              for issue in error.errors()]
-    return JSONResponse({"detail": "Check the highlighted fields and try again.", "fields": errors}, 422)
+    errors = []
+    medicine = request.url.path.startswith("/api/health/medicines")
+    for issue in error.errors():
+        location = issue["loc"][1:]
+        label = ".".join(str(part) for part in location)
+        message = issue["msg"].removeprefix("Value error, ")
+        if medicine and len(location) == 2 and location[0] == "times" and isinstance(location[1], int):
+            label = f"Reminder time {location[1] + 1}"
+        errors.append({"field": label, "message": message})
+    return JSONResponse({"detail": "Check your entries and try again.", "fields": errors}, 422)
 
 
 for router in (auth.router, care.router, health.router, files.router, education.router):

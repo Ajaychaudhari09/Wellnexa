@@ -26,7 +26,7 @@
     "frontend/src/**/*.ts",
     "frontend/src/**/*.tsx",
     "frontend/utils/**/*.ts",
-    "frontend/middleware.ts",
+    "frontend/proxy.ts",
     "frontend/.next/types/**/*.ts"
   ],
   "exclude": ["node_modules", "frontend/src/main.tsx"]

@@ -285,13 +285,21 @@ class _PgConn:
     def __init__(self, conn):
         self._conn = conn
 
+    @staticmethod
+    def _parameters(params):
+        return tuple(int(p) if isinstance(p, bool) else p for p in params)
+
     def execute(self, sql, params=()):
         if isinstance(sql, str):
-            pg_params = tuple(int(p) if isinstance(p, bool) else p for p in params)
-            result = self._conn.exec_driver_sql(_translate_sql(sql), pg_params)
+            result = self._conn.exec_driver_sql(_translate_sql(sql), self._parameters(params))
         else:
             result = self._conn.execute(sql)
         return _PgResult(result)
+
+    def executemany(self, sql, rows):
+        parameters = [self._parameters(row) for row in rows]
+        if parameters:
+            return _PgResult(self._conn.exec_driver_sql(_translate_sql(sql), parameters))
 
 
 @contextmanager

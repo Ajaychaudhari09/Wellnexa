@@ -12,7 +12,7 @@ from .health import get_profile, lab_status, owned, save
 from .store import audit, entries
 
 router = APIRouter(prefix="/api/education", tags=["Education"])
-NOTICE = "AI-generated · Educational information may be incomplete. Consult a qualified clinician for medical decisions."
+NOTICE = "Reviewed-source education may be incomplete. Consult a qualified clinician for medical decisions."
 MODEL = "wellnexa-grounded-extractive-v1"
 CRISIS = re.compile(r"\b(suicid\w*|self[- ]harm|kill myself|end my life|end it all|want to die|hurt myself|take my own life|no reason to live)\b", re.I)
 EMERGENCY = re.compile(r"\b(can'?t breathe|cannot breathe|severe (bleeding|breathlessness|chest pain|allergic reaction)|"

@@ -1,11 +1,33 @@
+import re
 from datetime import date, datetime, time
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, StringConstraints, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, HttpUrl, StringConstraints, model_validator
+from pydantic_core import PydanticCustomError
+
+from .reminder_time import ReminderTime
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=4000)]
-Email = Annotated[str, StringConstraints(strip_whitespace=True, to_lower=True, max_length=254, pattern=r"^[^\s@]+@[^\s@]+\.[^\s@]+$")]
+_EMAIL_EDGE = re.compile(r"^[\s\ufeff]+|[\s\ufeff]+$")
+_EMAIL_ATOM = re.compile(r"[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+")
+_DNS_LABEL = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+
+
+def normalize_email(value):
+    if not isinstance(value, str):
+        return value  # let Pydantic reject a non-string without coercion
+    value = _EMAIL_EDGE.sub("", value)
+    local, separator, domain = value.rpartition("@")
+    labels = domain.split(".")
+    if (not separator or not 0 < len(local) <= 64 or len(value) > 254
+            or not all(_EMAIL_ATOM.fullmatch(atom) for atom in local.split("."))
+            or len(labels) < 2 or not all(_DNS_LABEL.fullmatch(label) for label in labels)):
+        raise PydanticCustomError("email_format", "Enter a valid email address, such as name@example.com.")
+    return value.lower()
+
+
+Email = Annotated[str, BeforeValidator(normalize_email)]
 Password = Annotated[str, StringConstraints(min_length=10, max_length=128)]
 Code = Annotated[str, StringConstraints(pattern=r"^\d{6}$")]
 Category = Literal["profile", "labs", "medicines", "vitals", "fitness", "nutrition"]
@@ -85,7 +107,7 @@ class Medicine(Input):
     frequency: Text
     start: date
     end: date
-    times: list[time] = Field(min_length=1, max_length=12)
+    times: list[ReminderTime] = Field(min_length=1, max_length=12)
     quantity: int | None = Field(None, ge=0, le=100000)
     threshold: int = Field(5, ge=0, le=10000)
     prescription: str | None = Field(None, max_length=32)
@@ -107,7 +129,7 @@ class MedicineUpdate(Input):
     dose: Text | None = None
     frequency: Text | None = None
     end: date | None = None
-    times: list[time] | None = Field(None, min_length=1, max_length=12)
+    times: list[ReminderTime] | None = Field(None, min_length=1, max_length=12)
     threshold: int | None = Field(None, ge=0, le=10000)
     dosage_quantity: float | None = Field(None, gt=0, le=100)
     dosage_unit: Text | None = None

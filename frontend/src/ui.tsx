@@ -12,10 +12,10 @@ export function setAccessToken(token: string | null) {
   accessToken = token;
 }
 
-async function apiResponse(path: string, method: string, data?: unknown, retry = true): Promise<Response> {
+async function apiResponse(path: string, method: string, data?: unknown, retry = true, signal?: AbortSignal): Promise<Response> {
   const reqHeaders: Record<string, string> = { ...headers };
   if (accessToken) reqHeaders['Authorization'] = `Bearer ${accessToken}`;
-  const init: RequestInit = { method, credentials: 'include', headers: reqHeaders };
+  const init: RequestInit = { method, credentials: 'include', headers: reqHeaders, signal };
   if (data instanceof FormData) init.body = data;
   else if (data !== undefined) {
     init.body = JSON.stringify(data);
@@ -34,7 +34,7 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
         })
         .finally(() => { refresh = undefined; });
     }
-    if ((await refresh).ok) return apiResponse(path, method, data, false);
+    if ((await refresh).ok) return apiResponse(path, method, data, false, signal);
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -56,17 +56,30 @@ export async function api(path: string, method = 'GET', data?: unknown): Promise
   return result;
 }
 
+export async function readOriginalDocument(id: string, expected: string, signal?: AbortSignal) {
+  if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(expected)) {
+    throw new Error('This file type cannot be previewed.');
+  }
+  const response = await apiResponse('/health/documents/' + encodeURIComponent(id) + '/download?inline=true', 'GET', undefined, true, signal);
+  if (response.headers.get('content-type')?.split(';')[0] !== expected) {
+    throw new Error('The server did not return the expected document.');
+  }
+  return response.blob();
+}
+
 export async function downloadAccountExport(format: 'json' | 'pdf') {
   const response = await apiResponse('/account/export/' + format, 'GET');
   const expected = format === 'json' ? 'application/json' : 'application/pdf';
   if (!response.headers.get('content-type')?.startsWith(expected)) {
     throw new Error('The server did not return the expected export.');
   }
-  const url = URL.createObjectURL(await response.blob());
+  downloadBlob(await response.blob(), 'wellnexa-health.' + format);
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
   try {
-    const link = Object.assign(document.createElement('a'), {
-      href: url, download: 'wellnexa-health.' + format,
-    });
+    const link = Object.assign(document.createElement('a'), { href: url, download: filename });
     document.body.append(link);
     try { link.click(); } finally { link.remove(); }
   } finally {

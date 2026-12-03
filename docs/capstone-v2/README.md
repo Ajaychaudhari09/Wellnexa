@@ -11,3 +11,5 @@ The 13-slide [PowerPoint review draft](WellNexa_Presentation_2_Review.pptx) uses
 Rehearse the full flow with synthetic data in a tested environment. Grab your own verified sign-in, OCR review, timeline and consent screenshots. The GUI slide is a shot list, not a claim that those screenshots already exist. Preserve the distinction between local synthetic mode and hosted normal mode. If getting production evidence is blocked, label the affected slide and use the local rehearsal rather than presenting the deployment as verified.
 
 No clinical diagnosis, external EHR synchronization, market superiority or default generative RAG is claimed. The original proposal and previous deck remain unchanged.
+
+Follow-up QA uses Next.js 16.5.0 and React 19.3.1. Verify the stack label and replace the GUI shot list with real screenshots from the release candidate before submission. Do not promote this historic review deck to production evidence.

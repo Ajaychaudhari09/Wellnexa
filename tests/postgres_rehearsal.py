@@ -105,6 +105,9 @@ try:
         assert workspace.status_code == 200, workspace.text
         assert any(row["id"] == item.json()["id"] for row in workspace.json()["rows"])
     print("FastAPI + SQLAlchemy PostgreSQL smoke: register, authenticate, persist/reload lab")
+    from postgres_proposal_flows import proposal_flows
+
+    proposal_flows(app)
     now = store.now()
     with engine.begin() as conn:
         event_id = conn.exec_driver_sql(

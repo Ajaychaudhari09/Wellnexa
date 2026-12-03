@@ -25,7 +25,7 @@ with (WITH_OPEN / "reference_ranges.csv").open() as file:
 
 
 def owned(db, owner, ident, kind=None):
-    row = db.execute("SELECT * FROM entries WHERE owner=? AND id=? AND (? IS NULL OR kind=?)",
+    row = db.execute("SELECT * FROM entries WHERE owner=? AND id=? AND (CAST(? AS TEXT) IS NULL OR kind=?)",
                      (owner, ident, kind, kind)).fetchone()
     if not row:
         raise HTTPException(404, "Record unavailable.")
@@ -110,7 +110,9 @@ def preventive(rows, profile, today):
             first = index
             while first > 0 and (values[first] - values[first - 1]) * direction > 0:
                 first -= 1
-            if index - first >= 2 and abs(values[index] - values[first]) / values[first] > .1:
+            baseline = values[first]
+            # Synced fitness readings can be zero; relative change needs a positive baseline.
+            if index - first >= 2 and baseline > 0 and abs(values[index] - baseline) / baseline > .1:
                 flags.append({"name": name, "day": ordered[-1]["day"], "value": values[-1],
                               "reason": "At least three consecutive readings moved in the same direction by more than 10%."})
     if (years(profile.get("birth"), today) or 0) >= 18:
@@ -300,8 +302,12 @@ def medicine(data: S.Medicine, db=Depends(transaction, scope="function"), user=D
 @router.patch("/health/medicines/{ident}")
 def update_medicine(ident: str, data: S.MedicineUpdate, db=Depends(transaction, scope="function"), user=Depends(patient)):
     med = owned(db, user["id"], ident, "medicine")
-    updates = data.model_dump(mode="json", exclude_unset=True)
-    if "times" in updates and data.times is not None:
+    updates = data.model_dump(mode="json", exclude_unset=True, exclude_none=True)
+    if not updates:
+        raise HTTPException(422, "Enter at least one schedule change.")
+    if data.times is not None:
+        if len(set(data.times)) != len(data.times):
+            raise HTTPException(422, "Each reminder needs a different time.")
         updates["times"] = sorted(t.isoformat() for t in data.times)
     new_end = date.fromisoformat(updates["end"]) if "end" in updates else date.fromisoformat(med["end"])
     start_date = date.fromisoformat(med["start"])

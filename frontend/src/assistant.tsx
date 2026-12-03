@@ -96,7 +96,7 @@ export function Assistant({ version, change }: any) {
       </div>
       {(head === 'crisis' || head === 'emergency') && <Emergency crisis={head === 'crisis'} />}
       <div className="grid dashboard-grid">
-        <Card title="Ask Nexa" note="Responses are AI-generated and grounded in approved public health summaries.">
+        <Card title="Ask Nexa" note="Nexa answers from reviewed public health summaries and can include records you authorize.">
           <form className="form assistant-form" onSubmit={e => { e.preventDefault(); send(question); }}>
             <label className="field">
               <span>Your question</span>
@@ -115,7 +115,7 @@ export function Assistant({ version, change }: any) {
                 <div className="answer">
                   <span className="ai-badge">
                     <Sparkles size={14} />
-                    {item.provider_mode === 'ollama_ranked' ? 'Local model-ranked summary' : item.provider_mode === 'safety_refusal' ? 'Safety guidance' : item.provider_mode === 'unavailable_fallback' ? 'No approved source match' : 'Hybrid RAG grounded summary'}
+                    {item.provider_mode === 'ollama_ranked' ? 'Local model-ranked summary' : item.provider_mode === 'safety_refusal' ? 'Safety guidance' : item.provider_mode === 'unavailable_fallback' ? 'No approved source match' : 'Reviewed-source answer'}
                     {item.intent?.intent ? ` · Intent: ${item.intent.intent}` : ''}
                   </span>
                   <p>{item.answer}</p>
@@ -146,9 +146,9 @@ export function Assistant({ version, change }: any) {
             </div>
           </Card>
           {mlStatus.data && (
-            <Card title="ML & RAG transparency" note="Active lightweight intent model evaluation.">
+            <Card title="ML & RAG transparency" note="Intent-routing check on synthetic examples, not clinical accuracy.">
               <p className="muted"><Cpu size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />{mlStatus.data.model_name} ({mlStatus.data.model_version})</p>
-              <p className="muted">Held-out accuracy: {Math.round((mlStatus.data.held_out_accuracy || 0) * 100)}% · Macro F1: {mlStatus.data.held_out_macro_f1}</p>
+              <p className="muted">Synthetic holdout (n={mlStatus.data.held_out_samples}): {Math.round((mlStatus.data.held_out_accuracy || 0) * 100)}% routing accuracy</p>
             </Card>
           )}
         </div>

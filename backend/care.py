@@ -193,7 +193,7 @@ def access(db=Depends(transaction, scope="function"), user=Depends(patient)):
 
 def active(db, ident, patient_id=None):
     rows = db.execute("""SELECT g.*,u.name FROM grants g JOIN users u ON g.patient=u.id
-                         WHERE g.doctor=? AND g.revoked=0 AND g.expires>? AND (? IS NULL OR g.patient=?)
+                         WHERE g.doctor=? AND g.revoked=0 AND g.expires>? AND (CAST(? AS TEXT) IS NULL OR g.patient=?)
                          ORDER BY u.name,g.category""", (ident, now(), patient_id, patient_id)).fetchall()
     return [row for row in rows if sharing_allowed(db, row["patient"])]
 

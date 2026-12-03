@@ -3,6 +3,72 @@ import React, { useEffect, useState } from 'react';
 import { ArrowLeft, ClipboardList, Download, HeartPulse, LockKeyhole, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Alert, api, Brand, Card, DialogForm, downloadAccountExport, Field, Form, list, Modal, number, PageHead, Row, State, title, useLoad } from './ui';
 
+function trimInput(event: React.FormEvent<HTMLInputElement>) {
+  const field = event.currentTarget;
+  field.setCustomValidity('');
+  const value = field.value.trim();
+  if (field.value !== value) field.value = value;
+}
+
+function EmailField({ defaultValue, signIn = false }: {defaultValue?: string; signIn?: boolean}) {
+  // Native email validation runs before submit. Trim pasted Unicode padding on input,
+  // without changing the typed address or removing whitespace from its middle.
+  return <Field label="Email address" name="email" type="email" defaultValue={defaultValue}
+    autoComplete={signIn ? 'username' : 'email'} autoCapitalize="none" autoCorrect="off" spellCheck={false}
+    maxLength={320} required onInput={trimInput}
+    onInvalid={(event: React.FormEvent<HTMLInputElement>) => {
+      const field = event.currentTarget;
+      field.setCustomValidity(field.validity.valueMissing
+        ? 'Enter your email address.' : 'Enter an email address such as name@example.com.');
+    }}/>;
+}
+
+export function EmailVerification({ email, verified, onVerified }: {
+  email: string; verified: boolean; onVerified: () => void | Promise<void>;
+}) {
+  const [dialog, setDialog] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState({text: '', error: false});
+  async function requestVerification() {
+    if (busy) return;
+    setBusy(true);
+    setStatus({text: '', error: false});
+    try {
+      await api('/auth/me'); // allows an expired access token to refresh for this signed-in session
+      const response = await api('/auth/verify-email/request', 'POST');
+      if (response.already_verified) {
+        await onVerified();
+        setStatus({text: 'Email verified.', error: false});
+      } else {
+        setStatus({text: 'Verification requested. Check your inbox or spam folder, then choose Enter token.', error: false});
+      }
+    } catch (e) { setStatus({text: (e as Error).message, error: true}); }
+    finally { setBusy(false); }
+  }
+  return <Card title="Email verification">
+    <Row Icon={ShieldCheck} title={verified ? 'Email verified' : 'Email not verified'} note={email}>
+      {!verified && <>
+        <button type="button" className="button secondary small" disabled={busy} onClick={requestVerification}>
+          {busy ? 'Requesting…' : 'Send verification email'}
+        </button>
+        <button type="button" className="button primary small" onClick={() => setDialog(true)}>Enter token</button>
+      </>}
+    </Row>
+    {status.text && <Alert danger={status.error}>{status.text}</Alert>}
+    {dialog && <DialogForm title="Verify email" close={() => setDialog(false)} label="Confirm email"
+      onSave={async (v: any) => {
+        await api('/auth/me');
+        await api('/auth/verify-email/confirm', 'POST', {token: v.token.trim()});
+        await onVerified();
+        setStatus({text: 'Email verified.', error: false});
+      }}>
+      <Field label="Verification token" name="token" required minLength={40} maxLength={120}
+        autoCapitalize="none" autoCorrect="off" spellCheck={false} onInput={trimInput}
+        hint="Copy just the verification token from your email."/>
+    </DialogForm>}
+  </Card>;
+}
+
 export function Auth({ setUser, demo, source, mode: initial }: any) {
   const [mode, setMode] = useState(initial || 'login');
   const [role, setRole] = useState('patient');
@@ -27,15 +93,16 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
     if (window.location.hash.startsWith('#reset=')) history.replaceState(null, '', window.location.pathname);
   }
   async function submit(v: any) {
+    const email = String(v.email ?? resetEmail).trim();
     if (view === 'forgot') {
-      const result = await api('/auth/forgot-password', 'POST', { email: v.email });
-      setResetEmail(v.email);
+      const result = await api('/auth/forgot-password', 'POST', { email });
+      setResetEmail(email);
       setMessage(result.message);
       setMode('verify_otp');
       return;
     }
     if (view === 'verify_otp') {
-      const result = await api('/auth/verify-otp', 'POST', { email: resetEmail || v.email, otp: v.otp });
+      const result = await api('/auth/verify-otp', 'POST', { email, otp: v.otp.trim() });
       setOtpResetToken(result.reset_token);
       setMessage('Code verified. Choose a new password.');
       setMode('reset');
@@ -54,11 +121,11 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
     if (view === 'register') {
       const {council, registration, ...account} = v;
       setUser(await api('/auth/register', 'POST', {
-        ...account, role, registration: role === 'doctor' ? council.trim() + ' · ' + registration.trim() : null,
+        ...account, email, role, registration: role === 'doctor' ? council.trim() + ' · ' + registration.trim() : null,
       }));
       return;
     }
-    try { setUser(await api('/auth/login', 'POST', v)); }
+    try { setUser(await api('/auth/login', 'POST', {...v, email})); }
     catch (e: any) { if (e.mfa) setNeedsCode(true); throw e; }
   }
   async function demoLogin(r: string) {
@@ -78,10 +145,14 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
         {view === 'register' && <><div className="role-select" aria-label="Account role">{[['patient','Patient',UserRound],['doctor','Doctor',Stethoscope]].map(([key,text,Icon]: any) => <button type="button" key={key}
           className={key===role ? 'chosen' : ''} aria-pressed={key===role} onClick={() => setRole(key)}><Icon size={19}/>{text}</button>)}</div>
           <Field label="Full name" name="name" autoComplete="name" maxLength={200} required/></>}
-        {view !== 'reset' && view !== 'verify_otp' && <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={254} required/>}
+        {view !== 'reset' && view !== 'verify_otp' && <EmailField signIn={view === 'login'}
+          defaultValue={view === 'forgot' ? resetEmail : undefined}/>}
         {view === 'verify_otp' && <>
-          {!resetEmail && <Field label="Email address" name="email" type="email" autoComplete="email" maxLength={254} required/>}
-          <Field label="6-digit verification code" name="otp" autoComplete="one-time-code" pattern="[0-9]{6}" inputMode="numeric" maxLength={6} required/>
+          {resetEmail ? <p className="muted">Address entered: {resetEmail}.{' '}
+            <button type="button" className="text-button" onClick={() => go('forgot')}>Change address or request another code</button>
+          </p> : <EmailField/>}
+          <Field label="6-digit verification code" name="otp" autoComplete="one-time-code"
+            pattern="[0-9]{6}" inputMode="numeric" maxLength={12} onInput={trimInput} required/>
         </>}
         {view !== 'forgot' && view !== 'verify_otp' && <Field label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
           autoComplete={view==='login'?'current-password':'new-password'} required hint={view==='register'?'At least 10 characters. Choose a unique password.':undefined}/>}
@@ -89,7 +160,8 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
           <Field label="Issuing State Medical Council" name="council" required maxLength={120}/>
           <Field label="Professional registration number" name="registration" required maxLength={75}/>
         </>}
-        {needsCode && view==='login' && <Field label="Authenticator code" name="code" autoComplete="one-time-code" pattern="[0-9]{6}" inputMode="numeric" required/>}
+        {needsCode && view==='login' && <Field label="Authenticator code" name="code" autoComplete="one-time-code"
+          pattern="[0-9]{6}" inputMode="numeric" maxLength={12} onInput={trimInput} required/>}
         {view === 'login' && <button type="button" className="text-button" onClick={() => go('forgot')}>Forgot password?</button>}
       </Form>
       {view === 'login' ? <p className="auth-switch">New to WellNexa? <button className="text-button" onClick={() => go('register')}>Create an account</button></p> :
@@ -136,7 +208,6 @@ export function Mfa({ setUser, close }: any) {
 export function PatientSettings({ info, user, setUser, change, signedOut }: any) {
   const [tab, setTab] = useState('profile');
   const [modal, setModal] = useState('');
-  const [verifyMsg, setVerifyMsg] = useState('');
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState('');
   const [sessionsVersion, setSessionsVersion] = useState(0);
@@ -173,18 +244,8 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
       <Row title="Schedule time zone" note={p.timezone || 'Asia/Kolkata'}/>
     </Card></div>}
     {tab === 'security' && <div className="grid columns">
-      <Card title="Email verification">
-        <Row Icon={ShieldCheck} title={user.email_verified ? 'Email verified' : 'Email not verified'} note={user.email}>
-          {!user.email_verified && <>
-            <button className="button secondary small" onClick={async () => {
-              await api('/auth/verify-email/request', 'POST', {});
-              setVerifyMsg('Check your inbox for the verification token, then choose Enter token to confirm.');
-            }}>Send verification email</button>
-            <button className="button primary small" onClick={() => setModal('verify-email')}>Enter token</button>
-          </>}
-        </Row>
-        {verifyMsg && <Alert>{verifyMsg}</Alert>}
-      </Card>
+      <EmailVerification email={user.email} verified={user.email_verified}
+        onVerified={async () => setUser(await api('/auth/me'))}/>
       <Card title="Two-factor authentication">
         <Row Icon={ShieldCheck} title={user.mfa ? 'Authenticator enabled' : 'Add an authenticator'} note="Use a time-based code in addition to your password.">
           {!user.mfa && <button className="button primary small" onClick={() => setModal('mfa')}>Set up authenticator</button>}</Row>
@@ -246,14 +307,6 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
       <Field label="Schedule time zone" name="timezone" required defaultValue={p.timezone || deviceTz || 'Asia/Kolkata'} hint="An IANA time zone, such as Asia/Kolkata."/>
     </DialogForm>}
     {modal === 'mfa' && <Modal title="Set up an authenticator" close={close}><Mfa setUser={setUser} close={close}/></Modal>}
-    {modal === 'verify-email' && <DialogForm title="Verify email" close={close} label="Confirm email"
-      onSave={async (v: any) => {
-        await api('/auth/verify-email/confirm', 'POST', {token: v.token});
-        setUser((u: any) => ({...u, email_verified: true}));
-        setVerifyMsg('Email verified.');
-      }}>
-      <Field label="Verification token" name="token" required minLength={40} maxLength={100}/>
-    </DialogForm>}
     {modal === 'delete' && <DialogForm title="Permanently delete account?" close={close} label="Delete my account"
       onSave={(v: any) => api('/account','DELETE',v)} onDone={signedOut}>
       <Field label="Type DELETE MY ACCOUNT" name="confirmation" required pattern="DELETE MY ACCOUNT"/>
