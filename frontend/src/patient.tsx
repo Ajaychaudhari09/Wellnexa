@@ -20,14 +20,22 @@ export const labels = (days: string[], long = false) => days.map(d => new Date(d
 
 function DoseRow({ item, d, run }: any) {
   const path = '/health/medicines/' + item.medicine + '/dose';
-  const set = (status: string) => run(path, 'POST', {day:d, time:item.time, status}, 'Dose updated');
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  async function set(status: string) {
+    if (sending.current || item.recordable === false) return;
+    sending.current = true; setBusy(true);
+    try { await run(path, 'POST', {day:d, time:item.time, status}, 'Dose updated'); }
+    finally { sending.current = false; setBusy(false); }
+  }
   return <div className="dose-row"><div className={'dose-icon ' + (item.status === 'taken' ? 'complete' : '')}>{item.status === 'taken' ? <Check size={18}/> : <PillIcon size={18}/>}</div>
     <div className="row-label"><strong>{item.name}</strong><small>{item.time.slice(0,5)} · {item.dose}</small></div>
     <div className="dose-actions">
-      {item.status !== 'taken' && <button className="button small secondary" onClick={() => set('taken')}>Mark taken</button>}
+      {item.recordable === false ? <Pill value="Upcoming"/> : <>
+      {item.status !== 'taken' && <button className="button small secondary" disabled={busy} onClick={() => void set('taken')}>Mark taken</button>}
       <details className="dose-menu"><summary aria-label={'Dose options for ' + item.name}>•••</summary><div>
-        {['taken','skipped','missed'].map(s => <button type="button" key={s} onClick={e => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; set(s); }}>{title(s)}</button>)}
-      </div></details>{item.status && <Pill value={item.status}/>}
+        {['taken','skipped','missed'].map(s => <button type="button" key={s} disabled={busy} onClick={e => { (e.currentTarget.closest('details') as HTMLDetailsElement).open = false; void set(s); }}>{title(s)}</button>)}
+      </div></details>{item.status && <Pill value={item.status}/>}</>}
     </div>
   </div>;
 }

@@ -214,6 +214,11 @@ def test_future_dose_and_measurement_guards(patient_client):
     })
     assert med_res.status_code == 201, med_res.text
     med_id = med_res.json()["id"]
+    doses = {row["time"][:5]: row for row in patient_client.get("/api/health/workspace").json()["doses"]
+             if row["medicine"] == med_id}
+    assert doses[past_t.strftime("%H:%M")]["recordable"]
+    if future_t > local_now.time():
+        assert not doses[future_t.strftime("%H:%M")]["recordable"]
 
     # Historical dose (yesterday) is valid
     assert patient_client.post(f"/api/health/medicines/{med_id}/dose", json={

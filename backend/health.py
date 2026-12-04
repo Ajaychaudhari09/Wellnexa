@@ -9,7 +9,7 @@ from . import nlp, schemas as S, storage
 from .auth import transaction
 from .care import appointments, patient, timestamp
 from .fitness_sync import HISTORY_KIND, fingerprint, history_id, remember_key
-from .fitness_trends import trend_summary
+from .fitness_trends import daily_fitness_rows, trend_summary
 from .store import ROOT, audit, entries, now, put, uid, unpack
 
 router = APIRouter(prefix="/api", tags=["Patient health"])
@@ -78,9 +78,11 @@ def indicators(profile):
     bmi = round(weight / (height / 100) ** 2, 1) if age is not None and age >= 18 and weight and height else None
     band = None if bmi is None else "Underweight" if bmi < 18.5 else "Normal range" if bmi < 25 else "Overweight" if bmi < 30 else "Obesity range"
     estimate = None
-    if bmi and profile["sex"] in ("male", "female"):
+    activity_factors = {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725}
+    activity_factor = activity_factors.get(profile.get("activity"))
+    if bmi and profile.get("sex") in ("male", "female") and activity_factor is not None:
         base = 10 * weight + 6.25 * height - 5 * age + (5 if profile["sex"] == "male" else -161)
-        estimate = round(base * {"sedentary": 1.2, "light": 1.375, "moderate": 1.55, "active": 1.725}[profile["activity"]])
+        estimate = round(base * activity_factor)
         if not 800 <= estimate <= 8000:
             estimate = None
     required_fields = ("birth", "sex", "height", "weight", "activity", "diet")
@@ -95,7 +97,7 @@ def indicators(profile):
 
 def preventive(rows, profile, today):
     flags, grouped = [], defaultdict(list)
-    for item in rows:
+    for item in daily_fitness_rows(rows):
         if item["kind"] == "lab" and item["range_status"] in ("Above range", "Below range"):
             flags.append({"name": item["name"], "day": item["day"], "value": f'{item["value"]} {item["unit"]}',
                           "reason": f'{item["range_status"]} ({item["range_low"]}–{item["range_high"]}).'})
@@ -196,8 +198,11 @@ def schedule(db, user, rows, visits, profile):
         state = states.get(item["id"], {})
         if state.get("dismissed"):
             continue
-        at = state.get("snoozed_until") or item["when"]
-        output.append({**item, "when": at, "due": at <= stamp, "snoozed": bool(state.get("snoozed_until"))})
+        snoozed_until = state.get("snoozed_until")
+        at = snoozed_until or item["when"]
+        output.append({**item, "when": at, "due": at <= stamp,
+                       "snoozed": bool(snoozed_until and at > stamp),
+                       "can_snooze": not snoozed_until and at <= stamp})
     return sorted(output, key=lambda item: item["when"])
 
 
@@ -212,18 +217,26 @@ def workspace(db=Depends(transaction, scope="function"), user=Depends(patient)):
             row.update(lab_status(row, profile))
         if row["kind"] == "medicine":
             row["allergy"] = allergies_match(row["name"], profile.get("allergies", []))
+    tz = zone(profile)
+    current_time = datetime.now(tz)
+    doses = sorted(current_doses(rows, day, tz), key=lambda d: d["time"])
+    for dose in doses:
+        at = datetime.combine(day, time.fromisoformat(dose["time"]), tz)
+        dose["recordable"] = at <= current_time
+    nutrition = food_total(rows, day.isoformat())
+    profile_indicators = indicators(profile)
     audit(db, user["id"], "viewed", "patient_workspace")
     return {"profile": profile, "today": day.isoformat(), "appointments": visits,
             "rows": [row for row in rows if row["kind"] not in ("reminder_state", "profile", "dose")],
-            "doses": sorted(current_doses(rows, day, zone(profile)), key=lambda d: d["time"]),
-            "adherence": {days: adherence(rows, day, days, zone(profile)) for days in (7, 30)},
+            "doses": doses,
+            "adherence": {days: adherence(rows, day, days, tz) for days in (7, 30)},
             "reminders": schedule(db, user, rows, visits, profile),
-            "indicators": indicators(profile), "preventive": preventive(rows, profile, day),
-            "nutrition": food_total(rows, day.isoformat()),
+            "indicators": profile_indicators, "preventive": preventive(rows, profile, day),
+            "nutrition": nutrition,
             "energy_balance": {
-                "food_calories_consumed": food_total(rows, day.isoformat())["kcal"],
-                "estimated_bmr": indicators(profile)["estimated_bmr"],
-                "estimated_tdee": indicators(profile)["estimated_tdee"],
+                "food_calories_consumed": nutrition["kcal"],
+                "estimated_bmr": profile_indicators["estimated_bmr"],
+                "estimated_tdee": profile_indicators["estimated_tdee"],
                 "active_calories_estimated": next((r["value"] for r in rows if r["kind"] == "fitness" and r.get("metric") == "active_calories" and r.get("day") == day.isoformat()), None),
                 "note": "Estimates only; active calories are shown separately from TDEE to avoid double-counting.",
             }}
@@ -522,7 +535,7 @@ def reminder_action(ident: str, data: S.ReminderAction, db=Depends(transaction, 
     current = next((item for item in schedule(db, user, rows, appointments(db, user), get_profile(db, user["id"])) if item["id"] == ident), None)
     if not current:
         raise HTTPException(404, "Reminder unavailable.")
-    if data.action == "snooze" and (current["snoozed"] or not current["due"]):
+    if data.action == "snooze" and not current["can_snooze"]:
         raise HTTPException(409, "A due reminder can be snoozed once.")
     prior = next((item for item in rows if item["kind"] == "reminder_state" and item["source"] == ident), None)
     return save(db, user, "reminder_state", {"source": ident, "dismissed": data.action == "dismiss",
@@ -556,6 +569,8 @@ def delete_record(ident: str, db=Depends(transaction, scope="function"), user=De
 @router.post("/health/devices", status_code=201)
 def register_device(data: S.DeviceRegister, db=Depends(transaction, scope="function"), user=Depends(patient)):
     existing = next((d for d in entries(db, user["id"], ["device"]) if d.get("device_id") == data.device_id), None)
+    if existing and existing.get("revoked"):
+        raise HTTPException(409, "This device was revoked. Pair it as a new device to sync again.")
     payload_data = {**data.model_dump(mode="json"), "revoked": False, "last_sync": existing.get("last_sync") if existing else None}
     res = save(db, user, "device", payload_data, existing and existing["id"])
     return {**res, **payload_data}
@@ -654,11 +669,24 @@ def analytics_trends(db=Depends(transaction, scope="function"), user=Depends(pat
 def wellness_summary(db=Depends(transaction, scope="function"), user=Depends(patient)):
     moods = entries(db, user["id"], ["mood"])
     today = local_day(get_profile(db, user["id"]))
-    cutoff = (today - timedelta(days=6)).isoformat()
-    recent = [m for m in moods if m.get("day", "") >= cutoff]
-    if not recent:
-        return {"days_logged": 0, "avg_mood": None, "avg_stress": None, "pattern": "Log at least 3 check-ins to see weekly mood patterns."}
-    avg_mood = round(sum(m["mood"] for m in recent) / len(recent), 2)
-    avg_stress = round(sum(m["stress"] for m in recent) / len(recent), 2)
-    pattern = "Steady calm week" if avg_mood >= 3.8 and avg_stress <= 2.5 else "Elevated stress noted — consider paced breathing or a short walk" if avg_stress >= 3.5 else "Balanced mood pattern across recent check-ins"
-    return {"days_logged": len(recent), "avg_mood": avg_mood, "avg_stress": avg_stress, "pattern": pattern}
+    cutoff, end = (today - timedelta(days=6)).isoformat(), today.isoformat()
+    days = defaultdict(list)
+    for item in moods:
+        if cutoff <= item.get("day", "") <= end:
+            days[item["day"]].append(item)
+    count = len(days)
+    if not count:
+        return {"days_logged": 0, "avg_mood": None, "avg_stress": None,
+                "pattern": "Log check-ins on at least 3 different days to see a weekly pattern."}
+    def average(key):
+        return round(sum(sum(item[key] for item in rows) / len(rows) for rows in days.values()) / count, 2)
+    avg_mood, avg_stress = average("mood"), average("stress")
+    if count < 3:
+        pattern = "Log check-ins on at least 3 different days to see a weekly pattern."
+    elif avg_mood >= 3.8 and avg_stress <= 2.5:
+        pattern = "Your logged days averaged steady mood and lower stress."
+    elif avg_stress >= 3.5:
+        pattern = "Your logged days had higher average stress."
+    else:
+        pattern = "The average reflects your recent logged days."
+    return {"days_logged": count, "avg_mood": avg_mood, "avg_stress": avg_stress, "pattern": pattern}

@@ -186,16 +186,19 @@ export function Modal({ title: text, close, children }: any) {
 export function Form({ onSave, children, label = 'Save changes', className = '', onDone }: any) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const submitting = useRef(false);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting.current) return;
     const form = new FormData(event.currentTarget);
+    submitting.current = true;
     setBusy(true);
     setError('');
     try {
       await onSave(Object.fromEntries(form), form);
       onDone?.();
     } catch (err) { setError((err as Error).message); }
-    finally { setBusy(false); }
+    finally { submitting.current = false; setBusy(false); }
   }
   return <form onSubmit={submit} className={'form ' + className}>
     {children}
