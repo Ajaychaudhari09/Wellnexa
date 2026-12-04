@@ -23,7 +23,7 @@ ACCOUNT_ID = re.compile(r"[0-9a-f]{32}")
 
 def enabled():
     return (bool(ACCOUNT_ID.fullmatch(os.getenv("WELLNEXA_GEMINI_PILOT_USER_ID", "")))
-            and os.getenv("WELLNEXA_GEMINI_ENABLED") == "1"
+            and os.getenv("WELLNEXA_GEMINI_PILOT_ENABLED") == "1"
             and os.getenv("WELLNEXA_GEMINI_ADULT_DEPLOYMENT") == "1"
             and bool(os.getenv("GEMINI_API_KEY", "").strip()))
 

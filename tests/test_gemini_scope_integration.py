@@ -44,7 +44,7 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
     from backend.main import app
     from backend.store import connect
 
-    monkeypatch.setenv("WELLNEXA_GEMINI_ENABLED", "1")
+    monkeypatch.setenv("WELLNEXA_GEMINI_PILOT_ENABLED", "1")
     monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_DEPLOYMENT", "1")
     monkeypatch.setenv("GEMINI_API_KEY", "fixture-key-only")
     sent = []
@@ -128,7 +128,7 @@ def test_modified_approved_source_never_reaches_gemini(monkeypatch):
     from backend import gemini_provider, evidence
     from test_nexa_grounding import STARTER_CATALOG
 
-    monkeypatch.setenv("WELLNEXA_GEMINI_ENABLED", "1")
+    monkeypatch.setenv("WELLNEXA_GEMINI_PILOT_ENABLED", "1")
     monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_DEPLOYMENT", "1")
     monkeypatch.setenv("GEMINI_API_KEY", "fixture-key-only")
     original = next(doc for doc in STARTER_CATALOG if doc["title"] == "About sleep")

@@ -25,7 +25,7 @@ PILOT = {"id": "a" * 32, "role": "patient", "email_verified": True}
 @pytest.fixture
 def enabled(monkeypatch):
     monkeypatch.setenv("WELLNEXA_GEMINI_PILOT_USER_ID", PILOT["id"])
-    monkeypatch.setenv("WELLNEXA_GEMINI_ENABLED", "1")
+    monkeypatch.setenv("WELLNEXA_GEMINI_PILOT_ENABLED", "1")
     monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_DEPLOYMENT", "1")
     monkeypatch.setenv("GEMINI_API_KEY", "synthetic-do-not-send")
 
@@ -123,4 +123,10 @@ def test_missing_or_invalid_single_pilot_id_keeps_gemini_off(enabled, monkeypatc
     else:
         monkeypatch.setenv("WELLNEXA_GEMINI_PILOT_USER_ID", config)
     assert not gemini.enabled()
+    assert not gemini.allowed_for(PILOT)
+
+
+def test_old_public_flag_cannot_enable_new_pilot(enabled, monkeypatch):
+    monkeypatch.delenv("WELLNEXA_GEMINI_PILOT_ENABLED")
+    monkeypatch.setenv("WELLNEXA_GEMINI_ENABLED", "1")
     assert not gemini.allowed_for(PILOT)
