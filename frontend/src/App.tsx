@@ -1,13 +1,15 @@
 'use client';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Activity, Bell, CalendarDays, ChevronDown, CircleHelp, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
 import { AdminPortal, DoctorPortal, PatientCare } from './care';
 import { Dashboard, Medicines, Records } from './patient';
 import { Fitness, Nutrition, Preventive, Wellness } from './wellness';
 import { Auth, Mfa, PatientSettings } from './account';
-import { Assistant } from './assistant';
+import { NexaLauncher } from './nexa-launcher';
 import { Feedback } from './feedback';
 import { Alert, api, Brand, Card, Toast } from './ui';
+
+const Assistant = lazy(() => import('./assistant').then(module => ({ default: module.Assistant })));
 
 const hosted = process.env.NEXT_PUBLIC_WELLNEXA_HOSTED === '1';
 
@@ -170,9 +172,9 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         </div>
       </header>
       <main className="main-content" id="main-content" tabIndex={-1}>
-        {error && <Alert danger>{error} <button className="text-button" onClick={change}>Try again</button></Alert>}
-        {role === 'patient' && (!info ? <div className="loading" role="status">Loading your health workspace…</div> :
-          <PatientPage key={activePage + (activePage==='care' ? careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/>)}
+        {error && <Alert danger>{error} <button className="text-button" onClick={() => {setError('');change();}}>Try again</button></Alert>}
+        {role === 'patient' && (!info && activePage !== 'assistant' ? (!error && <div className="loading" role="status">Loading your health workspace…</div>) :
+          <Suspense fallback={<div className="loading" role="status">Opening Nexa assistant…</div>}><PatientPage key={activePage + (activePage==='care' ? careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
         {role === 'doctor' && <DoctorPortal page={activePage} {...common} change={refreshDoctor}/>}
         {role === 'admin' && <AdminPortal page={activePage} {...common}/>}
         <footer className="footer">WellNexa supports health management and education. For medical decisions, consult a qualified professional. Emergency: <a href="tel:112">112 (India)</a>.</footer>
@@ -180,6 +182,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     </div>
     <nav className="bottom-nav" aria-label="Mobile navigation">{mobileLinks.map(([key,label,Icon]: any) => <button key={key} className={activePage===key?'selected':''} aria-current={activePage===key?'page':undefined} onClick={() => go(key)}><Icon size={18}/><span>{label}</span></button>)}
       <button onClick={() => setMenu(!menu)} aria-expanded={menu}><Menu size={19}/><span>More</span></button></nav>
+    {role === 'patient' && activePage !== 'assistant' && <NexaLauncher key={user.id} openFull={() => go('assistant')}/>}
     <Toast value={notice} clear={clearNotice}/>
   </div>;
 }

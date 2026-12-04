@@ -1,0 +1,54 @@
+.nexa-launcher {
+  position: fixed;
+  z-index: 8;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(20px, calc(12px + env(safe-area-inset-bottom)));
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid #c9b9e9;
+  border-radius: 999px;
+  min-height: 52px;
+  padding: 4px 14px 4px 5px;
+  background: #fbf8ff;
+  color: #40266d;
+  box-shadow: 0 5px 22px #40266d30;
+  font-size: .85rem;
+  font-weight: 750;
+}
+.nexa-launcher svg, .nexa-header svg { flex: none; }
+.nexa-launcher:hover { background: #efe6ff; }
+.layout:has(.nexa-launcher) .toast { bottom: max(84px, calc(76px + env(safe-area-inset-bottom))); }
+.layout:has(.nexa-launcher) .footer { padding-right: 122px; }
+.nexa-dialog {
+  position: fixed;
+  inset: auto max(20px, env(safe-area-inset-right)) max(20px, calc(12px + env(safe-area-inset-bottom))) auto;
+  width: min(408px, calc(100vw - 40px));
+  max-height: calc(100dvh - 40px);
+  margin: 0;
+  padding: 0;
+  border: 1px solid #c9b9e9;
+  border-radius: 20px;
+  background: white;
+  color: var(--ink);
+  box-shadow: 0 14px 48px #35234e45;
+}
+.nexa-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.nexa-dialog::backdrop { background: #21143644; }
+.nexa-header { display: flex; align-items: center; gap: 10px; padding: 12px 15px; background: #f5efff; }
+.nexa-header h2 { font-size: 1.1rem; }
+.nexa-header p, .nexa-intro { color: #534666; line-height: 1.45; font-size: .84rem; }
+.nexa-header > div { flex: 1; }
+.nexa-close { width: 44px; height: 44px; }
+.nexa-body { overflow: auto; overscroll-behavior: contain; min-height: 0; display: grid; gap: 12px; padding: 15px; }
+.nexa-body textarea { resize: vertical; }
+.nexa-results { overflow-wrap: anywhere; min-width: 0; display: grid; gap: 10px; }
+.nexa-results:empty { display: none; }
+.nexa-footer { border-top: 1px solid #e7dff1; padding: 5px 15px; }
+.nexa-footer .text-button { display: inline-flex; align-items: center; gap: 5px; min-height: 44px; }
+@media (max-width: 680px) {
+  .nexa-launcher { right: max(10px, env(safe-area-inset-right)); bottom: calc(58px + env(safe-area-inset-bottom)); }
+  .layout:has(.nexa-launcher) .toast { bottom: calc(118px + env(safe-area-inset-bottom)); }
+  .layout:has(.nexa-launcher) .footer { padding-right: 0; padding-bottom: 62px; }
+  .nexa-dialog { inset: auto max(8px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) auto; width: min(408px, calc(100vw - 16px)); max-height: calc(100dvh - 16px - env(safe-area-inset-bottom)); }
+}
