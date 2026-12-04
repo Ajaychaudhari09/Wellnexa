@@ -1,6 +1,8 @@
+# The public frontend uses the existing `wellnexa` service, not `wellnexa-api`.
+# Do not resync a Blueprint that owns the duplicate to rename it; check existing ownership first.
 services:
   - type: web
-    name: wellnexa-api
+    name: wellnexa
     runtime: docker
     dockerfilePath: ./Dockerfile
     plan: free

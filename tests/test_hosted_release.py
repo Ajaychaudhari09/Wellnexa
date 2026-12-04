@@ -17,6 +17,8 @@ def app_import(tmp_path, setup=None, code="import backend.main"):
         "WELLNEXA_PUBLIC_URL": "https://api.example.test",
         "FRONTEND_URL": "https://app.example.test",
         "DATABASE_URL": "postgresql://test:test@db.example.test/test?sslmode=verify-full",
+        "SUPABASE_DB_URL": "",
+        "POSTGRES_URL": "",
         "SUPABASE_URL": "https://storage.example.test",
         "SUPABASE_SERVICE_ROLE_KEY": "synthetic-not-a-real-key",
         "EMAIL_PROVIDER": "resend",
@@ -78,4 +80,47 @@ client = TestClient(app, base_url="http://render-internal-probe")
 assert client.get("/health").status_code == 200
 assert client.get("/api/status").status_code == 400
 """)
+    assert result.returncode == 0, result.stderr
+
+
+
+PROJECT = "wellnexafixtureabcde"
+OTHER_PROJECT = "differentfixtureabcd"
+STORAGE = f"https://{PROJECT}.supabase.co"
+DIRECT = f"postgresql://wellnexa:fixture-password@db.{PROJECT}.supabase.co:5432/postgres?sslmode=verify-full"
+
+
+@pytest.mark.parametrize("key", ["DATABASE_URL", "SUPABASE_DB_URL", "POSTGRES_URL"])
+def test_render_reads_existing_postgres_settings_without_leaking_values(tmp_path, key):
+    result = app_import(
+        tmp_path, {"DATABASE_URL": "", "SUPABASE_URL": STORAGE, key: DIRECT},
+        code=f"from backend.store import DATABASE_ENV_NAME; assert DATABASE_ENV_NAME == {key!r}",
+    )
+    assert result.returncode == 0, result.stderr
+    assert "fixture-password" not in result.stdout + result.stderr
+
+
+def test_render_refuses_conflict_instead_of_switching_database(tmp_path):
+    result = app_import(tmp_path, {"DATABASE_URL": DIRECT, "POSTGRES_URL": DIRECT.replace(PROJECT, OTHER_PROJECT)})
+    assert result.returncode != 0
+    assert "Conflicting database environment settings" in result.stderr
+    assert "fixture-password" not in result.stderr
+
+
+@pytest.mark.parametrize("url, error", [
+    (DIRECT.replace(PROJECT, OTHER_PROJECT), "do not identify the same Supabase project"),
+    (DIRECT + "&hostaddr=127.0.0.1", "cannot override its network endpoint"),
+    (f"postgresql://runtime.{OTHER_PROJECT}:fixture-password@aws-0-example.pooler.supabase.com:5432/postgres?sslmode=verify-full",
+     "do not identify the same Supabase project"),
+])
+def test_render_checks_database_and_storage_are_for_same_project(tmp_path, url, error):
+    result = app_import(tmp_path, {"SUPABASE_URL": STORAGE, "DATABASE_URL": url})
+    assert result.returncode != 0
+    assert error in result.stderr
+    assert "fixture-password" not in result.stderr
+
+
+def test_render_accepts_session_pooler_of_the_same_project(tmp_path):
+    value = f"postgresql://runtime.{PROJECT}:fixture-password@aws-0-example.pooler.supabase.com:5432/postgres?sslmode=verify-full"
+    result = app_import(tmp_path, {"SUPABASE_URL": STORAGE, "DATABASE_URL": value})
     assert result.returncode == 0, result.stderr

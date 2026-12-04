@@ -9,6 +9,13 @@ One Next.js/FastAPI application. The production web app has patient and doctor s
 3. Rehearse reviewed, forward-only schema changes against an isolated restore before applying them. Run the release cutover only with explicit approval. Do not recreate existing databases, delete tables, rotate keys blindly, or copy local accounts/secrets to production.
 4. Run reviewed Alembic migrations separately. The review branch verifies the database revision at startup and does not apply PostgreSQL DDL. The runtime DB role should have only the documented application permissions, including SELECT on public.alembic_version.
 
+## Which service owns the connection
+
+- Vercel's `NEXT_PUBLIC_API_URL` and the actual public site point to **`https://wellnexa.onrender.com`**. Render's **`wellnexa`** service is the backend for this site. The previous Blueprint and root example named the separate `wellnexa-api` service. Do not duplicate the backend or re-sync an existing Blueprint to rename resources.
+- FastAPI handles signup, login, and session cookies. Next.js forwards the small `/api/auth/*` requests to FastAPI, while the other API routes and uploads use the API origin. Next.js does not need a Supabase client, API key, or database connection.
+- Render injects runtime settings into the Docker process. The .env files are intentionally excluded from the image. A setting in a Windows .env, in Vercel, on `wellnexa-api`, or in an unlinked Render environment group cannot configure `wellnexa`.
+- Canonical key: `DATABASE_URL`. For existing setups the server also recognizes `SUPABASE_DB_URL` and `POSTGRES_URL` in production. Conflicting values stop startup. The DSN must identify the same Supabase project as the standard `SUPABASE_URL` project URL and use verified TLS. Error messages never include the URI.
+
 ## Production-only settings
 
 Use placeholders below as guidance. Put actual values into the hosting dashboards, never Git or chat.
@@ -17,9 +24,9 @@ Use placeholders below as guidance. Put actual values into the hosting dashboard
 ENVIRONMENT=production
 WELLNEXA_ENV=production
 WELLNEXA_DEMO=0
-WELLNEXA_PUBLIC_URL=https://<actual-api-host>
-FRONTEND_URL=https://<actual-frontend-host>
-ALLOWED_ORIGINS=https://<actual-frontend-host>
+WELLNEXA_PUBLIC_URL=https://wellnexa.onrender.com
+FRONTEND_URL=https://wellnexa-health.vercel.app
+ALLOWED_ORIGINS=https://wellnexa-health.vercel.app
 DATABASE_URL=<production-runtime-postgresql-url-with-sslmode-verify-full>
 SUPABASE_URL=https://<production-project-ref>.supabase.co
 SUPABASE_BUCKET_NAME=wellnexa-documents
