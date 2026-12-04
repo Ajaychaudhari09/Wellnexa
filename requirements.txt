@@ -13,3 +13,6 @@ httpx==0.28.1
 psycopg[binary]==3.3.9
 pytest==9.0.3
 pytest-cov==7.1.0
+
+SQLAlchemy==2.0.58
+alembic==1.20.1

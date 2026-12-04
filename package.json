@@ -3,8 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node scripts.mjs",
-    "dev:web": "next dev frontend -p 3000",
+    "dev": "node scripts.mjs normal",
+    "dev:demo": "node scripts.mjs demo",
+    "dev:normal": "node scripts.mjs normal",
+    "dev:web": "next dev frontend -H 127.0.0.1 -p 3000",
     "build": "next build frontend",
     "start": "next start frontend",
     "test": "python -m pytest -q",
@@ -14,15 +16,14 @@
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.120.0",
     "lucide-react": "0.577.0",
-    "next": "^14.2.35",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "next": "16.5.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
-    "@types/react": "^18.3.32",
-    "@types/react-dom": "^18.3.7",
-    "typescript": "^5.9.3",
-    "vite": "8.4.0"
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "^5.9.3"
   }
 }

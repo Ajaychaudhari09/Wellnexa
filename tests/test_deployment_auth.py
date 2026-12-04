@@ -26,7 +26,9 @@ def clean_db():
             db.execute("DELETE FROM users WHERE id=?", (u,))
 
 
-def test_health_and_cors_preflight():
+def test_health_and_cors_preflight(monkeypatch):
+    from backend import main
+    monkeypatch.setattr(main, "ALLOWED_ORIGINS", {"https://wellnexa-preview.vercel.app"})
     c = TestClient(app)
     r = c.get("/health")
     assert r.status_code == 200
@@ -42,6 +44,11 @@ def test_health_and_cors_preflight():
     assert opt.status_code == 204
     assert opt.headers.get("access-control-allow-origin") == "https://wellnexa-preview.vercel.app"
     assert opt.headers.get("access-control-allow-credentials") == "true"
+    unknown = c.options("/api/auth/login", headers={
+        "Origin": "https://unlisted-preview.vercel.app",
+        "Access-Control-Request-Method": "POST",
+    })
+    assert "access-control-allow-origin" not in unknown.headers
 
     bad = c.post(
         "/api/auth/login",
@@ -138,3 +145,40 @@ def test_storage_object_path_is_per_user():
     p = storage.object_path("user123", "doc456", "../../etc/passwd.pdf")
     assert p.startswith("user123/doc456_")
     assert ".." not in p
+
+
+def test_logout_revokes_authenticated_session_without_refresh_cookie():
+    email = f"logout-{uuid4().hex[:12]}@demo.example"
+    browser = TestClient(app, headers=HEAD)
+    registration = browser.post("/api/auth/register", json={
+        "name": "Synthetic patient", "email": email, "password": PASS, "role": "patient",
+    })
+    assert registration.status_code == 201
+    token = registration.json()["access_token"]
+    bearer = TestClient(app, headers={**HEAD, "Authorization": f"Bearer {token}"})
+    assert bearer.get("/api/auth/me").status_code == 200
+    assert bearer.post("/api/auth/logout").status_code == 200
+    assert bearer.get("/api/auth/me").status_code == 401
+    assert browser.post("/api/auth/refresh").status_code == 401
+
+
+def test_readiness_is_noisy_only_in_status_not_response_details(monkeypatch):
+    from backend import main
+    client = TestClient(app)
+    assert client.get("/ready").json() == {"ok": True}
+
+    def unavailable(**_):
+        raise RuntimeError("internal diagnostic should not be disclosed")
+
+    monkeypatch.setattr(main, "connect", unavailable)
+    result = client.get("/ready")
+    assert result.status_code == 503
+    assert result.json() == {"ok": False}
+
+
+def test_status_only_exposes_a_well_formed_build_revision(monkeypatch):
+    client = TestClient(app)
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "b" * 40)
+    assert client.get("/api/status").json()["revision"] == "b" * 40
+    monkeypatch.setenv("RENDER_GIT_COMMIT", "invalid-provider-value")
+    assert "revision" not in client.get("/api/status").json()

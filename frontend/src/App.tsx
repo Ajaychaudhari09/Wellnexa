@@ -128,7 +128,7 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-left"><button className="icon-btn top-menu" aria-label="Open navigation" onClick={() => setMenu(true)}><Menu size={22}/></button><span>{roleName}</span><span className="crumb-divider">/</span><strong>{currentLabel}</strong></div>
         <div className="top-actions">
-          <Feedback key={user.id} page={activePage} role={role}/>
+          {synthetic && <Feedback key={user.id} page={activePage} role={role}/>}
           {synthetic && <span className="demo-tag">Demo workspace</span>}
           {role==='patient' && <button className="icon-btn top-bell" aria-label={dueCount ? dueCount + ' due reminders' : 'Reminders'} onClick={() => go('reminders')}><Bell size={20}/>{dueCount>0 && <i/>}</button>}
           <div className="account-wrap">

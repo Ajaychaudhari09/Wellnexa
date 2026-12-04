@@ -6,7 +6,7 @@ import pyotp
 
 from .auth import create_user, validate_password
 from .health import FOODS, MACROS
-from .store import connect, initialize, now, put, seal, uid
+from .store import PRODUCTION, connect, initialize, now, put, seal, uid
 
 SOURCES = [
     ("Physical activity", "World Health Organization", "https://www.who.int/news-room/fact-sheets/detail/physical-activity",
@@ -45,10 +45,10 @@ def bootstrap(demo=False):
             db.execute("INSERT INTO limits VALUES('seed:knowledge',0,0)")
         email = os.getenv("WELLNEXA_ADMIN_EMAIL", "").strip().lower()
         password = os.getenv("WELLNEXA_ADMIN_PASSWORD")
-        if email and password and not db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
+        if not PRODUCTION and email and password and not db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
             validate_password(password)
             create_user(db, name="WellNexa Administrator", email=email, password=password, role="admin", verified=True)
-        if not demo or db.execute("SELECT 1 FROM users WHERE email='patient@wellnexa.example'").fetchone():
+        if PRODUCTION or not demo or db.execute("SELECT 1 FROM users WHERE email='patient@wellnexa.example'").fetchone():
             return
         import secrets
 

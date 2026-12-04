@@ -189,3 +189,28 @@ def test_failed_document_retry():
 def test_tesseract_availability_note():
     if not shutil.which("tesseract"):
         pytest.skip("Tesseract binary not installed in sandbox environment.")
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+def test_owner_original_export_matches_uploaded_file(cloud, monkeypatch):
+    import base64
+
+    patient, _ = register_patient()
+    other, _ = register_patient()
+    originals = {}
+    monkeypatch.setattr(files.storage, "is_configured", lambda: cloud)
+    monkeypatch.setattr(files.storage, "upload_bytes", lambda key, body, media: originals.__setitem__(key, body))
+    monkeypatch.setattr(files.storage, "download_bytes", originals.__getitem__)
+    monkeypatch.setattr(files.storage, "delete_object", originals.pop)
+    original = make_pdf("Synthetic lab report")
+    upload = patient.post("/api/health/documents", data={"category": "report"},
+                          files={"file": ("report.pdf", original, "application/pdf")})
+    assert upload.status_code == 202, upload.text
+    ident = upload.json()["id"]
+    export = patient.get("/api/account/export/json")
+    assert export.status_code == 200, export.text
+    assert base64.b64decode(export.json()["original_documents_base64"][ident], validate=True) == original
+    assert patient.get(f"/api/health/documents/{ident}/download").content == original
+    assert ident not in other.get("/api/account/export/json").json()["original_documents_base64"]
+    assert patient.delete(f"/api/health/record/{ident}").status_code == 200
+    assert not originals

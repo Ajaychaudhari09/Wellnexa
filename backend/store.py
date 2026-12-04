@@ -6,16 +6,22 @@ import re
 import sqlite3
 import time
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from sqlalchemy import create_engine, inspect, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.engine import make_url
+
+from . import schema_models
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def _load_dotenv():
-    if os.getenv("WELLNEXA_TESTING") == "1" or os.getenv("PYTEST_CURRENT_TEST"):
+    if os.getenv("WELLNEXA_LOCAL_LAUNCH") == "1" or os.getenv("WELLNEXA_TESTING") == "1" or os.getenv("PYTEST_CURRENT_TEST"):
         return
     env_file = ROOT / ".env"
     if not env_file.is_file():
@@ -39,16 +45,37 @@ STATE = Path(os.getenv("WELLNEXA_STATE", ROOT / ".state"))
 PRODUCTION = os.getenv("WELLNEXA_ENV") == "production"
 ENVIRONMENT = os.getenv("ENVIRONMENT", "production" if PRODUCTION else "local").lower()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
-DIRECT_URL = os.getenv("DIRECT_URL", "").strip() or DATABASE_URL
-USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://"))
+USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://", "postgresql+psycopg://"))
+ON_RENDER = os.getenv("RENDER", "").strip().lower() == "true"
+if ON_RENDER and not PRODUCTION:
+    raise RuntimeError("Render must use WELLNEXA_ENV=production.")
+if PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1":
+    raise RuntimeError("Demo mode is disabled for hosted production.")
+if PRODUCTION and not USE_POSTGRES:
+    raise RuntimeError("Production requires PostgreSQL; refusing to use local SQLite.")
 STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
-def _ensure_sslmode(url: str) -> str:
-    if not url or "sslmode=" in url:
-        return url
-    sep = "&" if "?" in url else "?"
-    return f"{url}{sep}sslmode=require"
+def _postgres_url(value, *, production=False):
+    if value.startswith("postgres://"):
+        value = "postgresql://" + value[len("postgres://"):]
+    try:
+        url = make_url(value)
+    except Exception:
+        raise RuntimeError("Invalid PostgreSQL DATABASE_URL.") from None
+    if url.drivername not in {"postgresql", "postgresql+psycopg"}:
+        raise RuntimeError("DATABASE_URL must use PostgreSQL with psycopg.")
+    if production and url.query.get("sslmode") != "verify-full":
+        raise RuntimeError("Production DATABASE_URL requires sslmode=verify-full.")
+    return url.set(drivername="postgresql+psycopg")
+
+
+@lru_cache(maxsize=2)
+def _pg_engine(value, production):
+    return create_engine(_postgres_url(value, production=production),
+                         connect_args={"prepare_threshold": None}, pool_pre_ping=True,
+                         pool_size=3, max_overflow=2, hide_parameters=True)
+
 
 
 def secret(name, fallback_env=None):
@@ -188,83 +215,6 @@ CREATE TABLE IF NOT EXISTS password_reset_otps (
 CREATE INDEX IF NOT EXISTS idx_password_reset_otps_email ON password_reset_otps(email, created_at);
 """
 
-PG_SCHEMA = """
-CREATE TABLE IF NOT EXISTS users (
- id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
- role TEXT NOT NULL CHECK(role IN ('patient','doctor','admin')), password TEXT NOT NULL,
- registration BYTEA, verified INTEGER NOT NULL DEFAULT 0, totp BYTEA,
- pending_totp BYTEA, totp_step BIGINT NOT NULL DEFAULT -1,
- failures INTEGER NOT NULL DEFAULT 0, locked BIGINT NOT NULL DEFAULT 0,
- email_verified INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS sessions (
- id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
- expires BIGINT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS refresh (
- hash TEXT PRIMARY KEY, family TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
- used INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS resets (
- hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires BIGINT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS limits (
- key TEXT PRIMARY KEY, expires BIGINT NOT NULL, count INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS entries (
- id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
- kind TEXT NOT NULL, created BIGINT NOT NULL, payload BYTEA NOT NULL
-);
-CREATE INDEX IF NOT EXISTS entries_owner_kind ON entries(owner,kind,created);
-CREATE TABLE IF NOT EXISTS documents (
- id TEXT PRIMARY KEY REFERENCES entries(id) ON DELETE CASCADE, body BYTEA NOT NULL,
- state TEXT NOT NULL CHECK(state IN ('queued','running','done')), lease BIGINT NOT NULL DEFAULT 0,
- storage_path TEXT
-);
-CREATE TABLE IF NOT EXISTS appointments (
- id TEXT PRIMARY KEY, patient TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
- doctor TEXT REFERENCES users(id) ON DELETE SET NULL, slot BIGINT NOT NULL,
- status TEXT NOT NULL, payload BYTEA NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS doctor_slot ON appointments(doctor,slot)
- WHERE doctor IS NOT NULL AND status IN ('requested','approved');
-CREATE UNIQUE INDEX IF NOT EXISTS patient_slot ON appointments(patient,slot)
- WHERE status IN ('requested','approved','scheduled');
-CREATE TABLE IF NOT EXISTS grants (
- id TEXT PRIMARY KEY, patient TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
- doctor TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
- category TEXT NOT NULL, expires BIGINT NOT NULL, revoked INTEGER NOT NULL DEFAULT 0
-);
-CREATE INDEX IF NOT EXISTS grant_lookup ON grants(doctor,patient,category,expires);
-CREATE TABLE IF NOT EXISTS audit (
- id BIGSERIAL PRIMARY KEY, time BIGINT NOT NULL, actor TEXT, subject TEXT,
- action TEXT NOT NULL, category TEXT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS audit_subject ON audit(subject,time);
-CREATE TABLE IF NOT EXISTS knowledge (
- id TEXT PRIMARY KEY, title TEXT NOT NULL, publisher TEXT NOT NULL, url TEXT NOT NULL,
- license TEXT NOT NULL, summary TEXT NOT NULL, approver TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS schema_migrations (
- version INTEGER PRIMARY KEY, applied_at BIGINT NOT NULL, description TEXT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS email_verifications (
- hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, expires BIGINT NOT NULL
-);
-CREATE TABLE IF NOT EXISTS password_reset_otps (
- id TEXT PRIMARY KEY,
- user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
- email TEXT NOT NULL,
- otp_hash TEXT NOT NULL,
- expires_at BIGINT NOT NULL,
- attempts INTEGER NOT NULL DEFAULT 0,
- used INTEGER NOT NULL DEFAULT 0,
- created_at BIGINT NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_password_reset_otps_email ON password_reset_otps(email, created_at);
-"""
-
-
 def now():
     return int(time.time())
 
@@ -282,13 +232,6 @@ class _HybridRow(dict):
         if isinstance(key, int):
             return self._values[key]
         return super().__getitem__(key)
-
-
-def _hybrid_row_factory(cursor):
-    cols = [desc[0] for desc in cursor.description] if cursor.description else []
-    def make_row(values):
-        return _HybridRow(cols, values)
-    return make_row
 
 
 def _translate_sql(sql: str) -> str:
@@ -310,47 +253,67 @@ def _translate_sql(sql: str) -> str:
     if re.match(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\s+", translated, re.IGNORECASE):
         translated = re.sub(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\s+", "INSERT INTO ", translated, count=1, flags=re.IGNORECASE)
         translated = translated.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
-    translated = re.sub(r"\browid\b", "ctid", translated)
+    translated = re.sub(r"\browid\b", "id", translated)
     return translated
+
+
+class _PgResult:
+    def __init__(self, result):
+        self._result = result
+
+    @property
+    def rowcount(self):
+        return self._result.rowcount
+
+    @staticmethod
+    def _map(row):
+        if row is None:
+            return None
+        return _HybridRow(row._mapping.keys(), row)
+
+    def fetchone(self):
+        return self._map(self._result.fetchone())
+
+    def fetchall(self):
+        return [self._map(row) for row in self._result.fetchall()]
+
+    def __iter__(self):
+        return (self._map(row) for row in self._result)
 
 
 class _PgConn:
     def __init__(self, conn):
         self._conn = conn
 
-    def execute(self, sql: str, params=()):
-        cur = self._conn.cursor(row_factory=_hybrid_row_factory)
-        pg_params = tuple(int(p) if isinstance(p, bool) else p for p in params) if params else params
-        cur.execute(_translate_sql(sql), pg_params)
-        return cur
+    @staticmethod
+    def _parameters(params):
+        return tuple(int(p) if isinstance(p, bool) else p for p in params)
 
-    def commit(self):
-        self._conn.commit()
+    def execute(self, sql, params=()):
+        if isinstance(sql, str):
+            result = self._conn.exec_driver_sql(_translate_sql(sql), self._parameters(params))
+        else:
+            result = self._conn.execute(sql)
+        return _PgResult(result)
 
-    def rollback(self):
-        self._conn.rollback()
-
-    def close(self):
-        self._conn.close()
+    def executemany(self, sql, rows):
+        parameters = [self._parameters(row) for row in rows]
+        if parameters:
+            return _PgResult(self._conn.exec_driver_sql(_translate_sql(sql), parameters))
 
 
 @contextmanager
 def connect(write=True):
     if USE_POSTGRES:
-        import psycopg
-        conn = psycopg.connect(_ensure_sslmode(DATABASE_URL), prepare_threshold=None)
-        db = _PgConn(conn)
-        try:
-            yield db
+        with _pg_engine(DATABASE_URL, PRODUCTION).begin() as conn:
+            if not write:
+                conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+            conn.exec_driver_sql("SET LOCAL search_path TO public")
             if write:
-                db.commit()
-            else:
-                db.rollback()
-        except BaseException:
-            db.rollback()
-            raise
-        finally:
-            db.close()
+                # Preserve BEGIN IMMEDIATE semantics until domain operations have fine-grained locks.
+                # ponytail: one DB-level write lock; use finer-grained row locks before scaling.
+                conn.exec_driver_sql("SELECT pg_catalog.pg_advisory_xact_lock(629734465298105602)")
+            yield _PgConn(conn)
         return
 
     db = sqlite3.connect(STATE / "wellnexa.db", timeout=8, isolation_level=None, check_same_thread=False)
@@ -370,17 +333,30 @@ def connect(write=True):
 
 def initialize():
     if USE_POSTGRES:
-        import psycopg
-        with psycopg.connect(_ensure_sslmode(DIRECT_URL), prepare_threshold=None) as conn:
-            with conn.cursor() as cur:
-                for stmt in PG_SCHEMA.split(";"):
-                    s = stmt.strip()
-                    if s:
-                        cur.execute(s)
-                cur.execute("INSERT INTO schema_migrations VALUES(1, %s, 'Baseline standalone schema') ON CONFLICT DO NOTHING", (now(),))
-                cur.execute("INSERT INTO schema_migrations VALUES(2, %s, 'Add email_verified and email_verifications') ON CONFLICT DO NOTHING", (now(),))
-                cur.execute("INSERT INTO schema_migrations VALUES(3, %s, 'Add password_reset_otps and documents.storage_path') ON CONFLICT DO NOTHING", (now(),))
-            conn.commit()
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+
+        config = Config(str(ROOT / "alembic.ini"))
+        expected_heads = set(ScriptDirectory.from_config(config).get_heads())
+        if not expected_heads:
+            raise RuntimeError("No Alembic revisions are packaged with the application.")
+        with _pg_engine(DATABASE_URL, PRODUCTION).begin() as conn:
+            conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+            inspector = inspect(conn)
+            if not inspector.has_table("alembic_version", schema="public"):
+                raise RuntimeError("PostgreSQL schema is not initialized. Run the reviewed Alembic workflow.")
+            current_heads = set(conn.exec_driver_sql("SELECT version_num FROM public.alembic_version").scalars())
+            if current_heads != expected_heads:
+                raise RuntimeError("PostgreSQL schema is not at the application Alembic revision.")
+            for table in schema_models.metadata.tables.values():
+                if table.schema not in (None, "public"):
+                    continue  # Private operator tables are not part of the runtime role's visibility.
+                name = table.name
+                if not inspector.has_table(name, schema="public"):
+                    raise RuntimeError(f"PostgreSQL schema is missing table {name}.")
+                columns = {column["name"] for column in inspector.get_columns(name, schema="public")}
+                if not set(table.c.keys()) <= columns:
+                    raise RuntimeError(f"PostgreSQL schema is missing expected columns in {name}.")
         return
 
     path = STATE / "wellnexa.db"
@@ -420,15 +396,23 @@ def reveal(value, context):
 
 
 def audit(db, actor, action, category, subject=None):
-    db.execute("INSERT INTO audit(time,actor,subject,action,category) VALUES(?,?,?,?,?)",
-               (now(), actor, subject if subject is not None else actor, action, category))
+    values = dict(time=now(), actor=actor, subject=subject if subject is not None else actor,
+                  action=action, category=category)
+    if isinstance(db, _PgConn):
+        db.execute(schema_models.audit.insert().values(values))
+    else:
+        db.execute("INSERT INTO audit(time,actor,subject,action,category) VALUES(?,?,?,?,?)", tuple(values.values()))
 
 
 def put(db, owner, kind, payload, ident=None):
     ident = ident or uid()
-    db.execute("""INSERT INTO entries VALUES(?,?,?,?,?)
-                ON CONFLICT(id) DO UPDATE SET payload=excluded.payload""",
-               (ident, owner, kind, now(), seal(payload, f"{owner}:{kind}:{ident}")))
+    values = dict(id=ident, owner=owner, kind=kind, created=now(), payload=seal(payload, f"{owner}:{kind}:{ident}"))
+    if isinstance(db, _PgConn):
+        stmt = pg_insert(schema_models.entries).values(values)
+        db.execute(stmt.on_conflict_do_update(index_elements=["id"], set_={"payload": stmt.excluded.payload}))
+    else:
+        db.execute("""INSERT INTO entries VALUES(?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET payload=excluded.payload""", tuple(values.values()))
     return ident
 
 
@@ -441,6 +425,10 @@ def entries(db, owner, kinds):
     kinds = tuple(kinds)
     if not kinds:
         return []
+    if isinstance(db, _PgConn):
+        table = schema_models.entries
+        query = select(table).where(table.c.owner == owner, table.c.kind.in_(kinds))
+        return [unpack(row) for row in db.execute(query.order_by(table.c.created.desc(), table.c.id.desc()))]
     placeholders = ",".join("?" for _ in kinds)
     return [unpack(row) for row in db.execute(
         f"SELECT * FROM entries WHERE owner=? AND kind IN ({placeholders}) ORDER BY created DESC,rowid DESC",

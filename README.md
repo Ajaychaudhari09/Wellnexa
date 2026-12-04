@@ -4,28 +4,14 @@ WellNexa is a responsive healthcare capstone with patient, doctor and administra
 
 ## Start the synthetic demo
 
-Install Docker, then run this from the extracted project directory.
+Run the same Next.js + FastAPI app locally with either synthetic demo data or normal accounts. Follow the [local setup guide](docs/LOCAL_RUN.md) for Python, Node, PostgreSQL, Mailpit, Windows commands, and state isolation.
 
-```sh
-docker compose up --build
+```text
+docker compose --profile demo up -d --wait
+npm run dev:demo
 ```
 
-Open **http://localhost:3000**. Select **Patient demo**, **Doctor demo** or **Admin demo**. The account menu switches between synthetic roles. The Compose setup binds to your machine’s loopback address and persists demo changes in a named volume.
-
-### Run from source
-
-Use Python 3.11–3.13, Node.js 22.12+ or 24, and Tesseract 5 with English language data. Install IANA time-zone data on platforms where Python does not have it. The commands below build the frontend from source.
-
-```sh
-python -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements.lock
-npm ci
-npm run build
-WELLNEXA_DEMO=1 WELLNEXA_STATE=.state/demo PORT=3000 npm run dev
-```
-
-For Windows PowerShell, activate with `.\.venv\Scripts\Activate.ps1`, set `$env:WELLNEXA_DEMO='1'`, `$env:WELLNEXA_STATE='.state/demo'` and `$env:PORT='3000'`, then run `npm run dev`. Without Node.js after the assets have been built, run `python -m uvicorn backend.main:app --host 127.0.0.1 --port 3000 --no-access-log`.
+Open **http://127.0.0.1:3000/** with demo mode. For normal mode, use `npm run dev:normal` after starting the separate normal database and inbox as documented. Use only synthetic data in the demo.
 
 ## Walk through the portals
 
@@ -42,13 +28,11 @@ The cited assistant works offline with deterministic retrieval. To let a local m
 
 ## Accounts and deployment
 
-Use a fresh state directory with demo disabled for real account testing. Register a patient or doctor through the UI. Before the first start, export `WELLNEXA_ADMIN_EMAIL` and `WELLNEXA_ADMIN_PASSWORD` to create an administrator. Both clinical and administrator accounts finish TOTP enrollment before accessing their portals. Administrators must verify a doctor’s registration against an authoritative registry before approving the doctor.
+For local account testing without synthetic seeds, start normal mode. See the [local setup guide](docs/LOCAL_RUN.md) to bootstrap a local administrator and use the separate recovery inbox. Administrators and doctors enroll in MFA; a professional account must be reviewed against an authoritative credential source before clinical access.
 
-Local state includes the SQLite database and two auto-generated keys. Keep the state outside the web root. Use separate storage and credentials for each environment. Demo access is an explicit synthetic-data mode. Never enter real health information into that instance.
+The public release runs without demo login shortcuts or a public administrator console. See the [hosting guide](RENDER_SETUP.md) for PostgreSQL, HTTPS, private storage and transactional email. Back up PostgreSQL and private storage separately before considering a live migration. Never share keys or patient records in Git.
 
-Production configuration requires an HTTPS URL and SMTP, separate 32-byte base64 JWT and data keys, and a reverse proxy that terminates TLS and preserves the configured Host. Use independent secret storage, isolated OCR execution, verified encrypted backups and restore drills before production evaluation. The development reset link is printed on the local backend console. With an SMTP host configured, the app uses SMTPS and keeps reset links out of the console.
-
-### Back up and restore SQLite
+### Back up and restore legacy SQLite snapshots
 
 Generate a separate 32-byte base64 key and set `WELLNEXA_BACKUP_KEY` in a trusted operator environment. The commands create new files and refuse to overwrite an existing one.
 

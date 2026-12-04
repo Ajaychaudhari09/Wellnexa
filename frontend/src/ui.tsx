@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, CalendarDays, Check, CircleAlert, HeartPulse, Plus, ScanLine, X } from 'lucide-react';
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
+const AUTH_BASE = process.env.NEXT_PUBLIC_WELLNEXA_SAME_ORIGIN_AUTH === '1' ? '' : API_BASE;
+const recoverableAuth = new Set(['/auth/me','/auth/totp/setup','/auth/totp/confirm','/auth/verify-email/request','/auth/verify-email/confirm']);
 let refresh: Promise<Response> | undefined;
 let accessToken: string | null = null;
 const headers = { 'X-WellNexa-Request': '1' };
@@ -12,29 +14,34 @@ export function setAccessToken(token: string | null) {
   accessToken = token;
 }
 
-export async function api(path: string, method = 'GET', data?: unknown, retry = true): Promise<any> {
+async function apiResponse(path: string, method: string, data?: unknown, retry = true, signal?: AbortSignal): Promise<Response> {
   const reqHeaders: Record<string, string> = { ...headers };
   if (accessToken) reqHeaders['Authorization'] = `Bearer ${accessToken}`;
-  const init: RequestInit = { method, credentials: 'include', headers: reqHeaders };
+  const init: RequestInit = { method, credentials: 'include', headers: reqHeaders, signal };
   if (data instanceof FormData) init.body = data;
   else if (data !== undefined) {
     init.body = JSON.stringify(data);
     reqHeaders['Content-Type'] = 'application/json';
   }
-  const response = await fetch(API_BASE + '/api' + path, init);
-  if (response.status === 401 && retry && (!path.startsWith('/auth/') || path === '/auth/me')) {
+  const authRequest = path.startsWith('/auth/');
+  const response = await fetch((authRequest ? AUTH_BASE : API_BASE) + '/api' + path, init);
+  if (response.status === 401 && retry && (!authRequest || recoverableAuth.has(path))) {
     if (!refresh) {
-      refresh = fetch(API_BASE + '/api/auth/refresh', { method: 'POST', credentials: 'include', headers })
-        .then(async (res) => {
-          if (res.ok) {
-            const payload = await res.clone().json().catch(() => ({}));
-            if (payload.access_token) accessToken = payload.access_token;
-          }
-          return res;
-        })
-        .finally(() => { refresh = undefined; });
+      const rotate = async () => {
+        const res = await fetch(AUTH_BASE + '/api/auth/refresh', { method: 'POST', credentials: 'include', headers });
+        if (res.ok) {
+          const payload = await res.clone().json().catch(() => ({}));
+          if (typeof payload.access_token === 'string') accessToken = payload.access_token;
+        }
+        return res;
+      };
+      // A tab must not use a token another tab is in the middle of rotating.
+      const rotateWithLock = async (): Promise<Response> => navigator.locks
+        ? await navigator.locks.request('wellnexa-auth-refresh', rotate)
+        : await rotate();
+      refresh = rotateWithLock().finally(() => { refresh = undefined; });
     }
-    if ((await refresh).ok) return api(path, method, data, false);
+    if ((await refresh).ok) return apiResponse(path, method, data, false, signal);
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -43,13 +50,48 @@ export async function api(path: string, method = 'GET', data?: unknown, retry = 
     Object.assign(error, { status: response.status, mfa: body.mfa_required });
     throw error;
   }
-  const result = await response.json();
+  return response;
+}
+
+export async function api(path: string, method = 'GET', data?: unknown): Promise<any> {
+  const result = await (await apiResponse(path, method, data)).json();
   if (path === '/auth/logout' || (path === '/account' && method === 'DELETE')) {
     accessToken = null;
   } else if (result && typeof result === 'object' && typeof result.access_token === 'string') {
     accessToken = result.access_token;
   }
   return result;
+}
+
+export async function readOriginalDocument(id: string, expected: string, signal?: AbortSignal) {
+  if (!['application/pdf', 'image/jpeg', 'image/png', 'image/webp'].includes(expected)) {
+    throw new Error('This file type cannot be previewed.');
+  }
+  const response = await apiResponse('/health/documents/' + encodeURIComponent(id) + '/download?inline=true', 'GET', undefined, true, signal);
+  if (response.headers.get('content-type')?.split(';')[0] !== expected) {
+    throw new Error('The server did not return the expected document.');
+  }
+  return response.blob();
+}
+
+export async function downloadAccountExport(format: 'json' | 'pdf') {
+  const response = await apiResponse('/account/export/' + format, 'GET');
+  const expected = format === 'json' ? 'application/json' : 'application/pdf';
+  if (!response.headers.get('content-type')?.startsWith(expected)) {
+    throw new Error('The server did not return the expected export.');
+  }
+  downloadBlob(await response.blob(), 'wellnexa-health.' + format);
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = Object.assign(document.createElement('a'), { href: url, download: filename });
+    document.body.append(link);
+    try { link.click(); } finally { link.remove(); }
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 export function useLoad(path: string | null, version: number = 0) {

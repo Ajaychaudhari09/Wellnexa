@@ -19,9 +19,10 @@ def _gmail_alias(gmail_user: str) -> str:
 
 
 def send_email(to_email: str, subject: str, text_body: str, html_body: str | None = None) -> bool:
-    """Send transactional email via Resend HTTPS API, Gmail SMTP (STARTTLS 587), or legacy SMTP SSL."""
+    """Send transactional email through a server-configured provider."""
     provider = os.getenv("EMAIL_PROVIDER", "").strip().lower()
-    production = os.getenv("WELLNEXA_ENV") == "production"
+    hosted = (os.getenv("WELLNEXA_ENV") == "production"
+              or os.getenv("ENVIRONMENT") == "production" or os.getenv("RENDER") == "true")
 
     if provider == "resend":
         api_key = os.getenv("RESEND_API_KEY", "").strip()
@@ -43,6 +44,24 @@ def send_email(to_email: str, subject: str, text_body: str, html_body: str | Non
             return True
         except httpx.HTTPError as exc:
             logger.warning("Resend email delivery failed: %s", exc)
+            return False
+
+    if provider == "mailpit":
+        host = os.getenv("MAILPIT_HOST", "127.0.0.1").strip().lower()
+        if hosted or host not in {"127.0.0.1", "::1", "localhost", "mailpit"}:
+            logger.warning("Mailpit is only supported on a local test inbox.")
+            return False
+        msg = EmailMessage()
+        msg["To"], msg["From"], msg["Subject"] = to_email, "noreply@wellnexa.local", subject
+        msg.set_content(text_body)
+        if html_body:
+            msg.add_alternative(html_body, subtype="html")
+        try:
+            with smtplib.SMTP(host, int(os.getenv("MAILPIT_PORT", "1025")), timeout=5) as smtp:
+                smtp.send_message(msg)
+            return True
+        except (OSError, ValueError, smtplib.SMTPException):
+            logger.warning("Local Mailpit is not reachable.")
             return False
 
     if provider == "gmail_smtp":
@@ -112,9 +131,7 @@ def send_email(to_email: str, subject: str, text_body: str, html_body: str | Non
             logger.warning("SMTP mail delivery failed: %s", exc)
             return False
 
-    if not production:
-        print(f"[DEV EMAIL] To: {to_email} | Subject: {subject}\n{text_body}", flush=True)
-        return True
+    logger.warning("No transactional email provider is configured.")
     return False
 
 

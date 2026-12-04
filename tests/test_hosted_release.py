@@ -1,0 +1,54 @@
+import base64
+import os
+import subprocess
+import sys
+
+import pytest
+
+
+def app_import(tmp_path, setup=None, code="import backend.main"):
+    values = {
+        **os.environ,
+        "WELLNEXA_TESTING": "1",
+        "WELLNEXA_STATE": str(tmp_path),
+        "RENDER": "true",
+        "WELLNEXA_ENV": "production",
+        "WELLNEXA_DEMO": "0",
+        "WELLNEXA_PUBLIC_URL": "https://api.example.test",
+        "FRONTEND_URL": "https://app.example.test",
+        "DATABASE_URL": "postgresql://test:test@db.example.test/test",
+        "SUPABASE_URL": "https://storage.example.test",
+        "SUPABASE_SERVICE_ROLE_KEY": "synthetic-not-a-real-key",
+        "EMAIL_PROVIDER": "resend",
+        "RESEND_API_KEY": "synthetic-not-a-real-key",
+        "RESEND_FROM": "WellNexa <mail@example.test>",
+        "WELLNEXA_JWT_KEY": base64.urlsafe_b64encode(b"j" * 32).decode(),
+        "WELLNEXA_DATA_KEY": base64.urlsafe_b64encode(b"d" * 32).decode(),
+    }
+    return subprocess.run([sys.executable, "-c", code], env={**values, **(setup or {})},
+                          capture_output=True, text=True, timeout=15)
+
+
+@pytest.mark.parametrize("values, message", [
+    ({"WELLNEXA_ENV": "development"}, "must use WELLNEXA_ENV=production"),
+    ({"WELLNEXA_DEMO": "1"}, "Demo mode is disabled"),
+    ({"DATABASE_URL": ""}, "refusing to use local SQLite"),
+    ({"EMAIL_PROVIDER": "gmail_smtp"}, "requires a configured Resend"),
+    ({"SUPABASE_SERVICE_ROLE_KEY": ""}, "requires private document storage"),
+])
+def test_hosted_startup_refuses_unsafe_config(tmp_path, values, message):
+    result = app_import(tmp_path, values)
+    assert result.returncode != 0
+    assert message in result.stderr
+
+
+def test_hosted_user_application_does_not_mount_local_admin_routes(tmp_path):
+    result = app_import(tmp_path, code="""
+from backend.main import DEMO, app
+assert not DEMO
+paths = app.openapi()["paths"]
+assert "/api/auth/login" in paths
+assert "/api/admin/users" not in paths
+assert "/api/admin/account-activity" not in paths
+""")
+    assert result.returncode == 0, result.stderr

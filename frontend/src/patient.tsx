@@ -1,12 +1,17 @@
 'use client';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Bell, CalendarDays, Check, ChevronRight, ClipboardList, Clock3, Droplets, FileText, Footprints, Heart, HeartPulse, Moon, Pill as PillIcon, ScanLine, Sparkles, Stethoscope, UploadCloud, Utensils, X } from 'lucide-react';
-import { Add, after, Alert, api, AppointmentRow, Card, Chart, Confirm, count, day, DialogForm, Empty, Field, Form, LinkButton, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad, when } from './ui';
+import { Add, after, Alert, api, AppointmentRow, Card, Chart, Confirm, count, day, DialogForm, downloadBlob, Empty, Field, Form, LinkButton, Modal, number, PageHead, Pill, Progress, readOriginalDocument, Row, State, title, units, useLoad, when } from './ui';
 import { prescriptionInput, PrescriptionFields } from './care';
 
 export function metricValue(items: any[], metric: string, d: string) {
   const values = items.filter(item => item.metric === metric && item.day === d);
   if (!values.length) return null;
+  if (metric === 'steps') {
+    const synced = values.filter(item => item.source === 'health_connect')
+      .sort((a, b) => (b.synced_at ?? b.created) - (a.synced_at ?? a.created));
+    if (synced.length) return synced[0].value;
+  }
   return metric === 'weight' ? values[0].value : values.reduce((sum, item) => sum + item.value, 0);
 }
 export const series = (today: string, n: number) => Array.from({length: n}, (_, i) => after(today, i - n + 1));
@@ -104,48 +109,70 @@ export function Dashboard({ info, user, go, run }: any) {
 
 function MedicineFields({ initial = {}, today }: any) {
   const linked = Boolean(initial.prescription);
+  const [extraTimes, setExtraTimes] = useState<number[]>([]);
+  const nextTime = useRef(1);
   return <>
     {linked && <Alert>Prescription duration as written: {initial.duration}. Choose the dates and reminder times in your clinician’s instructions.</Alert>}
     <div className="form-grid">
       <Field label="Medicine name" name="name" defaultValue={initial.name || ''} required maxLength={200}/>
       <Field label="Dose as prescribed" name="dose" defaultValue={initial.dose || ''} required maxLength={200}/>
       <Field label="Frequency from prescription" name="frequency" defaultValue={initial.frequency || ''} required maxLength={200}/>
-      <Field label="First reminder time" name="first" type="time" defaultValue={linked ? undefined : "08:00"} required/>
+      <Field label="First reminder time" name="first" type="time" step={60} required/>
       <Field label="Start date" name="start" type="date" defaultValue={linked ? undefined : today} required/>
-      <Field label="End date" name="end" type="date" defaultValue={linked ? undefined : after(today, 30)} required/>
+      <Field label="End date" name="end" type="date" required/>
       <Field label="Quantity remaining" name="quantity" type="number" min="0" max="100000"/>
       <Field label="Refill alert at (units)" name="threshold" type="number" defaultValue="5" min="0" max="10000" required/>
       <Field label="Dose quantity" name="dosage_quantity" type="number" step="any" defaultValue="1" min="0.1" max="100" required/>
       <Field label="Dose unit" name="dosage_unit" defaultValue="unit" required maxLength={200}/>
     </div>
-    <Field label="Additional reminder times" name="additional" placeholder="13:00, 20:00" hint="Optional, separated by commas."/>
+    {extraTimes.map((id, index) => <div key={id} className="form-grid">
+      <Field label={`Reminder time ${index + 2}`} name={`reminder_${id}`} type="time" step={60} required/>
+      <button className="button secondary small" type="button"
+        aria-label={`Remove reminder time ${index + 2}`}
+        onClick={() => setExtraTimes(times => times.filter(time => time !== id))}>Remove</button>
+    </div>)}
+    {extraTimes.length < 11 && <div>
+      <button className="button secondary small" type="button" onClick={() => {
+        const id = nextTime.current++;
+        setExtraTimes(times => [...times, id]);
+      }}>Add another reminder time</button>
+    </div>}
   </>;
 }
 
 const PHARMACIES = [
-  {name: 'Netmeds', url: (q: string) => 'https://www.netmeds.com/catalogsearch/result?q=' + encodeURIComponent(q)},
-  {name: 'Truemeds', url: (q: string) => 'https://www.truemeds.in/search/' + encodeURIComponent(q)},
-  {name: 'Apollo Pharmacy', url: (q: string) => 'https://www.apollopharmacy.in/search-medicines/' + encodeURIComponent(q)},
+  {name: 'Netmeds', url: 'https://www.netmeds.com/'},
+  {name: 'Truemeds', url: 'https://www.truemeds.in/'},
+  {name: 'Apollo Pharmacy', url: 'https://www.apollopharmacy.in/'},
+  {name: 'Tata 1mg', url: 'https://www.1mg.com/'},
+  {name: 'PharmEasy', url: 'https://pharmeasy.in/'},
 ];
 
 export function Medicines({ info, change, run, version }: any) {
   const [tab, setTab] = useState('today');
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
-  const [buyQuery, setBuyQuery] = useState('');
   const docs = useLoad(tab === 'prescriptions' ? '/health/documents' : null, version);
   const medicines = info.rows.filter((r: any) => r.kind === 'medicine');
   const prescriptions = info.rows.filter((r: any) => r.kind === 'prescription');
   const close = () => setModal('');
   const historyState = useLoad(modal === 'history' && target ? '/health/medicines/' + target.id + '/history' : null, version);
   const isToday = (m: any) => m.status !== 'stopped' && m.start <= info.today && m.end >= info.today;
-  const log = (values: any) => api('/health/medicines', 'POST', {
-    name:values.name, dose:values.dose, frequency:values.frequency, start:values.start, end:values.end,
-    times:[values.first, ...String(values.additional).split(',').map(t => t.trim()).filter(Boolean)],
-    quantity:number(values.quantity), threshold:Number(values.threshold),
-    dosage_quantity:Number(values.dosage_quantity || 1), dosage_unit:values.dosage_unit || 'unit',
-    prescription:target?.prescription || null
-  });
+  const log = (values: any) => {
+    const times = [values.first, ...Object.entries(values)
+      .filter(([key]) => key.startsWith('reminder_')).map(([, value]) => value)];
+    if (times.some(time => typeof time !== 'string' || !/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(time))) {
+      throw new Error('Choose an hour and minute for each reminder, for example 22:00.');
+    }
+    if (new Set(times).size !== times.length) throw new Error('Each reminder needs a different time.');
+    if (values.end < values.start) throw new Error('End date must be on or after the start date.');
+    return api('/health/medicines', 'POST', {
+      name:values.name, dose:values.dose, frequency:values.frequency, start:values.start, end:values.end,
+      times, quantity:number(values.quantity), threshold:Number(values.threshold),
+      dosage_quantity:Number(values.dosage_quantity || 1), dosage_unit:values.dosage_unit || 'unit',
+      prescription:target?.prescription || null
+    });
+  };
   return <>
     <PageHead title="Medicines" description="Track doses, refills and the prescriptions you receive.">
       {tab === 'prescriptions' ? <><button className="button secondary" onClick={() => setModal('upload')}><UploadCloud size={17}/>Upload prescription</button><Add onClick={() => setModal('rx')}>Add prescription</Add></> :
@@ -160,10 +187,9 @@ export function Medicines({ info, change, run, version }: any) {
         {[7,30].map(days => { const a = info.adherence[days]; return <div key={days} className="goal-item"><div><span>Last {days} days</span><strong>{a.percent === null ? '—' : a.percent + '%'}</strong></div><Progress value={a.taken} max={a.scheduled} label={'Adherence for ' + days + ' days'}/><small>{a.taken} of {a.scheduled} scheduled doses logged as taken</small></div>; })}
         <button className="button secondary" onClick={() => setModal('dose')} disabled={!medicines.length}>Log a past dose</button>
       </Card>
-      <Card title="Buy medicines online" note="Search and order directly on external pharmacies (requires a valid prescription for Rx items).">
-        <Field label="Search medicine name" value={buyQuery} onChange={(e: any) => setBuyQuery(e.target.value)} placeholder="e.g. Metformin 500mg"/>
+      <Card title="External pharmacies" note="Search on the pharmacy’s site. WellNexa does not send medicine details, upload prescriptions, or manage orders.">
         <div className="action-row top-gap">
-          {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url(buyQuery.trim() || medicines[0]?.name || 'medicine')} target="_blank" rel="noopener noreferrer">{ph.name}</a>)}
+          {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url} target="_blank" rel="noopener noreferrer">{ph.name}</a>)}
         </div>
       </Card>
     </div>}
@@ -176,7 +202,7 @@ export function Medicines({ info, change, run, version }: any) {
     {tab === 'prescriptions' && <div className="grid columns">
       <Card title="Your prescriptions" note="Clinician-issued prescriptions appear here when they are issued.">
         {prescriptions.length ? prescriptions.map((item: any) => <Row key={item.id} Icon={ClipboardList} title={item.medicines.map((d: any) => d.name).join(', ')}
-          note={'By ' + item.author + ' · ' + when(item.created, info.profile.timezone)}>{item.clinician && <Pill value="Clinician-issued"/>}
+          note={(item.clinician ? 'Clinician-issued · ' + item.author : item.document ? 'From an upload · patient-confirmed' : 'Patient-entered') + ' · ' + when(item.created, info.profile.timezone)}>{item.clinician && <Pill value="Clinician-issued"/>}
           <button className="button small secondary" onClick={() => {setTarget(item);setModal('view');}}>View</button>
           {!item.clinician && <button className="button small secondary" onClick={() => {setTarget(item);setModal('remove');}}>Delete</button>}
         </Row>) : <Empty Icon={ClipboardList}>You have no saved prescriptions.</Empty>}
@@ -229,7 +255,6 @@ function MedicineRow({ item, setTarget, setModal, change }: any) {
     {item.status === 'stopped' && <Pill value="Stopped"/>}
     {item.allergy && <Pill value="Allergy match"/>}
     {alert && <Pill value="refill"/>}
-    {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url(item.name)} target="_blank" rel="noopener noreferrer">Buy · {ph.name}</a>)}
     <button className="button secondary small" onClick={() => {setTarget(item);setModal('history');}}>History</button>
     <button className="button secondary small" onClick={() => {setTarget(item);setModal('stock');}}>Update stock</button>
     <button className="button secondary small" onClick={async () => {
@@ -240,12 +265,12 @@ function MedicineRow({ item, setTarget, setModal, change }: any) {
   </Row>;
 }
 
-export function LabFields({ candidate = {}, today }: any) {
+export function LabFields({ candidate = {}, today, requireDate = false }: any) {
   return <div className="form-grid">
     <Field label="Test name" name="name" defaultValue={candidate.name || ''} required maxLength={200}/>
     <Field label="Result value" name="value" type="number" step="any" defaultValue={candidate.value ?? ''} required/>
     <Field label="Unit" name="unit" defaultValue={candidate.unit || ''} placeholder="g/dL" required maxLength={200}/>
-    <Field label="Result date" name="day" type="date" defaultValue={today} max={today} required/>
+    <Field label="Result date" name="day" type="date" defaultValue={candidate.day || (requireDate ? undefined : today)} max={today} required/>
     <Field label="Printed range, lower" name="low" type="number" step="any" defaultValue={candidate.low ?? ''}/>
     <Field label="Printed range, upper" name="high" type="number" step="any" defaultValue={candidate.high ?? ''}/>
   </div>;
@@ -287,9 +312,34 @@ function DocumentReview({ doc, today, close, change }: any) {
   const [revision, setRevision] = useState(0);
   const [added, setAdded] = useState<any>({});
   const [preview, setPreview] = useState(false);
+  const [originalUrl, setOriginalUrl] = useState('');
+  const [previewError, setPreviewError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [actionPending, setActionPending] = useState(false);
+  const manualDraft = useRef<{ payload: string; key: string } | null>(null);
   const state = useLoad('/health/documents/' + doc.id, revision);
+  const media = state.data?.media;
   useEffect(() => {
-    if (state.data?.status !== 'queued') return;
+    setOriginalUrl(''); setPreviewError('');
+    if (!preview || !media) return;
+    const controller = new AbortController();
+    let url = '';
+    readOriginalDocument(doc.id, media, controller.signal).then(blob => {
+      if (!controller.signal.aborted) {
+        url = URL.createObjectURL(blob);
+        setOriginalUrl(url);
+      }
+    }).catch(error => { if (!controller.signal.aborted) setPreviewError(error.message); });
+    return () => { controller.abort(); if (url) URL.revokeObjectURL(url); };
+  }, [preview, doc.id, media]);
+  async function documentAction(action: () => Promise<void>) {
+    setActionPending(true); setActionError('');
+    try { await action(); }
+    catch (error) { setActionError((error as Error).message); }
+    finally { setActionPending(false); }
+  }
+  useEffect(() => {
+    if (!['queued', 'running'].includes(state.data?.status)) return;
     const id = setTimeout(() => setRevision(n => n + 1), 2500);
     return () => clearTimeout(id);
   }, [state.data]);
@@ -300,21 +350,29 @@ function DocumentReview({ doc, today, close, change }: any) {
         <Pill value={item.status}/>
         {item.report_type && <Pill value={item.report_type}/>}
         <button className="button small secondary" onClick={() => setPreview(v => !v)}>{preview ? 'Hide original' : 'Preview original'}</button>
-        <a className="button small secondary" href={'/api/health/documents/' + item.id + '/download'} download>Download original</a>
-        {item.status === 'failed' && <button className="button small primary" onClick={async () => {
+        <button className="button small secondary" disabled={actionPending} onClick={() => documentAction(async () => {
+          const extension = ({'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'} as Record<string,string>)[item.media];
+          downloadBlob(await readOriginalDocument(item.id, item.media), 'wellnexa-document.' + extension);
+        })}>Download original</button>
+        {item.status === 'failed' && <button className="button small primary" disabled={actionPending} onClick={() => documentAction(async () => {
           await api('/health/documents/' + item.id + '/retry', 'POST', {});
           setRevision(n => n + 1);
           change();
-        }}>Retry extraction</button>}
+        })}>Retry extraction</button>}
       </div>
-      {preview && <div className="top-gap">{item.media === 'application/pdf'
-        ? <iframe title={'Original ' + item.name} src={'/api/health/documents/' + item.id + '/download?inline=1'} style={{width: '100%', height: '320px', border: '1px solid #d0d7de'}}/>
-        : <img alt={'Original ' + item.name} src={'/api/health/documents/' + item.id + '/download?inline=1'} style={{maxWidth: '100%', maxHeight: '320px'}}/>}</div>}
-      {item.status === 'queued' && <p className="muted">Extracting text in the background. This view refreshes automatically.</p>}
+      {actionError && <Alert danger>{actionError}</Alert>}
+      {preview && <div className="top-gap">
+        {previewError ? <Alert danger>{previewError}</Alert> : !originalUrl ? <p role="status">Loading original…</p> :
+          item.media === 'application/pdf'
+            ? <a className="button secondary" href={originalUrl} target="_blank" rel="noopener noreferrer">Open original PDF in a new tab</a>
+            : <img alt={'Original ' + item.name} src={originalUrl} style={{maxWidth: '100%', maxHeight: '320px'}}/>}
+      </div>}
+      {['queued','running'].includes(item.status) && <p className="muted">Extracting text in the background. This view refreshes automatically.</p>}
+      {item.status === 'failed' && <p className="muted">Retry extraction, or close this dialog and use {isLab ? 'Add lab result' : 'Add prescription'} to record the details yourself.</p>}
       {item.error && <Alert danger>{item.error}</Alert>}
       {item.warnings?.map((warning: string) => <Alert key={warning}>{warning}</Alert>)}
       {item.pages?.map((p: any, i: number) => <details key={i} className="extracted"><summary>Page {i + 1} · {p.mode}{p.confidence !== null ? ' · ' + p.confidence + '% confidence' : ''}</summary><pre>{p.text}</pre></details>)}
-      {(item.status !== 'queued' || item.error) && <div className="document-candidates">{[...(item.candidates || []), {}].map((candidate, i) => {
+      {!['queued','running','failed'].includes(item.status) && <div className="document-candidates">{[...(item.candidates || []), {}].map((candidate, i) => {
         const saved = added[i] || (candidate.status === 'confirmed' ? {outcome: 'confirmed', linked_record_id: candidate.linked_record_id} : null);
         return <details key={candidate.candidate_id || i} open={i === 0 || undefined}>
           <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : 'Enter details manually'}{saved ? ' · Saved' : ''}</summary>
@@ -322,14 +380,18 @@ function DocumentReview({ doc, today, close, change }: any) {
             const payload = isLab
               ? {candidate_id: candidate.candidate_id || null, lab: labInput(v)}
               : {candidate_id: candidate.candidate_id || null, prescription: prescriptionInput(v)};
-            const key = 'confirm-' + item.id + '-' + (candidate.candidate_id || ('manual-' + i));
+            const fingerprint = JSON.stringify(payload);
+            if (!candidate.candidate_id && manualDraft.current?.payload !== fingerprint) {
+              manualDraft.current = {payload: fingerprint, key: crypto.randomUUID()};
+            }
+            const key = candidate.candidate_id ? 'confirm-' + item.id + '-' + candidate.candidate_id : manualDraft.current!.key;
             const res = await api('/health/documents/' + item.id + '/confirm', 'POST', {idempotency_key: key, items: [payload]});
             const outcome = res.items?.[0] || {outcome: 'confirmed'};
             setAdded({...added, [i]: outcome});
             setRevision(n => n + 1);
             change();
           }} label={isLab ? 'Confirm lab result' : 'Confirm prescription'}>
-            {isLab ? <LabFields candidate={candidate} today={today}/> :
+            {isLab ? <LabFields candidate={candidate} today={today} requireDate/> :
               <div className="form-grid">{[['name','Medicine name'],['dose','Dose as written'],['frequency','Frequency'],['duration','Duration']].map(([key,label]) => <Field key={key} label={label} name={key + '0'} defaultValue={candidate[key] || ''} required maxLength={200}/>)}
                 <Field label="Prescription instructions" name="instructions" area/></div>}
           </Form>}
@@ -337,6 +399,14 @@ function DocumentReview({ doc, today, close, change }: any) {
       })}</div>}
     </>}</State>
   </Modal>;
+}
+
+function dateInProfileZone(instant: Date, timezone: string) {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(instant);
+  const value = (name: string) => parts.find(part => part.type === name)?.value;
+  return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
 export function Records({ info, change, version }: any) {
@@ -382,11 +452,7 @@ export function Records({ info, change, version }: any) {
       {conditions.length ? conditions.map((item: any) => <Row key={item.id} Icon={ClipboardList} title={item.name}
         note={[item.status, item.diagnosed_date ? day(item.diagnosed_date) : '', item.notes].filter(Boolean).join(' · ')}>
         <Pill value={item.status}/>
-        <button className="button small secondary" onClick={async () => {
-          const next = item.status === 'active' ? 'remission' : item.status === 'remission' ? 'resolved' : 'active';
-          await api('/health/conditions/' + item.id, 'PATCH', {status: next});
-          change();
-        }}>Cycle status</button>
+        <button className="button small secondary" onClick={() => {setTarget(item);setModal('condition-status');}}>Change status</button>
         <button className="button small secondary" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button>
       </Row>) : <Empty Icon={ClipboardList} action={<button className="button secondary" onClick={() => setModal('condition')}>Add condition</button>}>No medical conditions recorded.</Empty>}
     </Card>}
@@ -396,11 +462,20 @@ export function Records({ info, change, version }: any) {
     {modal === 'lab' && <DialogForm title="Record a lab result" close={close} label="Save result" onDone={change} onSave={(v: any) => api('/health/labs','POST',labInput(v))}>
       <LabFields today={info.today}/></DialogForm>}
     {modal === 'vital' && <DialogForm title="Log a vital reading" close={close} label="Save reading" onDone={change}
-      onSave={(v: any) => api('/health/metrics','POST',{metric:v.metric,value:Number(v.value),day:v.day,measured_at:v.measured_at ? new Date(v.measured_at).toISOString():null,detail:v.detail})}>
+      onSave={(v: any) => {
+        const measured = v.measured_at ? new Date(v.measured_at) : null;
+        if (measured && Number.isNaN(measured.getTime())) throw new Error('Enter a valid reading time.');
+        const day = measured ? dateInProfileZone(measured, info.profile.timezone || 'Asia/Kolkata') : v.day;
+        return api('/health/metrics','POST',{metric:v.metric,value:Number(v.value),day,measured_at:measured?.toISOString() ?? null,detail:v.detail});
+      }}>
       <Field label="Metric" name="metric" options={ [['systolic','Systolic pressure (mmHg)'],['diastolic','Diastolic pressure (mmHg)'],['glucose','Blood glucose (mg/dL)'],['pulse','Resting pulse (bpm)']]}/>
       <div className="form-grid"><Field label="Value" name="value" type="number" step="any" min=".01" required/>
       <Field label="Measurement date" name="day" type="date" defaultValue={info.today} max={info.today} required/></div>
-      <Field label="Exact reading time (optional)" name="measured_at" type="datetime-local"/><Field label="Notes" name="detail" area/>
+      <Field label="Exact reading time (optional)" name="measured_at" type="datetime-local" hint="Use your device’s local time. The saved date is calculated in your profile time zone."/><Field label="Notes" name="detail" area/>
+    </DialogForm>}
+    {modal === 'condition-status' && <DialogForm title="Update condition status" close={close} label="Save status" onDone={change}
+      onSave={(v: any) => api('/health/conditions/' + target.id, 'PATCH', {status: v.status})}>
+      <Field label="Status" name="status" options={['active','remission','resolved']} defaultValue={target.status}/>
     </DialogForm>}
     {modal === 'condition' && <DialogForm title="Add medical condition" close={close} label="Save condition" onDone={change}
       onSave={(v: any) => api('/health/conditions', 'POST', {...v, diagnosed_date: v.diagnosed_date || null})}>

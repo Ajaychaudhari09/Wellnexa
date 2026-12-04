@@ -1,18 +1,50 @@
 services:
-  wellnexa:
-    build: .
-    ports:
-      - "127.0.0.1:3000:8000"
+  demo-db:
+    image: postgres:16-alpine
+    profiles: [demo]
+    ports: ["127.0.0.1:55432:5432"]
     environment:
-      WELLNEXA_DEMO: "1"
+      POSTGRES_USER: wellnexa_demo
+      POSTGRES_DB: wellnexa_demo
+      POSTGRES_PASSWORD: ${WELLNEXA_LOCAL_DEMO_DB_PASSWORD:-synthetic-demo-only}
     volumes:
-      - wellnexa_state:/var/lib/wellnexa
-    read_only: true
-    tmpfs:
-      - /tmp:mode=1777,size=128m
-    security_opt:
-      - no-new-privileges:true
-    cap_drop:
-      - ALL
+      - demo_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wellnexa_demo -d wellnexa_demo"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  normal-db:
+    image: postgres:16-alpine
+    profiles: [normal]
+    ports: ["127.0.0.1:55433:5432"]
+    environment:
+      POSTGRES_USER: wellnexa_normal
+      POSTGRES_DB: wellnexa_normal
+      POSTGRES_PASSWORD: ${WELLNEXA_LOCAL_NORMAL_DB_PASSWORD:-}
+    volumes:
+      - normal_pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wellnexa_normal -d wellnexa_normal"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  demo-mailpit:
+    image: axllent/mailpit:v1.26.2
+    profiles: [demo]
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+
+  normal-mailpit:
+    image: axllent/mailpit:v1.26.2
+    profiles: [normal]
+    ports:
+      - "127.0.0.1:1026:1025"
+      - "127.0.0.1:8026:8025"
+
 volumes:
-  wellnexa_state:
+  demo_pg:
+  normal_pg:

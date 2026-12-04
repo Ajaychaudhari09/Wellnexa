@@ -14,10 +14,10 @@ def is_configured() -> bool:
 
 
 def _headers(extra: dict[str, str] | None = None) -> dict[str, str]:
-    headers = {
-        "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
-        "apikey": SUPABASE_SERVICE_ROLE_KEY,
-    }
+    headers = {"apikey": SUPABASE_SERVICE_ROLE_KEY}
+    # New Supabase secret API keys are not JWTs. The legacy service_role key is.
+    if not SUPABASE_SERVICE_ROLE_KEY.startswith("sb_secret_"):
+        headers["Authorization"] = f"Bearer {SUPABASE_SERVICE_ROLE_KEY}"
     if extra:
         headers.update(extra)
     return headers
@@ -72,8 +72,18 @@ def create_signed_url(path: str, expires_in: int = 300) -> str:
 
 
 def delete_object(path: str) -> None:
-    if not is_configured() or not path:
+    if not path:
         return
+    if not is_configured():
+        raise RuntimeError("Private document storage is not configured.")
     encoded = quote(path, safe="/")
     url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET_NAME}/{encoded}"
-    httpx.delete(url, headers=_headers(), timeout=15.0)
+    response = httpx.delete(url, headers=_headers(), timeout=15.0)
+    if response.status_code == 404:
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        if isinstance(body, dict) and body.get("code") == "NoSuchKey":
+            return  # Same object was already deleted; other 404s require investigation.
+    response.raise_for_status()

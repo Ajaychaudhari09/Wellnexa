@@ -1,0 +1,121 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from backend import education, evidence, local_model
+from backend.seed import SOURCES
+
+CASES = json.loads((Path(__file__).parent / "fixtures" / "nexa_retrieval_evaluation.json").read_text())
+STARTER_CATALOG = [
+    dict(zip(("title", "publisher", "url", "license", "summary", "approver"), (*item, "WellNexa reviewed")))
+    for item in SOURCES
+]
+
+
+class PublicCatalog:
+    def __init__(self, docs=STARTER_CATALOG):
+        self.docs = docs
+
+    def execute(self, sql):
+        assert "FROM knowledge" in sql
+        return iter(self.docs)
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda case: case["id"])
+def test_held_out_retrieval_and_abstention(case, monkeypatch):
+    monkeypatch.delenv("WELLNEXA_OLLAMA_MODEL", raising=False)
+    outcome = education.advice(PublicCatalog(), "not-a-user-secret", case["question"], False)
+    assert outcome["flag"] == case.get("flag")
+    if case.get("source"):
+        assert outcome["provider_mode"] == "deterministic_extractive"
+        assert outcome["sources"][0]["title"] == case["source"]
+        snippets = {doc["title"]: doc["summary"] for doc in STARTER_CATALOG}
+        for idx, source in enumerate(outcome["sources"], 1):
+            assert f'{snippets[source["title"]]} [{idx}]' in outcome["answer"]
+    else:
+        assert outcome["provider_mode"] == case["mode"]
+        if outcome["flag"] not in {"crisis", "emergency"}:
+            assert outcome["sources"] == []
+
+
+def test_catalog_rejects_invalid_sources_and_deduplicates_sections():
+    template = STARTER_CATALOG[0]
+    candidates = [
+        {**template, "url": "javascript:alert(1)"},
+        {**template, "url": "https://source.example@other.example/"},
+        {**template, "approver": ""},
+        {**template, "license": ""},
+        template,
+        {**template, "url": template["url"] + "#section"},
+    ]
+    assert [doc.url for doc in evidence.catalog(candidates)] == [template["url"]]
+
+
+def test_optional_model_only_receives_public_corpus_labels_and_exact_sentence_choices(monkeypatch):
+    calls = []
+
+    def spy(labels, sentence_candidates):
+        calls.append((labels, sentence_candidates))
+        return ([sentence_candidates[0]], "ollama:fixture:grounded-rank-v1")
+
+    monkeypatch.setenv("WELLNEXA_OLLAMA_MODEL", "fixture")
+    monkeypatch.setattr(local_model, "rank", spy)
+    outcome = education.advice(PublicCatalog(), "private-owner-123",
+                               "My phone is 999-1234. How does sleep help?", False)
+    [(public_terms, candidates)] = calls
+    assert public_terms == "sleep"
+    assert "999" not in repr(candidates) and "private-owner" not in repr(candidates)
+    assert outcome["answer"] == candidates[0][1] + " [1]"
+    assert outcome["provider_mode"] == "ollama_ranked"
+
+
+def test_model_never_receives_saved_records_or_safety_outcomes(monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("Model selection must not run")
+
+    monkeypatch.setattr(local_model, "select_evidence", fail)
+
+    def personal_rows(db, owner, kinds):
+        assert owner == "private-owner"
+        assert "journal" not in kinds
+        return [{"id": "stored-01", "kind": "fitness", "metric": "steps", "value": 1234,
+                 "day": "2026-10-01", "unit": "steps"}]
+
+    monkeypatch.setattr(education, "entries", personal_rows)
+    own = education.advice(None, "private-owner", "Mere kadam dikhao", True)
+    assert own["sources"] == [{"title": "Your saved fitness record", "record": "stored-01"}]
+    safe = education.advice(None, "private-owner", "Mujhe saans nahi aa rahi", True)
+    assert safe["flag"] == "emergency"
+
+
+def test_model_rejects_unvalidated_text_and_never_connects_in_production(monkeypatch):
+    calls = []
+
+    class FixtureConnection:
+        status = 200
+
+        def __init__(self, host, port, timeout):
+            calls.append((host, port, timeout))
+
+        def request(self, *args):
+            pass
+
+        def read(self, *args):
+            body = {"ids": [0], "answer": "Unapproved medical output"}
+            return json.dumps({"message": {"content": json.dumps(body)}}).encode()
+
+        def getresponse(self):
+            return self
+
+        def close(self):
+            pass
+
+    choices = [(2, "Reviewed public content only.", {"title": "A"}), (1, "Also reviewed.", {"title": "B"})]
+    monkeypatch.setenv("WELLNEXA_OLLAMA_MODEL", "fixture")
+    monkeypatch.setattr(local_model.http.client, "HTTPConnection", FixtureConnection)
+    assert local_model.rank("public education", choices) == (choices, None)
+    assert len(calls) == 1
+    monkeypatch.setenv("WELLNEXA_ENV", "production")
+    assert local_model.rank("public education", choices) == (choices, None)
+    assert len(calls) == 1
