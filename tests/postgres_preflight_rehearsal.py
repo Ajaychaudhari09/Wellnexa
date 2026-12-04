@@ -9,10 +9,11 @@ from alembic.config import Config
 from sqlalchemy import create_engine, inspect
 from sqlalchemy.engine import make_url
 
-from migrations.preflight import REQUIRED, USER_UPDATE, database_issues
+from migrations.preflight import REQUIRED, USER_UPDATE, database_issues, postgres_report_issues
 
 
 def run(url):
+    use_report_rls = os.getenv("WELLNEXA_PG_TEST_REPORT_RLS") == "1"
     target = make_url(url)
     if (
         target.drivername != "postgresql+psycopg"
@@ -36,13 +37,17 @@ def run(url):
         conn.exec_driver_sql(f'GRANT USAGE ON SCHEMA public TO "{app_role}"')
         for table, grants in REQUIRED.items():
             conn.exec_driver_sql(f'GRANT {", ".join(grants)} ON public.{table} TO "{app_role}"')
+            if use_report_rls:
+                conn.exec_driver_sql(f'ALTER TABLE public.{table} ENABLE ROW LEVEL SECURITY')
+                conn.exec_driver_sql(f'CREATE POLICY wellnexa_runtime_access ON public.{table} TO "{app_role}" USING (true) WITH CHECK (true)')
         conn.exec_driver_sql(f'GRANT UPDATE ({", ".join(USER_UPDATE)}) ON public.users TO "{app_role}"')
         conn.exec_driver_sql(f'GRANT USAGE ON SEQUENCE public.audit_id_seq TO "{app_role}"')
     runtime_url = target.set(username=app_role, password=None)
     runtime_engine = create_engine(runtime_url)
     with runtime_engine.begin() as conn:
         conn.exec_driver_sql("SET TRANSACTION READ ONLY")
-        assert not (issues := database_issues(conn)), issues
+        assert not (issues := database_issues(conn, allow_runtime_rls=use_report_rls)), issues
+        assert not postgres_report_issues(conn)
     runtime_engine.dispose()
     print("PostgreSQL preflight accepts restricted runtime login; refuses migration-owner privileges.")
 
@@ -59,7 +64,7 @@ def run(url):
         os.environ.update(DATABASE_URL=runtime_url.render_as_string(hide_password=False),
                           WELLNEXA_LOCAL_LAUNCH="1", WELLNEXA_TESTING="1", WELLNEXA_NO_WORKER="1",
                           WELLNEXA_STATE=state, WELLNEXA_ENV="", WELLNEXA_DEMO="0", RENDER="false",
-                          EMAIL_PROVIDER="")
+                          EMAIL_PROVIDER="", WELLNEXA_DOCUMENT_STORAGE="postgres" if use_report_rls else "")
         from backend.main import app
 
         with TestClient(app, headers={"X-WellNexa-Request": "1"}) as client:
@@ -70,10 +75,38 @@ def run(url):
             assert signed_up.status_code == 201, signed_up.text
             assert client.get("/api/auth/me").status_code == 200
             assert client.get("/api/health/workspace").status_code == 200
+            if use_report_rls:
+                import fitz
+                from backend import files
+                from backend.store import connect
+                with fitz.open() as pdf:
+                    page = pdf.new_page()
+                    page.insert_text((60, 60), "Synthetic lab report. Hemoglobin: 13.2 g/dL.")
+                    raw = pdf.tobytes()
+                up = client.post("/api/health/documents", data={"category": "report"},
+                                 files={"file": ("fixture.pdf", raw, "application/pdf")})
+                assert up.status_code == 202, up.text
+                ident = up.json()["id"]
+                with connect(write=False) as db:
+                    row = db.execute("SELECT body,storage_path FROM documents WHERE id=?", (ident,)).fetchone()
+                    assert row["storage_path"] is None and bytes(row["body"]) != raw
+                assert files.run_one()
+                assert client.get(f"/api/health/documents/{ident}").json()["status"] == "needs_review"
+                assert client.get(f"/api/health/documents/{ident}/download").content == raw
+                with TestClient(app, headers={"X-WellNexa-Request": "1"}) as second:
+                    assert second.post("/api/auth/register", json={
+                        "name": "Synthetic Second", "email": "second-runtime@example.invalid",
+                        "password": "Synthetic-Rehearsal-Only-4", "role": "patient",
+                    }).status_code == 201
+                    assert second.get(f"/api/health/documents/{ident}/download").status_code == 404
+                print("PostgreSQL RLS runtime stored only ciphertext; OCR and owner downloads work; another account was refused.")
             deleted = client.request("DELETE", "/api/account", json={
                 "password": "Synthetic-Rehearsal-Only-3", "confirmation": "DELETE MY ACCOUNT",
             })
             assert deleted.status_code == 200, deleted.text
+            if use_report_rls:
+                with connect(write=False) as db:
+                    assert not db.execute("SELECT 1 FROM documents WHERE id=?", (ident,)).fetchone()
     print("Restricted role can start FastAPI, register, audit, read dashboard and delete a synthetic account.")
     migration_engine.dispose()
 

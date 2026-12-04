@@ -4,13 +4,20 @@ from urllib.parse import quote
 
 import httpx
 
+DOCUMENT_STORAGE = os.getenv("WELLNEXA_DOCUMENT_STORAGE", "").strip().lower()
+
+
+def postgres_only() -> bool:
+    return DOCUMENT_STORAGE == "postgres"
+
+
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 SUPABASE_BUCKET_NAME = os.getenv("SUPABASE_BUCKET_NAME", "wellnexa-documents")
 
 
 def is_configured() -> bool:
-    return bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and SUPABASE_BUCKET_NAME)
+    return not postgres_only() and bool(SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY and SUPABASE_BUCKET_NAME)
 
 
 def _headers(extra: dict[str, str] | None = None) -> dict[str, str]:

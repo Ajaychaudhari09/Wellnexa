@@ -36,7 +36,11 @@ if PRODUCTION and (not PUBLIC_URL.startswith("https://") or not FRONTEND_URL.sta
     raise RuntimeError("Production requires HTTPS API and frontend URLs and transactional email settings.")
 if ON_RENDER and not email_service.hosted_mail_configured():
     raise RuntimeError("Render requires a configured Resend API or authenticated Vercel Gmail bridge; direct SMTP is unsupported on Free.")
-if PRODUCTION and not storage.is_configured():
+if PRODUCTION and storage.DOCUMENT_STORAGE not in ("", "postgres", "supabase"):
+    raise RuntimeError("Use a supported private document storage mode.")
+if PRODUCTION and storage.postgres_only() and storage.SUPABASE_SERVICE_ROLE_KEY:
+    raise RuntimeError("PostgreSQL report mode must not have a Supabase service-role key.")
+if PRODUCTION and not (storage.postgres_only() or storage.is_configured()):
     raise RuntimeError("Production requires private document storage configuration.")
 
 
@@ -50,6 +54,9 @@ def _is_allowed_origin(origin: str | None) -> bool:
 @asynccontextmanager
 async def lifespan(app):
     initialize()
+    if PRODUCTION and storage.postgres_only():
+        from .store import verify_private_report_database
+        verify_private_report_database()
     from .seed import bootstrap
     bootstrap(DEMO)
     stop = threading.Event()

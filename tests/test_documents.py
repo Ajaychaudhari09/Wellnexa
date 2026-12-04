@@ -214,3 +214,47 @@ def test_owner_original_export_matches_uploaded_file(cloud, monkeypatch):
     assert ident not in other.get("/api/account/export/json").json()["original_documents_base64"]
     assert patient.delete(f"/api/health/record/{ident}").status_code == 200
     assert not originals
+
+
+def test_postgres_report_mode_seals_bytes_and_restricts_reads(monkeypatch):
+    monkeypatch.setattr(files.storage, "DOCUMENT_STORAGE", "postgres")
+    monkeypatch.setattr(files, "PRODUCTION", True)
+    monkeypatch.setattr(files.storage, "upload_bytes", lambda *args: pytest.fail("unexpected bucket upload"))
+    owner, account = register_patient()
+    other, _ = register_patient()
+    guest = TestClient(app, headers=HEAD)
+    raw = make_pdf("Synthetic no private data")
+    up = lambda: owner.post("/api/health/documents", data={"category": "report"},
+                           files={"file": ("fixture.pdf", raw, "application/pdf")})
+    assert up().status_code == 403
+    with connect() as db:
+        db.execute("UPDATE users SET email_verified=1 WHERE id=?", (account["id"],))
+    saved = up()
+    assert saved.status_code == 202, saved.text
+    ident = saved.json()["id"]
+    with connect(write=False) as db:
+        row = db.execute("SELECT body,storage_path FROM documents WHERE id=?", (ident,)).fetchone()
+        assert row["storage_path"] is None and bytes(row["body"]) != raw
+    path = f"/api/health/documents/{ident}/download"
+    assert guest.get(path).status_code == 401
+    assert other.get(path).status_code == 404
+    received = owner.get(path)
+    assert received.status_code == 200 and received.content == raw
+    assert received.headers["cache-control"] == "no-store"
+    assert other.delete(f"/api/health/record/{ident}").status_code == 404
+    assert owner.delete(f"/api/health/record/{ident}").status_code == 200
+    with connect(write=False) as db:
+        assert not db.execute("SELECT 1 FROM documents WHERE id=?", (ident,)).fetchone()
+
+
+@pytest.mark.parametrize(("limit", "status"), [("ACCOUNT_STORAGE_LIMIT", 413), ("PROJECT_STORAGE_LIMIT", 507)])
+def test_postgres_report_quota_is_enforced_transactionally(monkeypatch, limit, status):
+    monkeypatch.setattr(files.storage, "DOCUMENT_STORAGE", "postgres")
+    monkeypatch.setattr(files, limit, 32)
+    owner, account = register_patient()
+    response = owner.post("/api/health/documents", data={"category": "report"},
+                          files={"file": ("quota.pdf", make_pdf("Quota fixture"), "application/pdf")})
+    assert response.status_code == status, response.text
+    with connect(write=False) as db:
+        assert not db.execute("SELECT 1 FROM entries WHERE owner=? AND kind='document'",
+                              (account["id"],)).fetchone()

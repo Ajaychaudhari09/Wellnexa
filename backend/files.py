@@ -20,10 +20,12 @@ from . import storage
 from .auth import attempt, authenticate, transaction
 from .care import patient
 from .health import get_profile, local_day, owned, payload
-from .store import audit, connect, entries, now, open_bytes, put, seal_bytes, uid, unpack
+from .store import PRODUCTION, audit, connect, entries, now, open_bytes, put, seal_bytes, uid, unpack
 
 router = APIRouter(prefix="/api/health/documents", tags=["Documents"])
 LIMIT = 10 * 1024 * 1024
+ACCOUNT_STORAGE_LIMIT = 24 * 1024 * 1024
+PROJECT_STORAGE_LIMIT = 96 * 1024 * 1024
 
 
 class ConfirmLab(S.Input):
@@ -80,6 +82,8 @@ def upload_user(request: Request):
         user = authenticate(request, db)
         if user["role"] != "patient":
             raise HTTPException(403, "Patient access is required.")
+        if PRODUCTION and storage.postgres_only() and not user["email_verified"]:
+            raise HTTPException(403, "Verify your email in Settings before uploading a report.")
         return user
 
 
@@ -137,8 +141,18 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
             db.execute("INSERT INTO documents(id,body,state,storage_path) VALUES(?,?,'queued',?)",
                        (document_id, b"", spath))
         else:
+            encrypted = seal_bytes(raw, f"file:{ident}:{document_id}")
+            if storage.postgres_only():
+                # connect() serializes writes: quota check and insertion commit together.
+                personal = db.execute("""SELECT coalesce(sum(length(d.body)),0)
+                    FROM documents d JOIN entries e ON e.id=d.id WHERE e.owner=?""", (ident,)).fetchone()[0]
+                if personal + len(encrypted) > ACCOUNT_STORAGE_LIMIT:
+                    raise HTTPException(413, "Report storage limit reached. Delete an old report and try again.")
+                total = db.execute("SELECT coalesce(sum(length(body)),0) FROM documents").fetchone()[0]
+                if total + len(encrypted) > PROJECT_STORAGE_LIMIT:
+                    raise HTTPException(507, "Report storage is full. Try again later.")
             db.execute("INSERT INTO documents(id,body,state,storage_path) VALUES(?,?,'queued',NULL)",
-                       (document_id, seal_bytes(raw, f"file:{ident}:{document_id}")))
+                       (document_id, encrypted))
         audit(db, ident, "uploaded", "document")
     return {"id": document_id, "status": "queued"}
 

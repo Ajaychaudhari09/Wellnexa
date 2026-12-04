@@ -135,3 +135,16 @@ def test_render_accepts_google_via_signed_https_bridge(tmp_path):
         "WELLNEXA_MAIL_SHARED_KEY": "bc" * 32,
     })
     assert result.returncode == 0, result.stderr
+
+
+def test_hosted_postgres_reports_need_no_service_role_key(tmp_path):
+    config = {"WELLNEXA_DOCUMENT_STORAGE": "postgres", "SUPABASE_SERVICE_ROLE_KEY": ""}
+    result = app_import(tmp_path, config, code="""
+from backend.main import app, storage
+assert storage.postgres_only() and not storage.is_configured()
+assert "/api/admin/users" not in app.openapi()["paths"]
+""")
+    assert result.returncode == 0, result.stderr
+    prohibited = app_import(tmp_path, {**config, "SUPABASE_SERVICE_ROLE_KEY": "not-a-real-key"})
+    assert prohibited.returncode != 0
+    assert "must not have a Supabase service-role key" in prohibited.stderr

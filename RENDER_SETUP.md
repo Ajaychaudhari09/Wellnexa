@@ -42,6 +42,26 @@ RESEND_FROM=WellNexa <verified-sender@example.org>
 
 Keep the bucket private. Keep database URLs, signing/encryption keys and storage credentials on the backend. Set Vercel's `NEXT_PUBLIC_API_URL` to the actual Render API origin, not a placeholder or the frontend URL. Vercel builds proxy only `/api/auth/*` through the frontend origin so session cookies are first-party; direct data and document requests still use the Render origin and must be on its explicit CORS allowlist. Verify tenant hostnames before cutover rather than guessing from service names. Explicitly list each trusted preview origin if one is needed; never allow arbitrary preview domains.
 
+## Private encrypted report storage without a broad project key
+
+For the WellNexa capstone deployment set `WELLNEXA_DOCUMENT_STORAGE=postgres`
+on Render. Leave `SUPABASE_SERVICE_ROLE_KEY` **unset**. Original reports are
+encrypted with the app data key and stored in the existing private PostgreSQL
+`documents.body` column, using the restricted runtime login. Browsers download
+through the owner-checked FastAPI endpoint; shared care records still require
+explicit consent. No public bucket, signed bypass URL, or Supabase Storage API
+credential is used. The existing empty private bucket is unchanged.
+
+Startup checks the database version, audit triggers, runtime grants, and
+browser-role access; it refuses to start if existing reports still refer to
+Storage objects. Hosted uploads require a verified email. Upload limits:
+10 MiB per report, 24 MiB per account, and 96 MiB of ciphertext for the app.
+These are application limits, not a guarantee that the database cannot fill.
+Back up PostgreSQL and retain the encryption keys separately; for this mode
+the report originals are part of the database backup. Rehearse a private restore
+before admitting real patient records. Do not treat the capstone deployment as
+a production health-record system without a retention and recovery plan.
+
 ## Google SMTP through Vercel (no Resend or Render upgrade)
 
 Render Free cannot connect to Gmail SMTP. Set the Vercel Node.js function to send

@@ -363,6 +363,18 @@ def connect(write=True):
         db.close()
 
 
+def verify_private_report_database():
+    """Fail closed before serving reports if runtime or direct access is unsafe."""
+    from migrations.preflight import database_issues, postgres_report_issues
+
+    with _pg_engine(DATABASE_URL, True).begin() as conn:
+        conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+        conn.exec_driver_sql("SET LOCAL statement_timeout TO '10s'")
+        issues = database_issues(conn, allow_runtime_rls=True) + postgres_report_issues(conn)
+    if issues:
+        raise RuntimeError("Private PostgreSQL report preflight: " + "; ".join(issues))
+
+
 def initialize():
     if USE_POSTGRES:
         from alembic.config import Config

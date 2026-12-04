@@ -67,7 +67,7 @@ def hosted_url(value, project):
     return url.set(drivername="postgresql+psycopg")
 
 
-def database_issues(conn):
+def database_issues(conn, *, allow_runtime_rls=False):
     """Inspect privilege and schema metadata using the exact runtime login."""
     issues = []
     if conn.execute(text("""
@@ -107,7 +107,14 @@ def database_issues(conn):
             issues.append(f"Runtime login can truncate {target}.")
         if name in REQUIRED and conn.execute(text("SELECT row_security_active(CAST(:table AS regclass))"),
                                              {"table": target}).scalar_one():
-            issues.append(f"Runtime row-security policies for {target} require isolated CRUD review.")
+            exact_policy = allow_runtime_rls and conn.execute(text("""
+                SELECT EXISTS (SELECT 1 FROM pg_policies
+                 WHERE schemaname='public' AND tablename=:name AND policyname='wellnexa_runtime_access'
+                   AND roles=ARRAY[current_user]::name[] AND cmd='ALL'
+                   AND permissive='PERMISSIVE' AND qual='true' AND with_check='true')
+            """), {"name": name}).scalar_one()
+            if not exact_policy:
+                issues.append(f"Runtime row-security policies for {target} require isolated CRUD review.")
         for role in CLIENT_ROLES:
             public_access = conn.execute(text("""
                 SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=:role)
@@ -161,6 +168,12 @@ def database_issues(conn):
     return issues
 
 
+def postgres_report_issues(conn):
+    if conn.execute(text("SELECT EXISTS (SELECT 1 FROM public.documents WHERE storage_path IS NOT NULL)")).scalar_one():
+        return ["Existing object-backed reports must be migrated and verified before switching to PostgreSQL report storage."]
+    return []
+
+
 def storage_issue(project):
     if (
         storage.SUPABASE_URL != f"https://{project}.supabase.co"
@@ -195,21 +208,25 @@ def main():
         with engine.begin() as conn:
             conn.exec_driver_sql("SET TRANSACTION READ ONLY")
             conn.exec_driver_sql("SET LOCAL statement_timeout TO '10s'")
-            issues = database_issues(conn)
+            issues = database_issues(conn, allow_runtime_rls=storage.postgres_only())
+            if storage.postgres_only() and not issues:
+                issues.extend(postgres_report_issues(conn))
     except Exception:
         print("Blocked: could not complete the read-only database inspection. Verify the DSN, certificate, and grants privately.",
               file=sys.stderr)
         return 1
     finally:
         engine.dispose()
-    storage_error = storage_issue(args.expected_project_ref)
+    storage_error = None if storage.postgres_only() else storage_issue(args.expected_project_ref)
+    if storage.postgres_only() and storage.SUPABASE_SERVICE_ROLE_KEY:
+        storage_error = "PostgreSQL report mode must not have a Supabase service-role key."
     if storage_error:
         issues.append(storage_error)
     for issue in issues:
         print(f"Blocked: {issue}", file=sys.stderr)
     if issues:
         return 1
-    print("Read-only database and private-bucket checks passed. Restore rehearsal and synthetic workflow checks remain required.")
+    print("Read-only database and private report storage checks passed. Verify restore and synthetic workflows separately.")
     return 0
 
 
