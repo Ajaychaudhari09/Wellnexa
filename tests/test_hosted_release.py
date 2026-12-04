@@ -124,3 +124,14 @@ def test_render_accepts_session_pooler_of_the_same_project(tmp_path):
     value = f"postgresql://runtime.{PROJECT}:fixture-password@aws-0-example.pooler.supabase.com:5432/postgres?sslmode=verify-full"
     result = app_import(tmp_path, {"SUPABASE_URL": STORAGE, "DATABASE_URL": value})
     assert result.returncode == 0, result.stderr
+
+
+def test_render_accepts_google_via_signed_https_bridge(tmp_path):
+    result = app_import(tmp_path, {
+        "EMAIL_PROVIDER": "gmail_vercel",
+        "RESEND_API_KEY": "",
+        "RESEND_FROM": "",
+        "WELLNEXA_MAIL_BRIDGE_URL": "https://app.example.test/api/internal/account-mail",
+        "WELLNEXA_MAIL_SHARED_KEY": "bc" * 32,
+    })
+    assert result.returncode == 0, result.stderr

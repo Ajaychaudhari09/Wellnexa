@@ -1,12 +1,78 @@
+import hmac
+import json
 import logging
 import os
+import re
 import smtplib
 import ssl
+import time
+from urllib.parse import urlsplit
 from email.message import EmailMessage
 
 import httpx
 
 logger = logging.getLogger("wellnexa")
+
+
+BRIDGE_PATH = "/api/internal/account-mail"
+
+
+def _bridge_settings():
+    endpoint = os.getenv("WELLNEXA_MAIL_BRIDGE_URL", "").strip()
+    shared_key = os.getenv("WELLNEXA_MAIL_SHARED_KEY", "").strip()
+    try:
+        url = urlsplit(endpoint)
+        frontend = urlsplit(os.getenv("FRONTEND_URL", "").strip())
+    except ValueError:
+        return None
+    if (not re.fullmatch(r"[a-f0-9]{64}", shared_key) or url.scheme != "https"
+            or not frontend.hostname or url.netloc != frontend.netloc or frontend.scheme != "https"
+            or url.path != BRIDGE_PATH or url.query or url.fragment or url.username or url.password):
+        return None
+    return endpoint, bytes.fromhex(shared_key)
+
+
+def hosted_mail_configured():
+    provider = os.getenv("EMAIL_PROVIDER", "").strip().lower()
+    if provider == "gmail_vercel":
+        return _bridge_settings() is not None
+    return (provider == "resend" and bool(os.getenv("RESEND_API_KEY", "").strip())
+            and bool(os.getenv("RESEND_FROM", "").strip()))
+
+
+def _bridge_account_mail(to, kind, code, **extra):
+    settings = _bridge_settings()
+    if not settings:
+        return False
+    endpoint, shared_key = settings
+    body = json.dumps({"to": to, "kind": kind, "code": code, **extra}, separators=(",", ":")).encode()
+    timestamp = str(int(time.time()))
+    prefix = f"WellNexa:mail:v1:{BRIDGE_PATH}:POST:{timestamp}:".encode()
+    signature = hmac.digest(shared_key, prefix + body, "sha256").hex()
+    try:
+        response = httpx.post(endpoint, content=body, follow_redirects=False, timeout=20.0,
+                              headers={"Content-Type": "application/json", "X-WellNexa-Mail-Time": timestamp,
+                                       "X-WellNexa-Mail-Signature": signature})
+        if response.status_code == 200 and response.json() == {"ok": True}:
+            return True
+    except (httpx.HTTPError, ValueError):
+        pass
+    logger.warning("Account mail bridge did not confirm SMTP acceptance.")
+    return False
+
+
+def send_account_mail(to, kind, code, origin, role=None):
+    if os.getenv("EMAIL_PROVIDER", "").strip().lower() == "gmail_vercel":
+        return _bridge_account_mail(to, kind, code, **({"role": role} if kind == "verify_email" else {}))
+    if kind == "reset_link":
+        return send_email(to, "Reset your WellNexa password",
+                          f"Open this single-use link within 30 minutes: {origin}/#reset={code}")
+    if kind == "verify_email":
+        destination, where = ("profile", "Professional profile") if role == "doctor" else ("settings", "Settings → Security")
+        text = (f"Open {origin}/#{destination}. After signing in, open {where} and select Enter token.\n\n"
+                f"Verification token: {code}\n\nThis token is single-use and expires in 30 minutes.")
+        return send_email(to, "Verify your WellNexa email", text)
+    return False
 
 
 def _gmail_alias(gmail_user: str) -> str:
@@ -136,6 +202,8 @@ def send_email(to_email: str, subject: str, text_body: str, html_body: str | Non
 
 
 def send_password_reset_otp(to_email: str, otp: str) -> bool:
+    if os.getenv("EMAIL_PROVIDER", "").strip().lower() == "gmail_vercel":
+        return _bridge_account_mail(to_email, "reset_otp", otp)
     subject = "Your WellNexa AI Password Reset Code"
     text_body = (
         f"Your WellNexa AI password reset verification code is: {otp}\n\n"

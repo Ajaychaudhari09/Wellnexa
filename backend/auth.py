@@ -314,9 +314,7 @@ def forgot(data: S.Forgot, request: Request, background_tasks: BackgroundTasks):
                 db.execute("INSERT INTO resets VALUES(?,?,?)", (digest(token), user["id"], now() + 1800))
                 audit(db, user["id"], "reset_requested", "account")
     if allowed:
-        link = f"{origin}/#reset={token}"
-        background_tasks.add_task(email_service.send_email, data.email, "Reset your WellNexa password",
-                                  f"Open this single-use link within 30 minutes: {link}")
+        background_tasks.add_task(email_service.send_account_mail, data.email, "reset_link", token, origin)
     return {"message": "If the account exists, a reset link has been requested."}
 
 
@@ -348,15 +346,7 @@ def request_email_verification(background_tasks: BackgroundTasks,
     db.execute("DELETE FROM email_verifications WHERE user_id=?", (user["id"],))
     db.execute("INSERT INTO email_verifications VALUES(?,?,?)", (digest(token), user["id"], now() + 1800))
     audit(db, user["id"], "email_verification_requested", "account")
-    destination, instructions = (
-        ("profile", "After signing in, open Professional profile and select Enter token.")
-        if user["role"] == "doctor"
-        else ("settings", "After signing in, open Settings → Security and select Enter token.")
-    )
-    text = (f"Open {origin}/#{destination}. {instructions}\n\n"
-            f"Verification token: {token}\n\n"
-            "This token is single-use and expires in 30 minutes.")
-    background_tasks.add_task(email_service.send_email, user["email"], "Verify your WellNexa email", text)
+    background_tasks.add_task(email_service.send_account_mail, user["email"], "verify_email", token, origin, user["role"])
     return {"ok": True}
 
 

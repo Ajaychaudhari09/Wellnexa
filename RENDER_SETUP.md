@@ -42,6 +42,39 @@ RESEND_FROM=WellNexa <verified-sender@example.org>
 
 Keep the bucket private. Keep database URLs, signing/encryption keys and storage credentials on the backend. Set Vercel's `NEXT_PUBLIC_API_URL` to the actual Render API origin, not a placeholder or the frontend URL. Vercel builds proxy only `/api/auth/*` through the frontend origin so session cookies are first-party; direct data and document requests still use the Render origin and must be on its explicit CORS allowlist. Verify tenant hostnames before cutover rather than guessing from service names. Explicitly list each trusted preview origin if one is needed; never allow arbitrary preview domains.
 
+## Google SMTP through Vercel (no Resend or Render upgrade)
+
+Render Free cannot connect to Gmail SMTP. Set the Vercel Node.js function to send
+through Gmail on port 465; the Render API continues to own account and password
+reset logic and calls the Vercel mail route over HTTPS. The function accepts
+only short-lived authenticated requests and fixed verification or reset
+templates. There is no public send-mail form.
+
+In the **Vercel Production** environment, set `GMAIL_USER`,
+`GMAIL_APP_PASSWORD` (a Google app password from an account with 2-Step
+Verification, not the Google account password), `WELLNEXA_MAIL_FRONTEND_URL`
+(the exact public HTTPS frontend origin with no slash), and
+`WELLNEXA_MAIL_SHARED_KEY` (a dedicated random 32-byte secret encoded as 64
+lowercase hex characters). Keep all four server-only. Do not share them in
+chat, commit them, put them in a Next.js public variable, or log signed
+requests, reset codes or message content. For a public demo prefer a
+dedicated Google mailbox, not a personal primary mailbox.
+
+On **Render**, use `EMAIL_PROVIDER=gmail_vercel`,
+`WELLNEXA_MAIL_BRIDGE_URL=https://wellnexa-health.vercel.app/api/internal/account-mail`
+and the same `WELLNEXA_MAIL_SHARED_KEY`. This URL must match the configured
+frontend origin, and requests do not follow redirects. Do **not** enter the
+Gmail password on Render. Remove the unused Resend settings only once the
+replacement is verified. Local synthetic demo stays on Mailpit. The
+signature's 45-second window limits reuse; the existing FastAPI account and
+IP rate limits apply before requests are signed.
+
+First deploy the Vercel mail endpoint with production secrets, confirm it
+rejects unauthenticated requests, then switch the matched Render build after
+database and private Storage preflight. Use a consenting synthetic test
+account to verify actual inbox delivery and password reset before declaring
+the cutover complete. HTTP acceptance by Gmail does not prove inbox receipt.
+
 ## Private clinical operations
 
 Use [the migration runbook](migrations/README.md) with a separately scoped `WELLNEXA_MIGRATION_URL` on the operator workstation. Do not set that privileged URL in Render. Use the provider's CA and certificate verification for remote PostgreSQL connections.

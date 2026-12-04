@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 
-from . import auth, care, education, files, health, schemas as S, storage
+from . import auth, care, education, email_service, files, health, schemas as S, storage
 from pydantic import Field
 
 from .store import ON_RENDER, PRODUCTION, ROOT, audit, connect, entries, initialize, now, put, uid
@@ -31,15 +31,11 @@ ALLOWED_ORIGINS = set(filter(None, [PUBLIC_URL, FRONTEND_URL, *_RAW_ORIGINS]))
 if not PRODUCTION:
     ALLOWED_ORIGINS.update({"http://localhost:5173", "http://127.0.0.1:5173", "http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8000", "http://127.0.0.1:8000"})
 
-_has_mail = bool(os.getenv("WELLNEXA_SMTP_HOST") or os.getenv("EMAIL_HOST") or os.getenv("EMAIL_PROVIDER", "").lower() in ("resend", "gmail_smtp"))
+_has_mail = bool(os.getenv("WELLNEXA_SMTP_HOST") or os.getenv("EMAIL_HOST") or os.getenv("EMAIL_PROVIDER", "").lower() in ("resend", "gmail_smtp", "gmail_vercel"))
 if PRODUCTION and (not PUBLIC_URL.startswith("https://") or not FRONTEND_URL.startswith("https://") or not _has_mail):
     raise RuntimeError("Production requires HTTPS API and frontend URLs and transactional email settings.")
-if ON_RENDER and (
-    os.getenv("EMAIL_PROVIDER", "").strip().lower() != "resend"
-    or not os.getenv("RESEND_API_KEY", "").strip()
-    or not os.getenv("RESEND_FROM", "").strip()
-):
-    raise RuntimeError("Render requires a configured Resend HTTPS provider and sender.")
+if ON_RENDER and not email_service.hosted_mail_configured():
+    raise RuntimeError("Render requires a configured Resend API or authenticated Vercel Gmail bridge; direct SMTP is unsupported on Free.")
 if PRODUCTION and not storage.is_configured():
     raise RuntimeError("Production requires private document storage configuration.")
 
