@@ -1,5 +1,5 @@
 'use client';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Apple, BookOpen, Check, Droplets, Footprints, Gauge, Heart, Leaf, Moon, Scale, ShoppingBasket, Wind } from 'lucide-react';
 import { Add, Alert, api, Card, Chart, Confirm, count, day, DialogForm, Empty, Emergency, Field, list, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad } from './ui';
 import { labels, metricValue, series } from './patient';
@@ -10,6 +10,8 @@ function nutrientSummary(nutrients: any) {
     typeof nutrients?.[key] === 'number' && Number.isFinite(nutrients[key]) ? count(nutrients[key]) + ' ' + unit : unit + ' unknown',
   ).join(' · ');
 }
+
+const foodMeals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 
 export function Nutrition({ info, change, version }: any) {
   const [tab, setTab] = useState('log');
@@ -27,39 +29,79 @@ export function Nutrition({ info, change, version }: any) {
   const [nlResult, setNlResult] = useState<any>(null);
   const [portions, setPortions] = useState<string[]>([]);
   const [mealType, setMealType] = useState('Lunch');
+  const [draftDay, setDraftDay] = useState(info.today);
+  const [parsing, setParsing] = useState(false);
+  const [parseError, setParseError] = useState('');
+  const parseRevision = useRef(0);
+  const savingFood = useRef(false);
+  const [foodDraft, setFoodDraft] = useState<{ meal: string; day: string; repeat: boolean }>({ meal: 'Breakfast', day: info.today, repeat: false });
   const [foodName, setFoodName] = useState('');
   const [foodAmount, setFoodAmount] = useState('');
   const catalog = new Map<string, any>((foods.data ?? []).map((item: any) => [item.name, item]));
   const estimates = (nlResult?.items ?? []).map((item: any, i: number) => servingEstimate(catalog.get(item.food), Number(portions[i])));
   const manualEstimate = servingEstimate(catalog.get(foodName.trim()), Number(foodAmount));
-  const openFood = () => {setFoodName('');setFoodAmount('');setModal('food');};
-  async function parseMealText(e: any) {
-    e.preventDefault();
-    if (!nlText.trim()) return;
-    if (busy) return;
-    setBusy(true); setError(''); setNlResult(null); setPortions([]);
-    try {
-      const res = await api('/health/foods/parse', 'POST', {text: nlText});
-      setNlResult(res);
-      setPortions(res.items.map((item: any) => String(item.grams)));
-    } catch (err) { setError((err as Error).message); }
-    finally { setBusy(false); }
+  function openFood(item?: any) {
+    setFoodName(item?.food ?? '');
+    setFoodAmount(item ? String(item.grams) : '');
+    setFoodDraft({ meal: foodMeals.includes(item?.meal) ? item.meal : 'Breakfast', day: item ? info.today : dayFilter, repeat: Boolean(item) });
+    setModal('food');
   }
+
+  function resetParse() {
+    parseRevision.current++;
+    setParsing(false);
+    setParseError('');
+    setNlResult(null);
+    setPortions([]);
+  }
+
+  async function parseMealText(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const text = nlText.trim();
+    if (!text || parsing || savingFood.current) return;
+    const revision = ++parseRevision.current;
+    setParsing(true);
+    setParseError('');
+    setNlResult(null);
+    setPortions([]);
+    try {
+      const res = await api('/health/foods/parse', 'POST', { text });
+      if (revision !== parseRevision.current) return;
+      setNlResult(res);
+      setDraftDay(dayFilter);
+      setPortions(res.items.map((item: any) => String(item.grams)));
+    } catch (err) {
+      if (revision === parseRevision.current) setParseError((err as Error).message);
+    } finally {
+      if (revision === parseRevision.current) setParsing(false);
+    }
+  }
+
   async function confirmParsedMeal() {
-    if (!nlResult?.items?.length || busy || estimates.some((estimate: any) => !estimate)) return;
-    setBusy(true); setError('');
+    if (!nlResult?.items?.length || busy || savingFood.current || !draftDay || draftDay > info.today || estimates.some((estimate: any) => !estimate)) return;
+    savingFood.current = true;
+    setBusy(true);
+    setError('');
     try {
       await api('/health/foods/batch', 'POST', {
         items: nlResult.items.map((item: any, index: number) => ({
-          food: item.food, grams: Number(portions[index]), meal: mealType, day: dayFilter,
+          food: item.food, grams: Number(portions[index]), meal: mealType, day: draftDay,
         })),
       });
-      setNlResult(null); setNlText(''); change();
+      resetParse();
+      setNlText('');
+      setDay(draftDay);
+      change();
     } catch (err) { setError((err as Error).message); }
-    finally { setBusy(false); }
+    finally { savingFood.current = false; setBusy(false); }
   }
   const target = info.indicators.calorie_target;
-  const all = info.rows.filter((r: any) => r.kind === 'food' && r.day === dayFilter);
+  const logged = info.rows.filter((r: any) => r.kind === 'food');
+  const all = logged.filter((r: any) => r.day === dayFilter);
+  const recent = Array.from(new Map<string, any>(
+    logged.slice().sort((a: any, b: any) => a.day.localeCompare(b.day) || (a.created || 0) - (b.created || 0))
+      .map((item: any) => [JSON.stringify([item.food, item.meal]), item]),
+  ).values()).sort((a, b) => b.day.localeCompare(a.day) || (b.created || 0) - (a.created || 0)).slice(0, 5);
   const totals = foodTotals(all);
   async function generate() {
     setBusy(true);setError('');
@@ -85,39 +127,44 @@ export function Nutrition({ info, change, version }: any) {
     catch (err) { setGroceries(previous); setError((err as Error).message); }
     finally { setBusy(false); }
   }
-  const close = () => setModal('');
+  const close = () => { if (!savingFood.current) setModal(''); };
   const profile = info.profile;
   function updateTarget(v: any) {
     const {id,kind,created,...existing} = profile;
     return api('/health/profile','PUT',{...existing,diet:v.diet,activity:v.activity,calories:number(v.calories)});
   }
   return <><PageHead title="Nutrition" description="See what you’ve eaten, set targets and build a daily meal plan.">
-    <button className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button><Add onClick={openFood}>Log food</Add>
+    <button className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button><Add onClick={() => openFood()}>Log food</Add>
   </PageHead>
-  <div className="tabs">{[['log','Food log'],['plan','Meal plan & groceries']].map(([key,text]) => <button className={key===tab ? 'selected' : ''} aria-pressed={key===tab} key={key} onClick={() => setTab(key)}>{text}</button>)}</div>
+  <div className="tabs">{[['log','Food log'],['plan','Meal plan & groceries']].map(([key,text]) => <button className={key===tab ? 'selected' : ''} aria-pressed={key===tab} key={key} disabled={busy} onClick={() => { if (key !== tab) {resetParse();setTab(key);} }}>{text}</button>)}</div>
   {profile.allergies?.length > 0 && <Alert>Recorded allergies: {profile.allergies.join(', ')}. Verify ingredient labels and cross-contact information.</Alert>}
   {error && <Alert danger>{error}</Alert>}
   {tab === 'log' && <div className="grid columns">
     <Card title="Natural-language food logger" note="Describe a meal in plain English or Hinglish (e.g. 'two rotis, one dal and 100g paneer').">
       <form className="form" onSubmit={parseMealText}>
-        <Field label="What did you eat?" maxLength={500} value={nlText} disabled={busy} onChange={(e: any) => {setNlText(e.target.value);setNlResult(null);setPortions([]);setError('');}} placeholder="I ate two rotis, one bowl of dal and 100 grams of paneer" />
-        <button className="button secondary" type="submit" disabled={busy || !nlText.trim()}>Parse meal</button>
+        <Field label="What did you eat?" maxLength={500} value={nlText} disabled={busy} onChange={(e: any) => {setNlText(e.target.value);resetParse();setError('');}} placeholder="I ate two rotis, one bowl of dal and 100 grams of paneer" />
+        <button className="button secondary" type="submit" disabled={busy || parsing || !nlText.trim()}>Parse meal</button>
       </form>
+      {parsing && <p className="muted" role="status">Finding matching foods…</p>}
+      {parseError && <Alert danger>{parseError}</Alert>}
       {nlResult && <div className="subsection" style={{marginTop: '12px'}}>
         {nlResult.items?.length ? <>
           <p className="muted">Check each portion and meal type. Source: WellNexa’s bundled food catalog (per 100 g). Estimates vary with recipes and brands. Unlisted nutrients are unknown.</p>
           {foods.error && <Alert danger>The catalog could not be loaded. Reopen Nutrition to retry before confirming.</Alert>}
-          <Field label="Meal type" options={['Breakfast','Lunch','Dinner','Snack']} value={mealType} onChange={(e: any) => setMealType(e.target.value)}/>
+          <div className="form-grid">
+            <Field label="Meal type" options={foodMeals} value={mealType} disabled={busy} onChange={(e: any) => setMealType(e.target.value)}/>
+            <Field label="Meal date" type="date" value={draftDay} max={info.today} disabled={busy} onChange={(e: any) => setDraftDay(e.target.value)}/>
+          </div>
           {nlResult.items.map((it: any, i: number) => (
             <Row key={i} Icon={Apple} title={it.food} note={estimates[i]
               ? nutrientSummary(estimates[i]) : 'An estimate needs a catalog match and a portion of 0.1–5000 g.'}>
-              <Field label={it.food + ' portion (g)'} type="number" min="0.1" max="5000" step="0.1" value={portions[i]}
+              <Field label={it.food + ' portion (g)'} type="number" min="0.1" max="5000" step="0.1" value={portions[i]} disabled={busy}
                 onChange={(e: any) => setPortions(portions.map((value, index) => index === i ? e.target.value : value))}/>
             </Row>
           ))}
           {nlResult.assumptions?.map((a: string, i: number) => <p className="muted" key={i}>{a}</p>)}
           {nlResult.unresolved?.length > 0 && <p className="muted">Not matched: {nlResult.unresolved.join(', ')}. Those items won’t be logged.</p>}
-          <button className="button primary small" disabled={busy || estimates.some((estimate: any) => !estimate)} onClick={confirmParsedMeal}>Confirm & log meal</button>
+          <button className="button primary small" disabled={busy || !draftDay || draftDay > info.today || estimates.some((estimate: any) => !estimate)} onClick={confirmParsedMeal}>{busy ? 'Saving…' : 'Confirm & log meal'}</button>
         </> : <p className="muted">No catalog foods matched. Try logging from the catalog button above.</p>}
       </div>}
     </Card>
@@ -128,13 +175,18 @@ export function Nutrition({ info, change, version }: any) {
       <p className="muted">Totals cover foods logged on this date. Values are estimates from the bundled catalog.</p>
       <p className="muted">{info.indicators.estimated_calories ? 'Estimated adult needs: ' + count(info.indicators.estimated_calories) + ' kcal/day (Mifflin–St Jeor and activity level).' : 'Complete your adult profile to see an estimated target.'}</p>
     </Card>
+    {recent.length > 0 && <Card title="Repeat a recent food" note="Start with an editable copy for today. Nothing is logged until you confirm.">
+      {recent.map(item => <Row key={item.id} Icon={Apple} title={item.food} note={item.grams + ' g · ' + item.meal + ' · ' + day(item.day)}>
+        <button type="button" className="button secondary small" disabled={busy} aria-label={'Repeat ' + item.food + ' (' + item.meal + ')'} onClick={() => openFood(item)}>Repeat</button>
+      </Row>)}
+    </Card>}
     <Card title="Food log">
-      {all.length ? ['Breakfast','Lunch','Dinner','Snack'].map(meal => {
+      {all.length ? foodMeals.map(meal => {
         const rows = all.filter((item: any) => item.meal === meal);
         return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <Row key={item.id} Icon={Apple} title={item.food} note={item.grams + ' g · ' + nutrientSummary(item.nutrients)}>
           <button className="button secondary small" onClick={() => {setSelected(item);setModal('delete');}}>Delete</button>
         </Row>)}</div> : null;
-      }) : <Empty Icon={Apple} action={<button className="button secondary" onClick={openFood}>Log food</button>}>No foods were logged for this date.</Empty>}
+      }) : <Empty Icon={Apple} action={<button className="button secondary" onClick={() => openFood()}>Log food</button>}>No foods were logged for this date.</Empty>}
     </Card>
   </div>}
   {tab === 'plan' && <div className="grid columns">
@@ -154,18 +206,25 @@ export function Nutrition({ info, change, version }: any) {
         : <Empty Icon={ShoppingBasket}>Choose “Use plan as grocery list” to add a plan’s ingredients.</Empty>}
     </Card>
   </div>}
-  {modal === 'food' && <DialogForm title="Log food" close={close} label="Save food entry" onDone={change}
+  {modal === 'food' && <DialogForm title={foodDraft.repeat ? 'Repeat food entry' : 'Log food'} close={close} label={foodDraft.repeat ? 'Confirm & log food' : 'Save food entry'} onDone={change}
     onSave={async (v: any) => {
-      await api('/health/foods','POST',{...v,grams:Number(v.grams)});
-      setDay(v.day);
+      if (savingFood.current) throw new Error('A food entry is already being saved.');
+      const food = String(v.food).trim();
+      const grams = Number(v.grams);
+      if (!servingEstimate(catalog.get(food), grams)) throw new Error('Select a catalog food and enter a quantity from 0.1 to 5000 g.');
+      savingFood.current = true;
+      try {
+        await api('/health/foods','POST',{ food, grams, meal: v.meal, day: v.day });
+        setDay(v.day);
+      } finally { savingFood.current = false; }
     }}>
     <Field label="Food from catalog" name="food" required list="food-options" value={foodName}
       onChange={(e: any) => setFoodName(e.target.value)} placeholder="Search or type a food name"/>
     <datalist id="food-options">{foods.data?.map((item: any) => <option value={item.name} key={item.name}/>)}</datalist>
     <div className="form-grid"><Field label="Quantity (g)" name="grams" type="number" step=".1" min=".1" max="5000" required
       value={foodAmount} onChange={(e: any) => setFoodAmount(e.target.value)}/>
-    <Field label="Meal" name="meal" options={['Breakfast','Lunch','Dinner','Snack']}/></div>
-    <Field label="Date" name="day" type="date" defaultValue={dayFilter} max={info.today} required/>
+    <Field label="Meal" name="meal" options={foodMeals} defaultValue={foodDraft.meal}/></div>
+    <Field label="Date" name="day" type="date" defaultValue={foodDraft.day} max={info.today} required/>
     <p className="muted">{manualEstimate ? nutrientSummary(manualEstimate) + ' · Source: WellNexa’s bundled food catalog.'
       : 'Select a catalog food and enter a quantity to preview the estimate.'}</p>
   </DialogForm>}

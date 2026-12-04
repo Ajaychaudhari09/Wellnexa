@@ -299,7 +299,7 @@ class DeviceRegister(Input):
 class FitnessSyncItem(Input):
     idempotency_key: Annotated[str, StringConstraints(strip_whitespace=True, min_length=6, max_length=128)]
     device_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=4, max_length=128)]
-    source: str = Field("health_connect", max_length=80)
+    source: Literal["health_connect"] = "health_connect"
     metric: Literal["steps", "distance", "active_calories", "active_minutes", "sleep", "weight"]
     value: float = Field(ge=0, le=200000)
     unit: str = Field("count", max_length=32)
@@ -307,6 +307,19 @@ class FitnessSyncItem(Input):
     interval_start: datetime | None = None
     interval_end: datetime | None = None
     timezone: str = Field("Asia/Kolkata", max_length=64)
+
+    @model_validator(mode="after")
+    def validate_metric_unit(self):
+        # Web and Android totals are compared in canonical units; reject mislabeled
+        # imports instead of displaying minutes as hours or pounds as kilograms.
+        unit, lower, upper = {
+            "steps": ("count", 0, 200000), "distance": ("km", 0, 200000),
+            "active_calories": ("kcal", 0, 200000), "active_minutes": ("min", 0, 1440),
+            "sleep": ("hr", 0, 24), "weight": ("kg", 2, 500),
+        }[self.metric]
+        if self.unit != unit or not lower <= self.value <= upper or (self.metric == "steps" and not self.value.is_integer()):
+            raise ValueError(f"Use {unit} and a supported value for {self.metric}.")
+        return self
 
 
 class FitnessSyncBatch(Input):

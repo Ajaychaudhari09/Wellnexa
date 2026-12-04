@@ -32,6 +32,14 @@ def test_sync_updates_same_daily_row_and_replays_do_not_restore_old_value():
             return {"idempotency_key": key, "device_id": device_id, "source": "health_connect",
                     "metric": "steps", "value": value, "unit": "count", "day": day}
 
+        manual = client.post("/api/health/metrics", headers=headers, json={
+            "metric": "steps", "day": day, "value": 150,
+        })
+        assert manual.status_code == 201
+        unsupported = record("steps-unknown-source", 9000)
+        unsupported["source"] = "unrecognized"
+        assert client.post("/api/health/sync/fitness", headers=headers, json={"records": [unsupported]}).status_code == 422
+
         first = record("steps-old-key", 100)
         second = record("steps-new-key", 3_000)
         response = client.post("/api/health/sync/fitness", headers=headers, json={
@@ -48,8 +56,11 @@ def test_sync_updates_same_daily_row_and_replays_do_not_restore_old_value():
         workspace = client.get("/api/health/workspace")
         assert workspace.status_code == 200
         steps = [row for row in workspace.json()["rows"] if row.get("metric") == "steps"]
-        assert len(steps) == 1
-        assert steps[0]["value"] == 3_000
+        assert len(steps) == 2  # Manual history is retained without inflating the chart total.
+        assert next(row for row in steps if row.get("source") == "health_connect")["value"] == 3_000
+        trends = client.get("/api/health/analytics/trends")
+        assert trends.status_code == 200
+        assert trends.json()["metrics"]["steps"]["moving_avg_7d"] == 3_000
         assert "steps-old-key" not in workspace.text
         assert "steps-new-key" not in workspace.text
         assert "fitness_sync_history" not in workspace.text

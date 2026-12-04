@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Bell, CalendarDays, Check, ChevronRight, ClipboardList, Clock3, Droplets, FileText, Footprints, Heart, HeartPulse, Moon, Pill as PillIcon, ScanLine, Sparkles, Stethoscope, UploadCloud, Utensils, X } from 'lucide-react';
 import { Add, after, Alert, api, AppointmentRow, Card, Chart, Confirm, count, day, DialogForm, downloadBlob, Empty, Field, Form, LinkButton, Modal, number, PageHead, Pill, Progress, readOriginalDocument, Row, State, title, units, useLoad, when } from './ui';
 import { prescriptionInput, PrescriptionFields } from './care';
+import { writtenDurationEnd, writtenStockUnits } from './prescription-draft.mjs';
 
 export function metricValue(items: any[], metric: string, d: string) {
   const values = items.filter(item => item.metric === metric && item.day === d);
@@ -111,19 +112,33 @@ function MedicineFields({ initial = {}, today }: any) {
   const linked = Boolean(initial.prescription);
   const [extraTimes, setExtraTimes] = useState<number[]>([]);
   const nextTime = useRef(1);
+  const [start, setStart] = useState(linked ? '' : today);
+  const [end, setEnd] = useState('');
+  const [usedSuggestion, setUsedSuggestion] = useState(false);
+  const stock = linked ? writtenStockUnits(initial.dose) : null;
+  const suggestedEnd = linked ? writtenDurationEnd(start, initial.duration) : null;
   return <>
-    {linked && <Alert>Prescription duration as written: {initial.duration}. Choose the dates and reminder times in your clinician’s instructions.</Alert>}
+    {linked && <Alert>Draft from a saved prescription. Check the details and choose reminder times before saving.
+      {initial.duration && <> Written duration: {initial.duration}.</>}</Alert>}
     <div className="form-grid">
       <Field label="Medicine name" name="name" defaultValue={initial.name || ''} required maxLength={200}/>
       <Field label="Dose as prescribed" name="dose" defaultValue={initial.dose || ''} required maxLength={200}/>
       <Field label="Frequency from prescription" name="frequency" defaultValue={initial.frequency || ''} required maxLength={200}/>
       <Field label="First reminder time" name="first" type="time" step={60} required/>
-      <Field label="Start date" name="start" type="date" defaultValue={linked ? undefined : today} required/>
-      <Field label="End date" name="end" type="date" required/>
+      <Field label="Start date" name="start" type="date" value={start} onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
+        setStart(e.target.value);
+        if (usedSuggestion) { setEnd(''); setUsedSuggestion(false); }
+      }} required/>
+      <Field label="End date" name="end" type="date" min={start || undefined} value={end}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) => { setEnd(e.target.value); setUsedSuggestion(false); }} required/>
+      {suggestedEnd && !end && <button className="button secondary small" type="button"
+        onClick={() => { setEnd(suggestedEnd); setUsedSuggestion(true); }}>Use written duration</button>}
       <Field label="Quantity remaining" name="quantity" type="number" min="0" max="100000"/>
       <Field label="Refill alert at (units)" name="threshold" type="number" defaultValue="5" min="0" max="10000" required/>
-      <Field label="Dose quantity" name="dosage_quantity" type="number" step="any" defaultValue="1" min="0.1" max="100" required/>
-      <Field label="Dose unit" name="dosage_unit" defaultValue="unit" required maxLength={200}/>
+      <Field label="Stock used per dose" name="dosage_quantity" type="number" step="any" min="0.1" max="100"
+        defaultValue={stock?.quantity ?? (linked ? undefined : 1)} required
+        hint={linked && !stock ? 'Enter the inventory units used for a dose. Do not enter the medicine strength.' : undefined}/>
+      <Field label="Stock unit" name="dosage_unit" defaultValue={stock?.unit ?? (linked ? undefined : 'unit')} required maxLength={200}/>
     </div>
     {extraTimes.map((id, index) => <div key={id} className="form-grid">
       <Field label={`Reminder time ${index + 2}`} name={`reminder_${id}`} type="time" step={60} required/>
@@ -169,7 +184,7 @@ export function Medicines({ info, change, run, version }: any) {
     return api('/health/medicines', 'POST', {
       name:values.name, dose:values.dose, frequency:values.frequency, start:values.start, end:values.end,
       times, quantity:number(values.quantity), threshold:Number(values.threshold),
-      dosage_quantity:Number(values.dosage_quantity || 1), dosage_unit:values.dosage_unit || 'unit',
+      dosage_quantity:Number(values.dosage_quantity), dosage_unit:values.dosage_unit,
       prescription:target?.prescription || null
     });
   };
