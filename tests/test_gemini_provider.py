@@ -130,3 +130,30 @@ def test_old_public_flag_cannot_enable_new_pilot(enabled, monkeypatch):
     monkeypatch.delenv("WELLNEXA_GEMINI_PILOT_ENABLED")
     monkeypatch.setenv("WELLNEXA_GEMINI_ENABLED", "1")
     assert not gemini.allowed_for(PILOT)
+
+
+
+def test_adult_beta_requires_exact_invite_verified_email_patient_role_and_adult_configuration(enabled, monkeypatch):
+    monkeypatch.delenv("WELLNEXA_GEMINI_PILOT_ENABLED")
+    monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_BETA_ENABLED", "1")
+    second = "b" * 32
+    monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_BETA_USER_IDS", f'{PILOT["id"]}, {second}')
+    assert gemini.allowed_for(PILOT)
+    assert gemini.allowed_for(dict(PILOT, id=second))
+    assert not gemini.allowed_for(dict(PILOT, id="c" * 32))
+    assert not gemini.allowed_for(dict(PILOT, email_verified=False))
+    assert not gemini.allowed_for(dict(PILOT, role="doctor"))
+    monkeypatch.delenv("WELLNEXA_GEMINI_ADULT_DEPLOYMENT")
+    assert not gemini.allowed_for(PILOT)
+
+
+@pytest.mark.parametrize("bad", [
+    "", "*", "a" * 32 + ",", "a" * 32 + "," + "a" * 32,
+    ",".join(f"{i:032x}" for i in range(11)),
+])
+def test_adult_beta_malformed_list_denies_beta_without_disrupting_pilot(enabled, monkeypatch, bad):
+    monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_BETA_ENABLED", "1")
+    monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_BETA_USER_IDS", bad)
+    assert not gemini._adult_beta_ids()
+    assert gemini.allowed_for(PILOT)
+    assert not gemini.allowed_for(dict(PILOT, id="b" * 32))

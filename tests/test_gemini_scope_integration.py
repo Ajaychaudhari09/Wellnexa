@@ -123,6 +123,18 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
         assert chat(question)["provider_mode"] == "deterministic_extractive"
         assert len(sent) == 5
 
+        # Signed-in and email-verified is insufficient without an explicit invite.
+        monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_BETA_USER_IDS", outsider.json()["id"])
+        assert not other.get("/api/education/ml-status").json()["gemini_public_wellness_configured"]
+        monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_BETA_ENABLED", "1")
+        assert other.get("/api/education/ml-status").json()["gemini_public_wellness_configured"]
+        assert other.post("/api/education/chat", json=question).json()["provider_mode"] == "gemini_grounded"
+        assert len(sent) == 6
+        assert outsider.json()["id"] not in json.dumps(sent[-1])
+        monkeypatch.delenv("WELLNEXA_GEMINI_ADULT_BETA_USER_IDS")
+        assert other.post("/api/education/chat", json=question).json()["provider_mode"] == "deterministic_extractive"
+        assert len(sent) == 6
+
 
 def test_modified_approved_source_never_reaches_gemini(monkeypatch):
     from backend import gemini_provider, evidence

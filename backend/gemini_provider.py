@@ -21,17 +21,35 @@ SLOTS = BoundedSemaphore(2)
 ACCOUNT_ID = re.compile(r"[0-9a-f]{32}")
 
 
-def enabled():
-    return (bool(ACCOUNT_ID.fullmatch(os.getenv("WELLNEXA_GEMINI_PILOT_USER_ID", "")))
-            and os.getenv("WELLNEXA_GEMINI_PILOT_ENABLED") == "1"
-            and os.getenv("WELLNEXA_GEMINI_ADULT_DEPLOYMENT") == "1"
+def _pilot_id():
+    account_id = os.getenv("WELLNEXA_GEMINI_PILOT_USER_ID", "")
+    return account_id if os.getenv("WELLNEXA_GEMINI_PILOT_ENABLED") == "1" and ACCOUNT_ID.fullmatch(account_id) else None
+
+
+def _adult_beta_ids():
+    # Operator-approved, consenting adult accounts only. No wildcard or signup-based enrollment.
+    if os.getenv("WELLNEXA_GEMINI_ADULT_BETA_ENABLED") != "1":
+        return frozenset()
+    ids = [item.strip() for item in os.getenv("WELLNEXA_GEMINI_ADULT_BETA_USER_IDS", "").split(",", 10)]
+    if not (1 <= len(ids) <= 10 and all(ACCOUNT_ID.fullmatch(item) for item in ids)
+            and len(set(ids)) == len(ids)):
+        return frozenset()
+    return frozenset(ids)
+
+
+def _deployment_enabled():
+    return (os.getenv("WELLNEXA_GEMINI_ADULT_DEPLOYMENT") == "1"
             and bool(os.getenv("GEMINI_API_KEY", "").strip()))
 
 
+def enabled():
+    return _deployment_enabled() and bool(_pilot_id() or _adult_beta_ids())
+
+
 def allowed_for(user):
-    return (enabled() and user is not None and user["role"] == "patient"
-            and bool(user["email_verified"])
-            and user["id"] == os.getenv("WELLNEXA_GEMINI_PILOT_USER_ID"))
+    if not _deployment_enabled() or user is None or user["role"] != "patient" or not user["email_verified"]:
+        return False
+    return user["id"] == _pilot_id() or user["id"] in _adult_beta_ids()
 
 
 def _public(labels, choices):
