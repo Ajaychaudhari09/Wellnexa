@@ -69,11 +69,14 @@ def rate(request, channel, maximum, window):
 
 def create_user(db, *, name, email, password, role, registration=None, verified=False):
     ident = uid()
-    db.execute("""INSERT INTO users(id,email,name,role,password,registration,verified)
-                  VALUES (?,?,?,?,?,?,?)""",
-               (ident, email, name, role, ph.hash(password),
-                seal(registration, f"registration:{ident}") if registration else None, int(bool(verified))))
-    return ident
+    row = db.execute("""INSERT INTO users(id,email,name,role,password,registration,verified)
+                         VALUES (?,?,?,?,?,?,?) ON CONFLICT(email) DO NOTHING RETURNING id""",
+                     (ident, email, name, role, ph.hash(password),
+                      seal(registration, f"registration:{ident}") if registration else None,
+                      int(bool(verified)))).fetchone()
+    if not row:
+        raise HTTPException(409, "Unable to register with these details.")
+    return row["id"]
 
 
 class VerifyEmailConfirm(S.Input):

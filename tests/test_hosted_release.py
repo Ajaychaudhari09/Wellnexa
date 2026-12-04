@@ -65,3 +65,17 @@ def test_hosted_accepts_quoted_uri_without_weakening_tls(tmp_path):
              "assert _postgres_url(DATABASE_URL, production=True).drivername == 'postgresql+psycopg'",
     )
     assert result.returncode == 0, result.stderr
+
+
+
+def test_render_defaults_to_production_without_explicit_mode(tmp_path):
+    result = app_import(tmp_path, {"WELLNEXA_ENV": "", "ENVIRONMENT": "local"}, code="""
+from backend.main import DEMO, app
+from backend.store import ENVIRONMENT, PRODUCTION
+from fastapi.testclient import TestClient
+assert PRODUCTION and ENVIRONMENT == "production" and not DEMO
+client = TestClient(app, base_url="http://render-internal-probe")
+assert client.get("/health").status_code == 200
+assert client.get("/api/status").status_code == 400
+""")
+    assert result.returncode == 0, result.stderr

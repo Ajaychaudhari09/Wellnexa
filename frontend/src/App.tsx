@@ -9,6 +9,8 @@ import { Assistant } from './assistant';
 import { Feedback } from './feedback';
 import { Alert, api, Brand, Card, Toast } from './ui';
 
+const hosted = process.env.NEXT_PUBLIC_WELLNEXA_HOSTED === '1';
+
 const navigation: any = {
   patient: [
     ['', [['overview','Overview',House],['records','Health records',FileText],['medicines','Medicines',Pill],['care','Care',Stethoscope],['reminders','Reminders',Bell]]],
@@ -21,9 +23,10 @@ const navigation: any = {
 };
 const entry = (role: string) => role === 'admin' ? 'verifications' : 'overview';
 
-export default function App() {
+export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 'register' } = {}) {
   const [user, setUser] = useState<any>(undefined);
   const [demo, setDemo] = useState(false);
+  const [serviceUnavailable, setServiceUnavailable] = useState(false);
   const [source, setSource] = useState(false);
   const [page, setPage] = useState('');
   const [info, setInfo] = useState<any>(null);
@@ -36,9 +39,30 @@ export default function App() {
   const clearNotice = useCallback(() => setNotice(null), []);
   const change = useCallback(() => setVersion(n => n + 1), []);
   useEffect(() => {
-    api('/status').then(result => {setDemo(result.demo);setSource(result.source);}).catch(() => {});
-    if (location.hash.startsWith('#reset=')) setUser(null);
-    else api('/auth/me').then(setUser).catch(() => setUser(null));
+    let active = true;
+    async function openWorkspace() {
+      try {
+        const result = await api('/status');
+        if (!active) return;
+        if (hosted && (result?.ok !== true || result.demo !== false)) {
+          setServiceUnavailable(true);
+          return;
+        }
+        setDemo(!hosted && result.demo === true);
+        setSource(!hosted && result.source === true);
+      } catch {
+        if (!active) return;
+        if (hosted) {
+          setServiceUnavailable(true);
+          return;
+        }
+      }
+      if (location.hash.startsWith('#reset=')) setUser(null);
+      else api('/auth/me').then(account => { if (active) setUser(account); })
+        .catch(() => { if (active) setUser(null); });
+    }
+    openWorkspace();
+    return () => { active = false; };
   }, []);
   useEffect(() => {
     if (!user) return;
@@ -91,8 +115,11 @@ export default function App() {
     catch (e) {setNotice({text:(e as Error).message,error:true});}
   };
 
+  if (serviceUnavailable) return <main className="enrollment"><Brand/><Card title="Sign-in is temporarily unavailable" note="WellNexa couldn't verify that the normal account service is online. Your login details were not checked.">
+    <button type="button" className="text-button" onClick={() => window.location.reload()}>Try again</button>
+  </Card></main>;
   if (user === undefined) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
-  if (!user) return <Auth setUser={login} demo={demo} source={source}/>;
+  if (!user) return <Auth setUser={login} demo={demo} source={source} mode={initialAuthMode}/>;
   if (user.needs_mfa) return <main className="enrollment"><Brand/><Card title="Secure your account" note="An authenticator is required for clinician and administrator access.">
     <Mfa setUser={setUser}/><button className="text-button top-gap" onClick={logout}>Sign out</button></Card></main>;
   const role = user.role;

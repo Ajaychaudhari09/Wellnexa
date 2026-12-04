@@ -49,6 +49,16 @@ On the Render service actually called by the Vercel site, set **Environment → 
 
 Local demo never connects to remote Supabase. For local testing against Supabase, use a separate **development** project, development DB and private bucket, and development keys and mail inbox. Keep the API and frontend bound to loopback. Run the migration/preflight against development separately, not via the loopback-only launchers and never with the production URI.
 
+## Local frontend with the same accounts as the deployed app
+
+Use the deployed FastAPI service rather than installing its database or encryption credentials on your laptop. This optional mode starts **only Next.js on localhost** and uses the same Supabase database indirectly through Render. The existing local normal and demo commands are unchanged and use their isolated local PostgreSQL databases.
+
+1. After production passes the release checks, add exactly `http://localhost:3000` to the active Render service's existing `ALLOWED_ORIGINS`. Do not use a wildcard or replace the existing public frontend origin. Enable this only while needed and remove it when you're done.
+2. Export `NEXT_PUBLIC_API_URL` with the active HTTPS Render origin (no path) in your terminal; run `npm run dev:shared`; open **http://localhost:3000**. The launcher requires an explicitly ready, normal API and checks the exact CORS response before launching.
+3. This uses live accounts and records. For synthetic testing use `npm run dev:demo`. Never put database credentials, Supabase service keys or signing keys in Next.js.
+
+Render defaults to production when its own `RENDER` flag is present, even if an explicit mode is missing. Set `WELLNEXA_ENV=production` and `WELLNEXA_DEMO=0` on the **active** service. A conflicting development or demo setting is rejected rather than starting against the wrong database. Use `/ready` as the Render health-check path once the new build serves it; `/api/status` alone does not verify PostgreSQL.
+
 ## Local email
 
 Run a loopback-only Mailpit inbox or a private local Compose Mailpit service. Set `EMAIL_PROVIDER=mailpit`, `MAILPIT_HOST=127.0.0.1` (or `mailpit` inside the private network), `MAILPIT_PORT=1025`, and `FRONTEND_URL` to the local Next.js origin. Use separate local PostgreSQL databases for demo and normal modes; the synthetic inbox must not forward to real recipients. Do not carry local secrets or demo users into production.

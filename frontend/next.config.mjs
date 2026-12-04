@@ -19,7 +19,10 @@ if (sameOriginAuth) {
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
-  env: { NEXT_PUBLIC_WELLNEXA_SAME_ORIGIN_AUTH: sameOriginAuth ? '1' : '0' },
+  env: {
+    NEXT_PUBLIC_WELLNEXA_SAME_ORIGIN_AUTH: sameOriginAuth ? '1' : '0',
+    NEXT_PUBLIC_WELLNEXA_HOSTED: hosted ? '1' : '0',
+  },
   async rewrites() {
     return sameOriginAuth
       ? [{source: '/api/auth/:path*', destination: authUpstream + '/api/auth/:path*'}]

@@ -56,15 +56,16 @@ def _postgres_url(value, *, production=False):
 _load_dotenv()
 
 STATE = Path(os.getenv("WELLNEXA_STATE", ROOT / ".state"))
-PRODUCTION = os.getenv("WELLNEXA_ENV") == "production"
-ENVIRONMENT = os.getenv("ENVIRONMENT", "production" if PRODUCTION else "local").lower()
+ON_RENDER = os.getenv("RENDER", "").strip().lower() in {"true", "1"}
+MODE = os.getenv("WELLNEXA_ENV", "").strip().lower()
+if ON_RENDER and MODE and MODE != "production":
+    raise RuntimeError("Render must use WELLNEXA_ENV=production; remove conflicting development settings.")
+PRODUCTION = ON_RENDER or MODE == "production"
+ENVIRONMENT = "production" if PRODUCTION else os.getenv("ENVIRONMENT", "local").strip().lower()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 if len(DATABASE_URL) >= 2 and DATABASE_URL[0] == DATABASE_URL[-1] and DATABASE_URL[0] in ("'", '"'):
     DATABASE_URL = DATABASE_URL[1:-1].strip()
 USE_POSTGRES = bool(DATABASE_URL)
-ON_RENDER = os.getenv("RENDER", "").strip().lower() == "true"
-if ON_RENDER and not PRODUCTION:
-    raise RuntimeError("Render must use WELLNEXA_ENV=production.")
 if PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1":
     raise RuntimeError("Demo mode is disabled for hosted production.")
 if PRODUCTION and not USE_POSTGRES:

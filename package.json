@@ -6,6 +6,7 @@
     "dev": "node scripts.mjs normal",
     "dev:demo": "node scripts.mjs demo",
     "dev:normal": "node scripts.mjs normal",
+    "dev:shared": "node scripts/shared-normal.mjs",
     "dev:web": "next dev frontend -H 127.0.0.1 -p 3000",
     "build": "next build frontend",
     "start": "next start frontend",

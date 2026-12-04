@@ -124,7 +124,9 @@ class Security:
 
         response = None
         body = bytearray()
-        if PRODUCTION and request.headers.get("host", "") != host:
+        # Render's internal health probes need not use the public Host header.
+        is_probe = request.method in ("GET", "HEAD") and request.url.path in ("/health", "/ready")
+        if PRODUCTION and not is_probe and request.headers.get("host", "").lower() != host.lower():
             response = JSONResponse({"detail": "Unknown application host."}, 400)
         elif unsafe and (
             request.headers.get("x-wellnexa-request") != "1"
