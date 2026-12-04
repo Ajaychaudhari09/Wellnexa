@@ -72,10 +72,10 @@ def emergency(text):
 
 @router.get("/ml-status")
 def ml_status(user=Depends(patient)):
-    return {**ml.INTENT_CLASSIFIER.metrics, "gemini_public_wellness_configured": gemini_provider.enabled(),
+    return {**ml.INTENT_CLASSIFIER.metrics, "gemini_public_wellness_configured": gemini_provider.allowed_for(user),
             "retrieval_version": MODEL,
             "retrieval_method": "Topic and alias normalization; ranked TF-IDF over reviewed summaries",
-            "answer_method": "Cited exact evidence spans; optional loopback evidence selection"}
+            "answer_method": "Cited reviewed excerpts; optional Gemini editorial planning or loopback selection"}
 
 
 def safety_response(question):
@@ -143,8 +143,8 @@ def advice(db, owner, question, allow_records, deferred=None):
         if not allow_records and chosen and public_labels:
             # The optional model only receives approved public evidence and labels derived
             # from approved public titles, not the question, identifier, or saved records.
-            if gemini_provider.enabled():
-                if deferred is not None and gemini_provider.eligible(public_labels, chosen):
+            if deferred is not None:
+                if gemini_provider.eligible(public_labels, chosen):
                     deferred.append((public_labels, chosen, intent_info))
             else:
                 chosen, model = local_model.select_evidence(public_labels, chosen)
@@ -154,17 +154,34 @@ def advice(db, owner, question, allow_records, deferred=None):
     return _answer(chosen, intent_info, model)
 
 
-def _answer(chosen, intent_info, model=None):
+ANSWER_WORD_LIMIT = 80
+
+
+def _answer(chosen, intent_info, model=None, layout=None):
+    # Budget complete reviewed passages; never chop off qualifiers or leave dangling citations.
     sources, parts = [], []
+    remaining = ANSWER_WORD_LIMIT
     for _, text, source in chosen:
+        count = len(text.split()) + 1  # Include the inline citation marker.
+        if count > remaining:
+            continue
         if source not in sources:
             sources.append(source)
-        parts.append(f"{text} [{sources.index(source) + 1}]")
+        part = f"{text} [{sources.index(source) + 1}]"
+        if model == gemini_provider.ALIAS and layout == "by_topic":
+            heading_count = len(source["title"].split())
+            if count + heading_count <= remaining:
+                part = f"{source['title']}\n{part}"
+                count += heading_count
+        remaining -= count
+        parts.append(part)
+    if not parts:
+        return {"answer": "I couldn't find a short, reviewed answer to this question. Try asking about one specific topic.",
+                "flag": None, "intent": intent_info, "sources": [], "provider_mode": "unavailable_fallback"}
     return {"answer": "\n\n".join(parts), "flag": None, "intent": intent_info, "sources": sources,
             "provider_mode": (gemini_provider.ALIAS if model == gemini_provider.ALIAS else
                               "ollama_ranked" if model else "deterministic_extractive"),
             **({"model": gemini_provider.MODEL if model == gemini_provider.ALIAS else model} if model else {})}
-
 
 @router.post("/chat")
 def chat(data: S.Question, request: Request):
@@ -178,8 +195,9 @@ def chat(data: S.Question, request: Request):
             pref = next(iter(entries(db, user["id"], ["consent_prefs"])), None)
             if not pref or not pref.get("allow_ai_analysis", False):
                 return JSONResponse({"detail": "Enable AI analysis over saved records in your privacy settings."}, 403)
-        result = restricted or advice(db, user["id"], data.question, data.use_records, deferred)
-        permitted = (bool(deferred) and bool(user["email_verified"])
+        pilot = gemini_provider.allowed_for(user)
+        result = restricted or advice(db, user["id"], data.question, data.use_records, deferred if pilot else None)
+        permitted = (bool(deferred) and pilot
                      and attempt(db, f"gemini:user:{user['id']}", 5, 3600)
                      and attempt(db, "gemini:global", 50, 86400))
         if not permitted:
@@ -187,9 +205,11 @@ def chat(data: S.Question, request: Request):
     # Finish the quota transaction before the remote call. Recheck the session
     # afterward; reporting a result never restores a revoked account session.
     topics, choices, intent_info = deferred[0]
-    selected, model = gemini_provider.select_evidence(topics, choices)
+    selected, model, layout = gemini_provider.compose_evidence(topics, choices, user=user)
     if model:
-        result = _answer(selected, intent_info, model)
+        planned = _answer(selected, intent_info, model, layout)
+        if planned["sources"]:
+            result = planned
     with connect() as db:
         user = patient(user=authenticate(request, db))
         return _save_chat(db, user, data, result)

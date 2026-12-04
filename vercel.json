@@ -28,7 +28,8 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "review/wellnexa-capstone-hardening": false
+      "review/wellnexa-capstone-hardening": false,
+      "review/nexa-account-pilot": false
     }
   }
 }
