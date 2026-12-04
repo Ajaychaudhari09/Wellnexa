@@ -71,7 +71,7 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
         uid = user.json()["id"]
         monkeypatch.setenv("WELLNEXA_GEMINI_PILOT_USER_ID", uid)
         private = "PRIVATE-mark-f8us29"
-        question = {"question": f"How does sleep support health? {private}", "gemini_consent": "public-wellness-v1"}
+        question = {"question": f"How does sleep support health? {private}", "gemini_consent": "public-wellness-v1", "thread_id": "e" * 32}
 
         def chat(body, status=200):
             reply = client.post("/api/education/chat", json=body)
@@ -112,7 +112,11 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
         assert not ({"tools", "toolConfig", "cachedContent"} & payload.keys())
         input_data = json.loads(payload["contents"][0]["parts"][0]["text"])
         assert set(input_data) == {"topics", "passages"}
-        assert result["answer"] == input_data["passages"][0]["text"] + " [1]"
+        assert result["answer"].startswith(input_data["passages"][0]["text"] + " [1]")
+        assert result["thread_id"] == question["thread_id"]
+        assert result["thread_id"] not in wire
+        assert any(row.get("thread_id") == question["thread_id"] for row in client.get("/api/education/chat").json())
+        assert not any(row["id"] == result["id"] for row in other.get("/api/education/chat").json())
         fallback = chat(question)
         assert fallback["provider_mode"] == "deterministic_extractive"
         assert "Not reviewed text" not in fallback["answer"]

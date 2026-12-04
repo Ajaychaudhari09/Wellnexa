@@ -1,16 +1,18 @@
 'use client';
-import React, { useEffect, useId, useRef, useState } from 'react';
-import { BookOpen, Cpu, Send, Sparkles, Trash2 } from 'lucide-react';
-import { Alert, api, Card, Confirm, Emergency, PageHead, useLoad } from './ui';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { BookOpen, Clipboard, Cpu, MessageSquare, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
+import { Alert, api, Confirm, Emergency, useLoad } from './ui';
 
 import { NexaMascot } from './nexa-mascot';
+
+import './nexa-chat.css';
 
 const topics = [
   { label: 'Food', question: 'What should I eat?' },
   { label: 'Sleep', question: 'What supports healthy sleep?' },
   { label: 'Activity', question: 'What counts as physical activity?' },
-  { label: 'Blood pressure', question: 'How is blood pressure measured?' },
-  { label: 'HbA1c', question: 'What does HbA1c measure?' },
+  { label: 'Nutrition', question: 'What foods contain protein and fiber?' },
+  { label: 'Hydration', question: 'What are practical tips for staying hydrated?' },
 ];
 
 const answerLabels = new Map<string, string>([
@@ -70,95 +72,155 @@ function GeminiOptions({ eligible, control }: { eligible: boolean; control: Retu
   );
 }
 
+const LEGACY_CHAT = 'previous';
+const threadKey = (item: any) => item.thread_id || LEGACY_CHAT;
+const newThread = () => crypto.randomUUID().replace(/-/g, '');
+
 export function Assistant({ version, change }: any) {
-  const state = useLoad('/education/chat', version);
+  const history = useLoad('/education/chat', version);
   const mlStatus = useLoad('/education/ml-status', version);
   const eligible = mlStatus.data?.gemini_consent_version === GEMINI_CONSENT;
+  const threadsEnabled = mlStatus.data?.chat_threads === true;
   const gemini = useGeminiChoice(eligible);
   const [question, setQuestion] = useState('');
   const [own, setOwn] = useState(false);
   const [clear, setClear] = useState(false);
   const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
   const [error, setError] = useState('');
-  const [latest, setLatest] = useState<any[]>([]);
+  const [recent, setRecent] = useState<any[]>([]);
+  const [historyCleared, setHistoryCleared] = useState(false);
+  const [activeThread, setActiveThread] = useState<string | null>(null);
+  const [showHistory, setShowHistory] = useState(false);
   const input = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (state.data) setLatest(state.data); }, [state.data]);
+  const end = useRef<HTMLDivElement>(null);
+  const groups = useMemo(() => {
+    const all = new Map<string, any>();
+    for (const item of [...(historyCleared ? [] : history.data || []), ...recent]) all.set(item.id, item);
+    const byThread = new Map<string, any[]>();
+    for (const item of [...all.values()].sort((a, b) => a.created - b.created)) {
+      const key = threadKey(item);
+      byThread.set(key, [...(byThread.get(key) || []), item]);
+    }
+    return [...byThread].sort((a, b) => b[1][b[1].length - 1].created - a[1][a[1].length - 1].created);
+  }, [history.data, historyCleared, recent]);
+  const current = activeThread || groups[0]?.[0] || null;
+  const messages = groups.find(([key]) => key === current)?.[1] || [];
+
+  useEffect(() => {
+    const target = end.current?.parentElement;
+    if (target) target.scrollTop = target.scrollHeight;
+  }, [current, messages.length, busy]);
 
   async function send(value: string, records: boolean, useGemini: boolean) {
-    if (!value.trim() || busy) return;
+    const clean = value.trim();
+    if (!clean || sending.current) return;
+    sending.current = true;
+    const thread = current || newThread();
+    setActiveThread(threadsEnabled ? thread : LEGACY_CHAT);
     setBusy(true); setError('');
     try {
-      const row = await api('/education/chat', 'POST', { question: value.trim(), use_records: records, ...(useGemini && !records ? {gemini_consent: GEMINI_CONSENT} : {}) });
-      setLatest(items => [row, ...items]); setQuestion(''); setOwn(false);
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+      const item = await api('/education/chat', 'POST', {
+        question: clean, use_records: records,
+        ...(threadsEnabled && thread !== LEGACY_CHAT ? { thread_id: thread } : {}),
+        ...(useGemini && !records ? { gemini_consent: GEMINI_CONSENT } : {}),
+      });
+      setRecent(items => [...items, item]); setQuestion(''); setOwn(false);
+    } catch (err) { setError((err as Error).message); }
+    finally { sending.current = false; setBusy(false); input.current?.focus(); }
+  }
+
+  function startNew() {
+    setActiveThread(newThread()); setQuestion(''); setOwn(false); setError(''); setShowHistory(false);
+    input.current?.focus();
   }
 
   return (
-    <>
-      <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-        <NexaMascot size={56} />
-        <div style={{ flex: 1 }}>
-          <PageHead title="Nexa AI health assistant" description="Ask about general health and see the sources. Nexa is not a clinician.">
-            {latest.length > 0 && <button className="button secondary" onClick={() => setClear(true)}><Trash2 size={17} />Clear history</button>}
-          </PageHead>
+    <section className="nexa-shell" aria-label="Nexa conversations">
+      <aside className={'nexa-history' + (showHistory ? ' nexa-history-open' : '')} aria-label="Chat history">
+        <div className="nexa-history-head">
+          <strong>Chat history</strong>
+          <button type="button" className="button secondary" onClick={startNew} disabled={!threadsEnabled || busy}><Plus size={16} /> New chat</button>
         </div>
-      </div>
-      <div className="grid dashboard-grid">
-        <Card title="Ask Nexa" note="Nexa answers from reviewed public health summaries and can include records you authorize.">
-          <form className="form assistant-form" onSubmit={e => { e.preventDefault(); if (!question.trim() || busy) return; if (own) void send(question, true, false); else gemini.withChoice(use => void send(question, false, use)); }}>
-            <label className="field">
-              <span>Your question</span>
-              <textarea rows={3} maxLength={1500} placeholder="Try: What should I eat?" ref={input} value={question} onChange={e => setQuestion(e.target.value)} required />
-            </label>
-            <label className="check"><input type="checkbox" checked={own} onChange={e => setOwn(e.target.checked)} />Use my saved records for this question</label>
-            {error && <Alert danger>{error}</Alert>}
-            <button className="button primary" disabled={busy || !question.trim()}><Send size={17} />{busy ? 'Checking sources…' : 'Send question'}</button>
-          </form>
-          <GeminiOptions eligible={eligible} control={gemini} />
-          {busy && <p className="muted" role="status">Nexa is checking approved sources…</p>}
-          {state.pending && !latest.length && <p className="muted" role="status">Loading history…</p>}
-          {state.error && <Alert danger>{state.error}</Alert>}
-          <div className="messages" aria-live="polite">
-            {latest.map(item => (
-              <NexaAnswer key={item.id} item={item} />
-            ))}
-          </div>
-        </Card>
-        <div className="stack">
-          <Card title="Try asking" note="Start with a topic from the reviewed knowledge library.">
-            <div className="prompt-list">
-              {topics.map(({ question: example }) => (
-                <button type="button" className="button secondary" key={example} disabled={busy} onClick={() => { setQuestion(example); input.current?.focus(); }}>
+        <div className="nexa-history-items">
+          {history.pending && !groups.length && <p role="status">Loading chats…</p>}
+          {!history.pending && !groups.length && <p>No saved chats yet.</p>}
+          {history.error && <Alert danger>{history.error}</Alert>}
+          {groups.map(([key, items]) => (
+            <button type="button" key={key} className="nexa-history-item" disabled={busy} aria-current={current === key ? 'true' : undefined} onClick={() => {
+              setActiveThread(key); setQuestion(''); setOwn(false); setError(''); setShowHistory(false); input.current?.focus();
+            }}>
+              <MessageSquare size={16} aria-hidden="true" />
+              <span title={key === LEGACY_CHAT ? 'Earlier questions' : items[0].question}>{key === LEGACY_CHAT ? 'Earlier questions' : items[0].question}</span>
+              <small>{items.length}</small>
+            </button>
+          ))}
+        </div>
+        {!!groups.length && <button type="button" className="text-button nexa-history-clear" onClick={() => setClear(true)} disabled={busy}><Trash2 size={15}/> Clear all chats</button>}
+      </aside>
+      <div className="nexa-chat">
+        <header className="nexa-chat-head">
+          <NexaMascot size={42} />
+          <div><h1>Nexa AI health assistant</h1><p>General wellness education with reviewed sources</p></div>
+          <button type="button" className="button secondary nexa-history-toggle" aria-expanded={showHistory} onClick={() => setShowHistory(!showHistory)}><MessageSquare size={16} /> History</button>
+        </header>
+        <div className="nexa-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-busy={busy}>
+          {!messages.length && (
+            <div className="nexa-welcome">
+              <NexaMascot size={64} />
+              <h2>What’s on your mind?</h2>
+              <p>Ask about food, nutrients, sleep, movement, hydration or mental well-being in your own words.</p>
+              <div className="nexa-suggestions" aria-label="Example questions">{topics.map(({ question: example }) => (
+                <button type="button" className="button secondary" key={example} onClick={() => { setQuestion(example); input.current?.focus(); }}>
                   <BookOpen size={16} />{example}
                 </button>
-              ))}
+              ))}</div>
             </div>
-          </Card>
-          {mlStatus.data && (
-            <Card title="ML & RAG transparency" note="Intent-routing check on synthetic examples, not clinical accuracy.">
-              <p className="muted"><Cpu size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />{mlStatus.data.model_name} ({mlStatus.data.model_version})</p>
-              <p className="muted">Synthetic holdout (n={mlStatus.data.held_out_samples}): {Math.round((mlStatus.data.held_out_accuracy || 0) * 100)}% routing accuracy</p>
-            </Card>
           )}
+          {messages.map(item => <NexaAnswer key={item.id} item={item} />)}
+          {busy && <p className="nexa-typing" role="status">Checking reviewed sources…</p>}
+          <div ref={end} aria-hidden="true" />
+        </div>
+        <div className="nexa-composer-wrap">
+          {error && <Alert danger>{error}</Alert>}
+          <form className="form nexa-composer" onSubmit={event => {
+            event.preventDefault(); if (sending.current || !question.trim()) return;
+            if (own) void send(question, true, false);
+            else gemini.withChoice(use => void send(question, false, use));
+          }}>
+            <label className="field">
+              <span className="nexa-sr-only">Your question</span>
+              <textarea ref={input} rows={2} maxLength={1500} placeholder="Ask a health or wellness question…" value={question} readOnly={busy}
+                onChange={event => setQuestion(event.target.value)} onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); event.currentTarget.form?.requestSubmit(); }
+                }} required />
+            </label>
+            <div className="nexa-composer-actions">
+              <label className="check"><input type="checkbox" checked={own} disabled={busy} onChange={event => setOwn(event.target.checked)} />Use saved records</label>
+              <button className="button primary" disabled={busy || !question.trim()}><Send size={17} /> Send</button>
+            </div>
+          </form>
+          <GeminiOptions eligible={eligible} control={gemini} />
+          {mlStatus.data?.model_name && <details className="nexa-method"><summary><Cpu size={13}/> How Nexa answers</summary><p>Nexa searches reviewed sources for each new question. It does not complete unrelated tasks or provide diagnosis. Its routing tests are not clinical accuracy measurements.</p></details>}
         </div>
       </div>
       {clear && (
-        <Confirm
-          title="Clear assistant history?"
-          close={() => setClear(false)}
-          label="Clear history"
-          onSave={async () => { await api('/education/chat', 'DELETE'); setLatest([]); }}
-          onDone={change}
-        >
-          This permanently deletes questions and answers in this account.
+        <Confirm title="Clear all Nexa chats?" close={() => setClear(false)} label="Clear all chats"
+          onSave={async () => { await api('/education/chat', 'DELETE'); setHistoryCleared(true); setRecent([]); startNew(); }}
+          onDone={change}>
+          This permanently deletes conversations in your account.
         </Confirm>
       )}
-    </>
+    </section>
   );
 }
 
 function NexaAnswer({ item }: { item: any }) {
+  const [copied, setCopied] = useState(false);
+  async function copyAnswer() {
+    try { await navigator.clipboard.writeText(item.answer); setCopied(true); }
+    catch { setCopied(false); }
+  }
   return (
     <article className="exchange nexa-exchange">
       <div className="question"><strong>You</strong><p>{item.question}</p></div>
@@ -178,7 +240,10 @@ function NexaAnswer({ item }: { item: any }) {
             ))}
           </ol>
         )}
-        <small>{item.disclaimer}</small>
+        <div className="nexa-answer-bottom">
+          <small>{item.disclaimer}</small>
+          <button type="button" className="text-button" onClick={() => void copyAnswer()}><Clipboard size={14} /> {copied ? 'Copied' : 'Copy answer'}</button>
+        </div>
       </div>
     </article>
   );
@@ -186,7 +251,9 @@ function NexaAnswer({ item }: { item: any }) {
 
 export function NexaQuickChat() {
   const [question, setQuestion] = useState('');
-  const [reply, setReply] = useState<any>(null);
+  const [replies, setReplies] = useState<any[]>([]);
+  const [thread] = useState(newThread);
+  const end = useRef<HTMLDivElement>(null);
   const mlStatus = useLoad('/education/ml-status');
   const eligible = mlStatus.data?.gemini_consent_version === GEMINI_CONSENT;
   const gemini = useGeminiChoice(eligible);
@@ -194,12 +261,18 @@ export function NexaQuickChat() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    const target = end.current?.parentElement;
+    if (target) target.scrollTop = target.scrollHeight;
+  }, [replies.length, busy]);
+
   async function submit(useGemini: boolean) {
     if (busy || !question.trim()) return;
     setBusy(true);
     setError('');
     try {
-      setReply(await api('/education/chat', 'POST', { question: question.trim(), use_records: false, ...(useGemini ? {gemini_consent: GEMINI_CONSENT} : {}) }));
+      const item = await api('/education/chat', 'POST', { question: question.trim(), use_records: false, ...(mlStatus.data?.chat_threads ? {thread_id: thread} : {}), ...(useGemini ? {gemini_consent: GEMINI_CONSENT} : {}) });
+      setReplies(items => [...items, item]);
       setQuestion('');
     } catch (error) {
       setError((error as Error).message);
@@ -211,7 +284,7 @@ export function NexaQuickChat() {
   return (
     <>
       <p className="nexa-intro">Ask a general health question. This chat does not use your health records. Questions and answers are saved in your assistant history.</p>
-      {!reply && (
+      {!replies.length && (
         <div className="nexa-topics" role="group" aria-label="Example topics">
           {topics.map(topic => (
             <button type="button" className="button secondary" key={topic.label} disabled={busy} onClick={() => {
@@ -221,6 +294,11 @@ export function NexaQuickChat() {
           ))}
         </div>
       )}
+      <div className="nexa-results nexa-quick-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-busy={busy}>
+        {replies.map(item => <NexaAnswer key={item.id} item={item} />)}
+        {busy && <p className="nexa-intro" role="status">Checking reviewed sources…</p>}
+        <div ref={end} aria-hidden="true" />
+      </div>
       <form className="form" onSubmit={event => { event.preventDefault(); if (!busy && question.trim()) gemini.withChoice(use => void submit(use)); }}>
         <label className="field">
           <span>Your question</span>
@@ -230,10 +308,6 @@ export function NexaQuickChat() {
       </form>
       <GeminiOptions eligible={eligible} control={gemini} />
       {error && <Alert danger>{error}</Alert>}
-      <div className="nexa-results" aria-live="polite" aria-busy={busy}>
-        {reply && <NexaAnswer item={reply} />}
-      </div>
-      {busy && <p className="nexa-intro" role="status">Nexa is checking approved sources…</p>}
     </>
   );
 }

@@ -24,7 +24,7 @@ ALIASES = {
     "paani": "water hydration", "pani": "water hydration", "hydrated": "hydration",
     "hydrate": "hydration", "fluid": "water hydration", "fluids": "water hydration",
     "khana": "diet", "khaana": "diet", "aahar": "diet", "poshan": "nutrition diet",
-    "foods": "food", "nutrition": "nutrition diet",
+    "foods": "food", "nutrition": "nutrition diet", "fibre": "fiber",
     "vyayam": "physical activity", "vyaayam": "physical activity",
     "exercise": "physical activity", "workout": "physical activity",
     "kadam": "step", "walking": "walk physical activity", "walk": "walk physical activity",

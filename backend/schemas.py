@@ -266,6 +266,7 @@ class Question(Input):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1500)]
     use_records: bool = False
     gemini_consent: Literal["public-wellness-v1"] | None = None
+    thread_id: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{32}$")] | None = None
 
 
 class Knowledge(Input):

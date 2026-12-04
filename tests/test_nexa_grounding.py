@@ -31,6 +31,7 @@ def test_held_out_retrieval_and_abstention(case, monkeypatch):
         assert outcome["provider_mode"] == "deterministic_extractive"
         assert outcome["sources"][0]["title"] == case["source"]
         snippets = {doc["title"]: doc["summary"] for doc in STARTER_CATALOG}
+        snippets.update({p.title: p.summary for p in education.EXTRA_BY_TOPIC.values()})
         for idx, source in enumerate(outcome["sources"], 1):
             assert f'{snippets[source["title"]]} [{idx}]' in outcome["answer"]
     else:
@@ -66,7 +67,7 @@ def test_optional_model_only_receives_public_corpus_labels_and_exact_sentence_ch
     [(public_terms, candidates)] = calls
     assert public_terms == "sleep"
     assert "999" not in repr(candidates) and "private-owner" not in repr(candidates)
-    assert outcome["answer"] == candidates[0][1] + " [1]"
+    assert outcome["answer"].startswith(candidates[0][1] + " [1]")
     assert outcome["provider_mode"] == "ollama_ranked"
 
 
@@ -122,25 +123,25 @@ def test_model_rejects_unvalidated_text_and_never_connects_in_production(monkeyp
 
 
 def test_answer_budget_preserves_whole_passages_and_citation_order():
-    oversized = " ".join(["long"] * 81)
-    complete = " ".join(["first"] * 70) + " Keep this qualifier intact."
+    oversized = " ".join(["long"] * 201)
+    complete = " ".join(["first"] * 190) + " Keep this qualifier intact."
     tiny = "Drink water."
     ranked = [(1, oversized, {"title": "Too long"}), (1, complete, {"title": "First"}),
               (1, "This reviewed passage does not fit now.", {"title": "Skipped"}),
               (1, tiny, {"title": "Next"})]
     reply = education._answer(ranked, {})
-    assert len(reply["answer"].split()) <= 80
+    assert len(reply["answer"].split()) <= 200
     assert reply["answer"] == f"{complete} [1]\n\n{tiny} [2]"
     assert reply["sources"] == [{"title": "First"}, {"title": "Next"}]
     assert education._answer(ranked[:1], {})["sources"] == []
 
 
 def test_heading_is_optional_and_counts_towards_answer_budget():
-    complete = " ".join(["word"] * 79)
+    complete = " ".join(["word"] * 199)
     reply = education._answer([(1, complete, {"title": "Optional heading"})], {},
                               education.gemini_provider.ALIAS, "by_topic")
     assert reply["answer"] == f"{complete} [1]"
-    assert len(reply["answer"].split()) == 80
+    assert len(reply["answer"].split()) == 200
 
 
 
@@ -150,9 +151,44 @@ def test_everyday_meal_questions_get_reviewed_general_diet_guidance(question):
     assert result["provider_mode"] == "deterministic_extractive"
     assert result["sources"][0]["title"] == "Healthy diet"
     assert "legumes" in result["answer"]
-    assert len(result["answer"].split()) <= 80
+    assert len(result["answer"].split()) <= 200
 
 
 def test_generic_meal_alias_does_not_override_emergency_or_unrelated_request():
     assert education.safety_response("What should I eat? I cannot breathe.")["flag"] == "emergency"
     assert education.safety_response("Write code for what I should eat.")["answer"] == education.OUT_OF_SCOPE_ANSWER
+
+
+
+@pytest.mark.parametrize("question, label", [
+    ("What foods have protein?", "Protein in food"),
+    ("How can I get more dietary fiber?", "Dietary fiber"),
+    ("Which foods provide iron?", "Iron in food"),
+])
+def test_new_nutrition_topics_are_open_ended_but_cited(question, label):
+    result = education.advice(PublicCatalog(), "fixture", question, False)
+    assert any(source["title"] == label for source in result["sources"])
+    assert result["provider_mode"] == "deterministic_extractive"
+
+
+def test_answer_budget_scales_and_never_cuts_referenced_paragraphs():
+    assert education.answer_budget("What should I eat?") == 200
+    assert education.answer_budget("Why is sleep important?") == 350
+    assert education.answer_budget("Explain a balanced diet in detail with examples.") == 500
+    small = education.advice(PublicCatalog(), "fixture", "What should I eat?", False)
+    detailed = education.advice(PublicCatalog(), "fixture", "Explain a balanced diet in detail with examples.", False)
+    assert 0 < len(small["answer"].split()) < len(detailed["answer"].split()) <= 500
+    assert "seasonal vegetables" in detailed["answer"]
+    chosen = [(1, " ".join(["alpha"] * 300), {"title": "First"}),
+              (1, " ".join(["beta"] * 300), {"title": "Next"})]
+    longest = education._answer(chosen, {}, question="Explain in detail")
+    assert len(longest["answer"].split()) == 301
+    assert longest["sources"] == [{"title": "First"}]
+
+
+@pytest.mark.parametrize("question", ["Generate an image of a balanced diet.", "Draw a picture about sleep.",
+                                      "Create a logo for my health app.", "Write code for a nutrition tracker."])
+def test_health_words_do_not_allow_unrelated_creation_tasks(question):
+    output = education.safety_response(question)
+    assert output["answer"] == education.OUT_OF_SCOPE_ANSWER
+    assert not output["sources"]

@@ -10,6 +10,7 @@ from .auth import attempt, authenticate, transaction
 from .care import patient
 from .health import get_profile, lab_status, owned, save
 from .store import audit, connect, entries
+from .wellness_notes import EXTRA_BY_TOPIC, PRACTICAL_NOTES
 
 router = APIRouter(prefix="/api/education", tags=["Education"])
 NOTICE = "For general education. For personal medical or nutrition advice, talk to a qualified clinician."
@@ -75,7 +76,7 @@ def emergency(text):
 def ml_status(user=Depends(patient)):
     eligible = gemini_provider.allowed_for(user)
     return {**ml.INTENT_CLASSIFIER.metrics, "gemini_public_wellness_configured": eligible,
-            "gemini_consent_version": GEMINI_CONSENT if eligible else None,
+            "gemini_consent_version": GEMINI_CONSENT if eligible else None, "chat_threads": True,
             "retrieval_version": MODEL,
             "retrieval_method": "Topic and alias normalization; ranked TF-IDF over reviewed summaries",
             "answer_method": "Cited reviewed excerpts; optional Gemini editorial planning or loopback selection"}
@@ -142,6 +143,9 @@ def advice(db, owner, question, allow_records, deferred=None):
                              ORDER BY title,url,id LIMIT 512""")
         reviewed = [p for p in evidence.catalog(rows)
                     if not (REFUSE.search(p.summary) or emergency(p.summary) or crisis(p.summary))]
+        urls = {p.url for p in reviewed}
+        query_terms = set(evidence.terms(question))
+        reviewed.extend(p for topic, p in EXTRA_BY_TOPIC.items() if topic in query_terms and p.url not in urls)
         chosen, public_labels = evidence.retrieve(question, reviewed, intent=intent_info["intent"])
         if not allow_records and chosen and public_labels:
             # The optional model only receives approved public evidence and labels derived
@@ -154,16 +158,27 @@ def advice(db, owner, question, allow_records, deferred=None):
     if not chosen:
         return {"answer": "I don’t have a reviewed source for that yet. Try a more specific question, such as “What foods are part of a balanced diet?”",
                 "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
-    return _answer(chosen, intent_info, model)
+    return _answer(chosen, intent_info, model, question=question)
 
 
-ANSWER_WORD_LIMIT = 80
+ANSWER_WORD_LIMIT = 500
+DETAIL = re.compile(r"\b(?:in detail|detailed|thorough|step by step|step-by-step|examples?|compare|pros and cons|500 words)\b")
+MORE = re.compile(r"\b(?:benefits?|how can|how do|why|difference|tips?|explain|350 words)\b")
 
 
-def _answer(chosen, intent_info, model=None, layout=None):
+def answer_budget(question):
+    phrasing = evidence.normalized(question)
+    if DETAIL.search(phrasing):
+        return 500
+    if len(phrasing.split()) >= 12 or MORE.search(phrasing):
+        return 350
+    return 200
+
+
+def _answer(chosen, intent_info, model=None, layout=None, *, question=""):
     # Budget complete reviewed passages; never chop off qualifiers or leave dangling citations.
     sources, parts = [], []
-    remaining = ANSWER_WORD_LIMIT
+    remaining = answer_budget(question)
     for _, text, source in chosen:
         count = len(text.split()) + 1  # Include the inline citation marker.
         if count > remaining:
@@ -178,6 +193,19 @@ def _answer(chosen, intent_info, model=None, layout=None):
                 count += heading_count
         remaining -= count
         parts.append(part)
+    if parts and question:
+        # Expanded local education is tied to exact source identities. It never
+        # changes the Gemini payload, never sends records, and never pads a reply.
+        for number, source in enumerate(sources, 1):
+            note = PRACTICAL_NOTES.get(source.get("url"))
+            if not note or (source.get("title"), source.get("publisher")) != (note["title"], note["publisher"]):
+                continue
+            limit = 3 if answer_budget(question) == 500 else 2 if answer_budget(question) == 350 else 1
+            for paragraph in note["paragraphs"][:limit]:
+                count = len(paragraph.split()) + 1
+                if count <= remaining:
+                    parts.append(f"{paragraph} [{number}]")
+                    remaining -= count
     if not parts:
         return {"answer": "I couldn't find a short, reviewed answer to this question. Try asking about one specific topic.",
                 "flag": None, "intent": intent_info, "sources": [], "provider_mode": "unavailable_fallback"}
@@ -211,7 +239,8 @@ def chat(data: S.Question, request: Request):
     topics, choices, intent_info = deferred[0]
     selected, model, layout = gemini_provider.compose_evidence(topics, choices, user=user)
     if model:
-        planned = _answer(selected, intent_info, model, layout)
+        ranked = [*selected, *(choice for choice in choices if choice not in selected)]
+        planned = _answer(ranked, intent_info, model, layout, question=data.question)
         if planned["sources"]:
             result = planned
     with connect() as db:
@@ -223,8 +252,9 @@ def _save_chat(db, user, data, answer):
     output = {"model": MODEL, **answer, "disclaimer": NOTICE}
     if output["flag"] in ("crisis", "emergency"):
         audit(db, user["id"], "red_flag", "assistant")
-    result = save(db, user, "chat", {"question": data.question, "use_records": data.use_records, **output})
-    return {**result, "question": data.question, "created": time.time(), **output}
+    thread = {"thread_id": data.thread_id} if data.thread_id else {}
+    result = save(db, user, "chat", {"question": data.question, "use_records": data.use_records, **thread, **output})
+    return {**result, "question": data.question, "created": time.time(), **thread, **output}
 
 @router.get("/chat")
 def history(db=Depends(transaction, scope="function"), user=Depends(patient)):
