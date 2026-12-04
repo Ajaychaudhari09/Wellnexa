@@ -5,12 +5,19 @@ import { Alert, api, Card, Confirm, Emergency, PageHead, useLoad } from './ui';
 
 import { NexaMascot } from './nexa-mascot';
 
-const promptList = [
-  'What counts as physical activity?',
-  'What supports healthy sleep?',
-  'How is blood pressure measured?',
-  'What does HbA1c measure?',
+const topics = [
+  { label: 'Sleep', question: 'What supports healthy sleep?' },
+  { label: 'Activity', question: 'What counts as physical activity?' },
+  { label: 'Blood pressure', question: 'How is blood pressure measured?' },
+  { label: 'HbA1c', question: 'What does HbA1c measure?' },
 ];
+
+const answerLabels = new Map<string, string>([
+  ['gemini_grounded', 'Gemini selected from reviewed sources'],
+  ['ollama_ranked', 'Local model-ranked summary'],
+  ['safety_refusal', 'Safety guidance'],
+  ['unavailable_fallback', 'No approved source match'],
+]);
 
 export function Assistant({ version, change }: any) {
   const state = useLoad('/education/chat', version);
@@ -70,9 +77,9 @@ export function Assistant({ version, change }: any) {
         <div className="stack">
           <Card title="Try asking" note="Start with a topic from the reviewed knowledge library.">
             <div className="prompt-list">
-              {promptList.map(prompt => (
-                <button className="button secondary" key={prompt} onClick={() => { setQuestion(prompt); input.current?.focus(); }}>
-                  <BookOpen size={16} />{prompt}
+              {topics.map(({ question: example }) => (
+                <button type="button" className="button secondary" key={example} disabled={busy} onClick={() => { setQuestion(example); input.current?.focus(); }}>
+                  <BookOpen size={16} />{example}
                 </button>
               ))}
             </div>
@@ -107,7 +114,7 @@ function NexaAnswer({ item }: { item: any }) {
       <div className="answer">
         <span className="ai-badge">
           <Sparkles size={14} />
-          {item.provider_mode === 'ollama_ranked' ? 'Local model-ranked summary' : item.provider_mode === 'safety_refusal' ? 'Safety guidance' : item.provider_mode === 'unavailable_fallback' ? 'No approved source match' : 'Reviewed-source answer'}
+          {answerLabels.get(item.provider_mode) || 'Reviewed-source answer'}
           {item.intent?.intent ? ` · Intent: ${item.intent.intent}` : ''}
         </span>
         <p>{item.answer}</p>
@@ -130,6 +137,7 @@ function NexaAnswer({ item }: { item: any }) {
 export function NexaQuickChat() {
   const [question, setQuestion] = useState('');
   const [reply, setReply] = useState<any>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -151,10 +159,20 @@ export function NexaQuickChat() {
   return (
     <>
       <p className="nexa-intro">Ask a general health question. This chat does not use your health records. Questions and answers are saved in your assistant history.</p>
+      {!reply && (
+        <div className="nexa-topics" role="group" aria-label="Example topics">
+          {topics.map(topic => (
+            <button type="button" className="button secondary" key={topic.label} disabled={busy} onClick={() => {
+              setQuestion(topic.question);
+              input.current?.focus();
+            }}>{topic.label}</button>
+          ))}
+        </div>
+      )}
       <form className="form" onSubmit={submit}>
         <label className="field">
           <span>Your question</span>
-          <textarea rows={2} maxLength={1500} placeholder="What supports healthy sleep?" value={question} onChange={event => setQuestion(event.target.value)} required readOnly={busy} />
+          <textarea ref={input} rows={2} maxLength={1500} placeholder="What supports healthy sleep?" value={question} onChange={event => setQuestion(event.target.value)} required readOnly={busy} />
         </label>
         <button className="button primary" disabled={busy || !question.trim()}><Send size={16} />{busy ? 'Checking sources…' : 'Send question'}</button>
       </form>

@@ -42,6 +42,8 @@
 .nexa-close { width: 44px; height: 44px; }
 .nexa-body { overflow: auto; overscroll-behavior: contain; min-height: 0; display: grid; gap: 12px; padding: 15px; }
 .nexa-body textarea { resize: vertical; }
+.nexa-topics { display: flex; flex-wrap: wrap; gap: 6px; }
+.nexa-topics .button { min-height: 44px; padding-inline: 10px; font-size: .8rem; }
 .nexa-results { overflow-wrap: anywhere; min-width: 0; display: grid; gap: 10px; }
 .nexa-results:empty { display: none; }
 .nexa-footer { border-top: 1px solid #e7dff1; padding: 5px 15px; }

@@ -1,14 +1,15 @@
 import re
 import time
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from . import evidence, local_model, ml, schemas as S
-from .auth import attempt, transaction
+from . import evidence, gemini_provider, local_model, ml, schemas as S
+from .assistant_scope import unrelated_task
+from .auth import attempt, authenticate, transaction
 from .care import patient
 from .health import get_profile, lab_status, owned, save
-from .store import audit, entries
+from .store import audit, connect, entries
 
 router = APIRouter(prefix="/api/education", tags=["Education"])
 NOTICE = "Reviewed-source education may be incomplete. Consult a qualified clinician for medical decisions."
@@ -71,7 +72,8 @@ def emergency(text):
 
 @router.get("/ml-status")
 def ml_status(user=Depends(patient)):
-    return {**ml.INTENT_CLASSIFIER.metrics, "retrieval_version": MODEL,
+    return {**ml.INTENT_CLASSIFIER.metrics, "gemini_public_wellness_configured": gemini_provider.enabled(),
+            "retrieval_version": MODEL,
             "retrieval_method": "Topic and alias normalization; ranked TF-IDF over reviewed summaries",
             "answer_method": "Cited exact evidence spans; optional loopback evidence selection"}
 
@@ -87,7 +89,7 @@ def safety_response(question):
     if REFUSE.search(normalized) or HINGLISH_REFUSE.search(normalized):
         return {"answer": "A doctor or pharmacist can review diagnosis, treatment, medication doses and interactions with you. I can explain general health concepts using reviewed sources.",
                 "flag": "referral", "provider_mode": "safety_refusal", "sources": []}
-    if OUT_OF_SCOPE.search(normalized):
+    if OUT_OF_SCOPE.search(normalized) or unrelated_task(normalized):
         return {"answer": OUT_OF_SCOPE_ANSWER, "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
     return None
 
@@ -115,7 +117,7 @@ def _record_evidence(db, owner, question):
     return sorted(matches, key=lambda match: -match[0])[:4]
 
 
-def advice(db, owner, question, allow_records):
+def advice(db, owner, question, allow_records, deferred=None):
     restricted = safety_response(question)
     if restricted is not None:
         return restricted
@@ -141,35 +143,64 @@ def advice(db, owner, question, allow_records):
         if not allow_records and chosen and public_labels:
             # The optional model only receives approved public evidence and labels derived
             # from approved public titles, not the question, identifier, or saved records.
-            chosen, model = local_model.select_evidence(public_labels, chosen)
+            if gemini_provider.enabled():
+                if deferred is not None and gemini_provider.eligible(public_labels, chosen):
+                    deferred.append((public_labels, chosen, intent_info))
+            else:
+                chosen, model = local_model.select_evidence(public_labels, chosen)
     if not chosen:
         return {"answer": "I could not find this in the approved sources. Try asking about physical activity, sleep or healthy eating, or ask a healthcare professional.",
                 "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
+    return _answer(chosen, intent_info, model)
+
+
+def _answer(chosen, intent_info, model=None):
     sources, parts = [], []
     for _, text, source in chosen:
         if source not in sources:
             sources.append(source)
         parts.append(f"{text} [{sources.index(source) + 1}]")
     return {"answer": "\n\n".join(parts), "flag": None, "intent": intent_info, "sources": sources,
-            "provider_mode": "ollama_ranked" if model else "deterministic_extractive",
-            **({"model": model} if model else {})}
+            "provider_mode": (gemini_provider.ALIAS if model == gemini_provider.ALIAS else
+                              "ollama_ranked" if model else "deterministic_extractive"),
+            **({"model": gemini_provider.MODEL if model == gemini_provider.ALIAS else model} if model else {})}
 
 
 @router.post("/chat")
-def chat(data: S.Question, db=Depends(transaction, scope="function"), user=Depends(patient)):
-    if not attempt(db, f"education:{user['id']}", 20, 300):
-        return JSONResponse({"detail": "Too many questions. Try again in a few minutes."}, 429)
-    restricted = safety_response(data.question)
-    if data.use_records and restricted is None:
-        pref = next(iter(entries(db, user["id"], ["consent_prefs"])), None)
-        if not pref or not pref.get("allow_ai_analysis", False):
-            return JSONResponse({"detail": "Enable AI analysis over saved records in your privacy settings."}, 403)
-    output = {"model": MODEL, **(restricted or advice(db, user["id"], data.question, data.use_records)), "disclaimer": NOTICE}
+def chat(data: S.Question, request: Request):
+    deferred = []
+    with connect() as db:
+        user = patient(user=authenticate(request, db))
+        if not attempt(db, f"education:{user['id']}", 20, 300):
+            return JSONResponse({"detail": "Too many questions. Try again in a few minutes."}, 429)
+        restricted = safety_response(data.question)
+        if data.use_records and restricted is None:
+            pref = next(iter(entries(db, user["id"], ["consent_prefs"])), None)
+            if not pref or not pref.get("allow_ai_analysis", False):
+                return JSONResponse({"detail": "Enable AI analysis over saved records in your privacy settings."}, 403)
+        result = restricted or advice(db, user["id"], data.question, data.use_records, deferred)
+        permitted = (bool(deferred) and bool(user["email_verified"])
+                     and attempt(db, f"gemini:user:{user['id']}", 5, 3600)
+                     and attempt(db, "gemini:global", 50, 86400))
+        if not permitted:
+            return _save_chat(db, user, data, result)
+    # Finish the quota transaction before the remote call. Recheck the session
+    # afterward; reporting a result never restores a revoked account session.
+    topics, choices, intent_info = deferred[0]
+    selected, model = gemini_provider.select_evidence(topics, choices)
+    if model:
+        result = _answer(selected, intent_info, model)
+    with connect() as db:
+        user = patient(user=authenticate(request, db))
+        return _save_chat(db, user, data, result)
+
+
+def _save_chat(db, user, data, answer):
+    output = {"model": MODEL, **answer, "disclaimer": NOTICE}
     if output["flag"] in ("crisis", "emergency"):
         audit(db, user["id"], "red_flag", "assistant")
     result = save(db, user, "chat", {"question": data.question, "use_records": data.use_records, **output})
     return {**result, "question": data.question, "created": time.time(), **output}
-
 
 @router.get("/chat")
 def history(db=Depends(transaction, scope="function"), user=Depends(patient)):
