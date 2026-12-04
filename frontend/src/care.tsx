@@ -29,11 +29,22 @@ export function prescriptionInput(values: any, document?: string) {
   return {medicines, instructions: values.instructions || '', ...(document ? {document} : {})};
 }
 
-function dateTime(value: string) { return new Date(value).toISOString(); }
+function dateTime(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) throw new Error('Choose a future date and time.');
+  return date.toISOString();
+}
 
-function useClock() {
+function useClock(active: boolean, interval: number) {
   const [now, setNow] = useState(Date.now);
-  useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(timer); }, []);
+  useEffect(() => {
+    if (!active) return;
+    const tick = () => { if (!document.hidden) setNow(Date.now()); };
+    tick();
+    const timer = setInterval(tick, interval);
+    document.addEventListener('visibilitychange', tick);
+    return () => {clearInterval(timer); document.removeEventListener('visibilitychange', tick);};
+  }, [active, interval]);
   return now;
 }
 
@@ -43,35 +54,39 @@ function nextMinute(now: number) {
 }
 
 export function PatientCare({ info, change, run, version, initial, reminderOnly = false }: any) {
-  const clock = useClock();
-  const doctors = useLoad('/doctors', version);
-  const grants = useLoad(reminderOnly ? null : '/grants', version);
-  const access = useLoad(reminderOnly ? null : '/access', version);
   const [tab, setTab] = useState(initial || 'appointments');
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
   const [outside, setOutside] = useState(false);
+  const section = reminderOnly ? 'reminders' : tab;
+  const clock = useClock(modal === 'book' || modal === 'reminder', 15000);
+  const [directoryVersion, retryDirectory] = useState(0);
+  const doctors = useLoad(section !== 'reminders' ? '/doctors' : null, version + directoryVersion, true);
+  const grants = useLoad(section === 'sharing' ? '/grants' : null, version, true);
+  const access = useLoad(section === 'sharing' ? '/access' : null, version, true);
   const tz = info.profile.timezone;
   const close = () => setModal('');
-  const hasDoctors = Boolean(doctors.data?.length);
+  const hasDoctors = !doctors.error && Boolean(doctors.data?.length);
   const opts = [placeholder, ...(doctors.data || []).map((d: any) => [d.id, d.name])];
   const book = () => { setOutside(!hasDoctors); setModal('book'); };
-  const section = reminderOnly ? 'reminders' : tab;
+  const externalBooking = outside || !hasDoctors;
+  const appointmentAction = hasDoctors ? 'Request appointment' : 'Log external appointment';
   return <>
-    <PageHead title={reminderOnly ? 'Reminders' : 'Care'} description={reminderOnly ? 'Manage reminders for the things you want to stay on top of.' : 'Book appointments, connect with doctors and manage what you share.'}>
-      {section === 'appointments' && <Add onClick={book}>Book appointment</Add>}
+    <PageHead title={reminderOnly ? 'Reminders' : 'Doctors & visits'} description={reminderOnly ? 'Manage reminders for the things you want to stay on top of.' : 'Book appointments, connect with doctors and manage what you share.'}>
+      {section === 'appointments' && <Add onClick={book}>{appointmentAction}</Add>}
       {section === 'sharing' && hasDoctors && <Add onClick={() => setModal('share')}>Share records</Add>}
       {section === 'reminders' && <Add onClick={() => setModal('reminder')}>New reminder</Add>}
     </PageHead>
-    {!reminderOnly && <div className="tabs" aria-label="Care sections">{[['appointments','Appointments'], ['sharing','Record sharing'], ['reminders','Reminders']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)} aria-pressed={tab === key}>{label}</button>)}</div>}
+    {!reminderOnly && <div className="tabs" aria-label="Care sections">{[['appointments','Appointments'], ['sharing','Record sharing']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)} aria-pressed={tab === key}>{label}</button>)}</div>}
     {section === 'appointments' && <div className="grid columns">
-      <Card title="Your appointments" note="Appointment requests are confirmed by your doctor.">
+      <Card title="Your appointments" note="WellNexa doctors confirm requests. External visits are personal logs, not bookings.">
         {info.appointments.length ? info.appointments.map((item: any) => <AppointmentRow key={item.id} item={item} tz={tz}>
           {['requested','approved','scheduled'].includes(item.status) && <button className="button small secondary" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button>}
           {item.status === 'scheduled' && item.when * 1000 < Date.now() && <button className="button small secondary" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Mark complete</button>}
-        </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={book}>Book a visit</button>}>You don’t have any appointments yet.</Empty>}
+        </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={book}>{appointmentAction}</button>}>You don’t have any appointments yet.</Empty>}
       </Card>
       <Card title="Verified doctors" note="Available for appointment requests and record sharing.">
+        {doctors.error && <button type="button" className="button secondary small" onClick={() => retryDirectory(n => n + 1)}>Retry doctor list</button>}
         <State state={doctors}>{(rows: any[]) => rows.length ? rows.map(d => <Row key={d.id} Icon={Stethoscope} title={d.name} note="Registered clinician"><Pill value="verified"/></Row>) : <Empty Icon={Stethoscope}>No verified doctors yet. You can still log an external appointment.</Empty>}</State>
       </Card>
     </div>}
@@ -98,11 +113,12 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'dismiss'}, 'Reminder dismissed')}>Dismiss</button>
       </Row>) : <Empty Icon={Bell} action={<button className="button secondary" onClick={() => setModal('reminder')}>Add a reminder</button>}>You’re all caught up.</Empty>}
     </Card>}
-    {modal === 'book' && <DialogForm title="Book an appointment" close={close} label={outside ? 'Save appointment' : 'Request appointment'} onDone={change}
-      onSave={(values: any) => api('/appointments', 'POST', {doctor: outside ? null : values.doctor, external: outside ? values.external : null, when: dateTime(values.when), reason: values.reason})}>
+    {modal === 'book' && <DialogForm title={externalBooking ? "Log an external appointment" : "Request an appointment"} close={close} label={externalBooking ? 'Save appointment' : 'Request appointment'} onDone={change}
+      onSave={(values: any) => api('/appointments', 'POST', {doctor: externalBooking ? null : values.doctor, external: externalBooking ? values.external : null, when: dateTime(values.when), reason: values.reason})}>
       {hasDoctors ? <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform','Verified WellNexa doctor'],['outside','External appointment']]}/> :
         <p className="muted">You can log an external visit. {doctors.pending ? 'Verified doctors are loading.' : doctors.error ? 'The verified doctor list is unavailable.' : 'No verified doctors are available yet.'}</p>}
-      {outside ? <Field label="Clinician or clinic name" name="external" required maxLength={200}/> : <Field label="Doctor" name="doctor" options={opts} required/>}
+      {externalBooking && <p className="muted">This is a personal log. It does not contact or book the clinic.</p>}
+      {externalBooking ? <Field label="Clinician or clinic name" name="external" required maxLength={200}/> : <Field label="Doctor" name="doctor" options={opts} required/>}
       <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Choose a future time in your device time zone."/>
       <Field label="Reason for visit" name="reason" area/>
     </DialogForm>}
@@ -141,7 +157,7 @@ function sharedSummary(item: any) {
 }
 
 export function DoctorPortal({ page, go, user, change, run, version }: any) {
-  const clock = useClock();
+  const clock = useClock(page === 'appointments', 15000);
   const professional = useLoad(page === 'profile' ? '/doctor/profile' : null, version);
   const visits = useLoad(user.verified && (page === 'overview' || page === 'appointments') ? '/appointments' : null, version);
   const shared = useLoad(user.verified && (page === 'patients' || page === 'overview') ? '/doctor/patients' : null, version);

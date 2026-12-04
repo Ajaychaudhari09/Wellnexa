@@ -21,8 +21,9 @@ export function Nutrition({ info, change, version }: any) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [dayFilter, setDay] = useState(info.today);
-  const foods = useLoad('/health/foods', version);
-  const savedGroceries = useLoad('/health/grocery-list', version);
+  const [catalogRetry, retryCatalog] = useState(0);
+  const foods = useLoad(tab === 'log' || modal === 'food' ? '/health/foods' : null, version + catalogRetry, true);
+  const savedGroceries = useLoad(tab === 'plan' ? '/health/grocery-list' : null, version, true);
   const [groceries, setGroceries] = useState<any[]>([]);
   useEffect(() => { if (savedGroceries.data?.items) setGroceries(savedGroceries.data.items); }, [savedGroceries.data]);
   const [nlText, setNlText] = useState('');
@@ -116,7 +117,7 @@ export function Nutrition({ info, change, version }: any) {
     try {
       await api('/health/grocery-list', 'PUT', {items});
       setGroceries(items);
-    } finally {setBusy(false);}
+    } catch (err) { setError((err as Error).message); } finally {setBusy(false);}
   }
   async function toggleGrocery(index: number) {
     if (busy) return;
@@ -140,17 +141,17 @@ export function Nutrition({ info, change, version }: any) {
   {profile.allergies?.length > 0 && <Alert>Recorded allergies: {profile.allergies.join(', ')}. Verify ingredient labels and cross-contact information.</Alert>}
   {error && <Alert danger>{error}</Alert>}
   {tab === 'log' && <div className="grid columns">
-    <Card title="Natural-language food logger" note="Describe a meal in plain English or Hinglish (e.g. 'two rotis, one dal and 100g paneer').">
+    <Card title="Describe your meal" note="Type what you ate in English or Hinglish. Check the foods and portions before saving.">
       <form className="form" onSubmit={parseMealText}>
         <Field label="What did you eat?" maxLength={500} value={nlText} disabled={busy} onChange={(e: any) => {setNlText(e.target.value);resetParse();setError('');}} placeholder="I ate two rotis, one bowl of dal and 100 grams of paneer" />
-        <button className="button secondary" type="submit" disabled={busy || parsing || !nlText.trim()}>Parse meal</button>
+        <button className="button secondary" type="submit" disabled={busy || parsing || !nlText.trim()}>Find foods</button>
       </form>
       {parsing && <p className="muted" role="status">Finding matching foods…</p>}
       {parseError && <Alert danger>{parseError}</Alert>}
       {nlResult && <div className="subsection" style={{marginTop: '12px'}}>
         {nlResult.items?.length ? <>
           <p className="muted">Check each portion and meal type. Source: WellNexa’s bundled food catalog (per 100 g). Estimates vary with recipes and brands. Unlisted nutrients are unknown.</p>
-          {foods.error && <Alert danger>The catalog could not be loaded. Reopen Nutrition to retry before confirming.</Alert>}
+          {foods.error && <Alert danger>The food catalog couldn’t load. <button type="button" className="text-button" onClick={() => retryCatalog(n => n + 1)}>Try again</button></Alert>}
           <div className="form-grid">
             <Field label="Meal type" options={foodMeals} value={mealType} disabled={busy} onChange={(e: any) => setMealType(e.target.value)}/>
             <Field label="Meal date" type="date" value={draftDay} max={info.today} disabled={busy} onChange={(e: any) => setDraftDay(e.target.value)}/>
@@ -388,7 +389,7 @@ export function Wellness({ info, change, version }: any) {
 
 export function Preventive({ info, go }: any) {
   const { indicators, preventive } = info;
-  return <><PageHead title="Preventive insights" description="See documented indicators and trends in the data you recorded."/>
+  return <><PageHead title="Health trends" description="See patterns in the information you logged. These are not medical predictions."/>
     <div className="grid columns">
       <Card title="Body mass index" note="WHO adult categories"><div className="chart-value"><strong>{indicators.bmi ?? '—'}</strong><span>{indicators.bmi_category || 'Adult profile required'}</span></div>
       <button className="button secondary small" onClick={() => go('settings')}>Open health profile</button></Card>

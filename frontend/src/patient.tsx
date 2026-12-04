@@ -70,6 +70,19 @@ export function Dashboard({ info, user, go, run }: any) {
       </div>
       <div className="hero-art" aria-hidden="true"><div className="orbit o1"/><div className="orbit o2"/><div className="orbit o3"/><span className="orb"><HeartPulse size={71} strokeWidth={1.6}/></span><span className="orbit-dot dot1"/><span className="orbit-dot dot2"/><span className="orbit-dot dot3"/><span className="orbit-plus a">+</span><span className="orbit-plus b">+</span><span className="orbit-plus c">+</span></div>
     </section>
+    <section className="dashboard-shortcuts" aria-labelledby="dashboard-shortcuts-title">
+      <h2 id="dashboard-shortcuts-title">Quick actions</h2>
+      <div className="dashboard-shortcut-grid">
+        {[
+          ['records', 'Reports & results', 'Upload or review a report', FileText],
+          ['medicines', 'Today’s medicines', 'Check or log a dose', PillIcon],
+          ['nutrition', 'Food log', 'Record a meal', Utensils],
+          ['assistant', 'Nexa assistant', 'Ask a wellness question', Sparkles],
+        ].map(([page, label, hint, Icon]: any) => <button type="button" key={page} onClick={() => go(page)}>
+          <span className="shortcut-icon"><Icon size={19} aria-hidden="true"/></span><span><strong>{label}</strong><small>{hint}</small></span><ChevronRight size={15} aria-hidden="true"/>
+        </button>)}
+      </div>
+    </section>
     <div className="section-heading"><h2>Today at a glance</h2><button className="text-button muted" onClick={() => go('reminders')}><Bell size={16}/>{due.length ? due.length + ' due ' + (due.length === 1 ? 'reminder' : 'reminders') : 'Reminders'}<ChevronRight size={15}/></button></div>
     <div className="stats">{stats.map(item => <button key={item.label} className="stat" onClick={() => go(item.destination)}>
       <span className={'stat-icon ' + item.color}><item.icon size={20}/></span><span className="stat-name">{item.label}</span>
@@ -167,7 +180,7 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
   const [tab, setTab] = useState('today');
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
-  const docs = useLoad(tab === 'prescriptions' ? '/health/documents' : null, version);
+  const docs = useLoad(tab === 'prescriptions' ? '/health/documents' : null, version, true);
   const medicines = info.rows.filter((r: any) => r.kind === 'medicine');
   const prescriptions = info.rows.filter((r: any) => r.kind === 'prescription');
   const close = () => setModal('');
@@ -193,7 +206,7 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
       {tab === 'prescriptions' ? <><button className="button secondary" onClick={() => withDocumentAccess(() => setModal('upload'))}><UploadCloud size={17}/>Upload prescription</button><Add onClick={() => setModal('rx')}>Add prescription</Add></> :
         <Add onClick={() => { setTarget(null); setModal('medicine'); }}>Add medicine</Add>}
     </PageHead>
-    <div className="tabs">{[['today','Today’s doses'],['list','Medicine schedules'],['prescriptions','Prescriptions']].map(([key,text]) => <button key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab === key} onClick={() => setTab(key)}>{text}</button>)}</div>
+    <div className="tabs">{[['today','Today’s doses'],['list','Medicine schedules'],['prescriptions','Prescriptions & pharmacies']].map(([key,text]) => <button key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab === key} onClick={() => setTab(key)}>{text}</button>)}</div>
     {info.profile.allergies?.length > 0 && <Alert>Recorded allergies: {info.profile.allergies.join(', ')}. WellNexa checks exact name matches.</Alert>}
     {tab === 'today' && <div className="grid columns">
       <Card title={day(info.today)}>{info.doses.length ? info.doses.map((d: any) => <DoseRow key={d.medicine + d.time} item={d} d={info.today} run={run}/>) :
@@ -202,11 +215,7 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
         {[7,30].map(days => { const a = info.adherence[days]; return <div key={days} className="goal-item"><div><span>Last {days} days</span><strong>{a.percent === null ? '—' : a.percent + '%'}</strong></div><Progress value={a.taken} max={a.scheduled} label={'Adherence for ' + days + ' days'}/><small>{a.taken} of {a.scheduled} scheduled doses logged as taken</small></div>; })}
         <button className="button secondary" onClick={() => setModal('dose')} disabled={!medicines.length}>Log a past dose</button>
       </Card>
-      <Card title="External pharmacies" note="Search on the pharmacy’s site. WellNexa does not send medicine details, upload prescriptions, or manage orders.">
-        <div className="action-row top-gap">
-          {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url} target="_blank" rel="noopener noreferrer">{ph.name}</a>)}
-        </div>
-      </Card>
+
     </div>}
     {tab === 'list' && <><Card title="Active schedules">
       {medicines.filter(isToday).length ? medicines.filter(isToday).map((item: any) => <MedicineRow key={item.id} item={item} setTarget={setTarget} setModal={setModal} change={change}/>) :
@@ -223,6 +232,11 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
         </Row>) : <Empty Icon={ClipboardList}>You have no saved prescriptions.</Empty>}
       </Card>
       <Card title="Uploaded prescriptions"><State state={docs}>{(items: any[]) => <DocumentsList items={items.filter(item => item.type === 'prescription')} onOpen={(item: any) => { setTarget(item); setModal('document'); }} onDelete={(item: any) => {setTarget(item);setModal('remove');}}/>}</State></Card>
+      <Card title="External pharmacies" note="Search on the pharmacy’s site. WellNexa does not send medicine details, upload prescriptions, or manage orders.">
+        <div className="action-row top-gap">
+          {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url} target="_blank" rel="noopener noreferrer">{ph.name}</a>)}
+        </div>
+      </Card>
     </div>}
     {modal === 'medicine' && <DialogForm title="Add medicine schedule" close={close} label="Save schedule" onSave={log} onDone={change}>
       <MedicineFields initial={target || {}} today={info.today}/></DialogForm>}
@@ -334,9 +348,15 @@ function UploadDialog({ category, close, onUploaded }: any) {
   </Modal>;
 }
 
+function documentStage(status: string) {
+  const stages: Record<string,string> = {queued:'Waiting to scan',running:'Reading document',needs_review:'Ready to review',
+    partially_confirmed:'Partly saved',confirmed:'Saved',failed:'Could not read'};
+  return stages[status] || title(status);
+}
+
 function DocumentsList({ items, onOpen, onDelete }: any) {
   return items.length ? items.map((item: any) => <Row key={item.id} Icon={FileText} title={item.name} note={when(item.created)}>
-    <Pill value={item.status}/><button className="button small secondary" onClick={() => onOpen(item)}>Review</button>
+    <Pill value={documentStage(item.status)}/><button className="button small secondary" onClick={() => onOpen(item)}>{item.status === 'confirmed' ? 'View' : 'Open review'}</button>
     <button className="button small secondary" onClick={() => onDelete(item)}>Delete</button>
   </Row>) : <Empty Icon={ScanLine}>You haven’t uploaded any files here.</Empty>;
 }
@@ -381,7 +401,7 @@ function DocumentReview({ doc, today, close, change }: any) {
     {state.error && <><Alert danger>{state.error}</Alert><button type="button" className="button secondary small" onClick={() => setRevision(n => n + 1)}>Refresh document</button></>}
     <State state={{...state, error: ''}}>{(item: any) => item && <>
       <div className="action-row">
-        <Pill value={({queued:'Waiting to scan',running:'Reading document',needs_review:'Ready to review',partially_confirmed:'Partly saved',confirmed:'Saved',failed:'Could not read'})[item.status as string] || item.status}/>
+        <Pill value={documentStage(item.status)}/>
         {item.report_type && <Pill value={item.report_type}/>}
         <button className="button small secondary" onClick={() => setPreview(v => !v)}>{preview ? 'Hide original' : 'Preview original'}</button>
         <button className="button small secondary" disabled={actionPending} onClick={() => documentAction(async () => {
@@ -445,8 +465,8 @@ function dateInProfileZone(instant: Date, timezone: string) {
 }
 
 export function Records({ info, change, version, withDocumentAccess }: any) {
-  const docs = useLoad('/health/documents', version);
   const [tab, setTab] = useState('labs');
+  const docs = useLoad(tab === 'labs' || tab === 'timeline' ? '/health/documents' : null, version, true);
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
   const [filter, setFilter] = useState('all');

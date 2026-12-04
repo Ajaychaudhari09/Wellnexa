@@ -71,7 +71,7 @@ export function Feedback({ page, role }: { page: string; role: string }) {
   }
 
   return <div data-feedback-tool>
-    <button ref={trigger} className="button secondary small" onClick={() => { setMode('draw'); setMessage(''); setPoints([]); }}><Pencil size={16}/>Mark area</button>
+    <button ref={trigger} className="button secondary small feedback-trigger" aria-label="Mark area" onClick={() => { setMode('draw'); setMessage(''); setPoints([]); }}><Pencil size={16} aria-hidden="true"/><span>Mark area</span></button>
     {mode === 'draw' && <>
       <svg ref={canvas} tabIndex={0} className="feedback-canvas" aria-label="Draw a circle around the area to review. Or use Choose section in the toolbar."
         onPointerDown={event => { if (event.button !== 0) return; drawing.current = true; event.currentTarget.setPointerCapture(event.pointerId); setPoints([[event.clientX, event.clientY]]); }}

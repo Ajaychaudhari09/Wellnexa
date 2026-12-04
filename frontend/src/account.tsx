@@ -253,7 +253,7 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
   const p = info.profile;
   const close = () => setModal('');
   const deviceTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return <><PageHead title="Settings" description="Manage your health profile, security and account data."/>
+  return <><PageHead title="Profile & settings" description="Manage your health profile, account security, and who can use your data."/>
     <div className="tabs">{[['profile','Health profile'],['security','Security'],['data','Data & privacy']].map(([key,label]) => <button key={key} className={key===tab ? 'selected' : ''} aria-pressed={key===tab} onClick={() => setTab(key)}>{label}</button>)}</div>
     {tab === 'profile' && <div className="grid columns"><Card title="Personal information" action={<button className="button primary small" onClick={() => setModal('profile')}>Edit health profile</button>}>
       <Row Icon={UserRound} title={user.name} note={user.email}/>
@@ -305,7 +305,7 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
         }}>
           <label className="check"><input type="checkbox" checked={Boolean(consent.allow_ai_analysis)} onChange={e => setConsent({...consent, allow_ai_analysis: e.target.checked})}/>Allow AI analysis over saved records</label>
           <label className="check"><input type="checkbox" checked={Boolean(consent.allow_doctor_sharing)} onChange={e => setConsent({...consent, allow_doctor_sharing: e.target.checked})}/>Allow doctor sharing</label>
-          <p className="muted">Turning doctor sharing off pauses existing grants. Turning it back on restores any unexpired grants you have not revoked. Revoke individual grants in Care to remove access permanently.</p>
+          <p className="muted">Turning doctor sharing off pauses existing grants. Turning it back on restores any unexpired grants you have not revoked. Revoke individual grants in Doctors &amp; visits to remove access permanently.</p>
           {consentMsg && <Alert>{consentMsg}</Alert>}
           <button className="button primary small" disabled={consentBusy}>{consentBusy ? 'Saving…' : 'Save preferences'}</button>
         </form> : consentBusy && <p className="muted" role="status">Loading privacy preferences…</p>}
