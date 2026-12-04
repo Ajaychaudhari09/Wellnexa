@@ -43,6 +43,12 @@ The public app does not expose an admin login or administration API. For doctor 
 
 Existing password-reset OTPs issued before this version may become invalid when the HMAC verifier is introduced. Test with a newly requested code after rollout.
 
+## When Render reports missing PostgreSQL
+
+On the Render service actually called by the Vercel site, set **Environment → DATABASE_URL** to the PostgreSQL connection URI from the existing Supabase project's Connect dialog. The HTTPS Supabase project URL, an API key, and a dashboard URL are not PostgreSQL URIs. Use the session pooler on port 5432 when IPv6 direct connectivity is unavailable. Set `sslmode=verify-full`; use the verified CA from Supabase (a Render runtime secret file can be referenced with `sslrootcert=/etc/secrets/supabase-ca.crt`). Keep TLS verification on. Adding a variable to the repository Blueprint does not backfill a secret on an existing service. Confirm the database and private bucket, and rehearse backup restoration and the migration before selecting Save and deploy. Never display the URI or put it in Vercel's public environment.
+
+Local demo never connects to remote Supabase. For local testing against Supabase, use a separate **development** project, development DB and private bucket, and development keys and mail inbox. Keep the API and frontend bound to loopback. Run the migration/preflight against development separately, not via the loopback-only launchers and never with the production URI.
+
 ## Local email
 
 Run a loopback-only Mailpit inbox or a private local Compose Mailpit service. Set `EMAIL_PROVIDER=mailpit`, `MAILPIT_HOST=127.0.0.1` (or `mailpit` inside the private network), `MAILPIT_PORT=1025`, and `FRONTEND_URL` to the local Next.js origin. Use separate local PostgreSQL databases for demo and normal modes; the synthetic inbox must not forward to real recipients. Do not carry local secrets or demo users into production.

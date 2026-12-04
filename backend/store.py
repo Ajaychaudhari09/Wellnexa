@@ -39,35 +39,39 @@ def _load_dotenv():
             os.environ.setdefault(key, val)
 
 
-_load_dotenv()
-
-STATE = Path(os.getenv("WELLNEXA_STATE", ROOT / ".state"))
-PRODUCTION = os.getenv("WELLNEXA_ENV") == "production"
-ENVIRONMENT = os.getenv("ENVIRONMENT", "production" if PRODUCTION else "local").lower()
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
-USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://", "postgresql+psycopg://"))
-ON_RENDER = os.getenv("RENDER", "").strip().lower() == "true"
-if ON_RENDER and not PRODUCTION:
-    raise RuntimeError("Render must use WELLNEXA_ENV=production.")
-if PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1":
-    raise RuntimeError("Demo mode is disabled for hosted production.")
-if PRODUCTION and not USE_POSTGRES:
-    raise RuntimeError("Production requires PostgreSQL; refusing to use local SQLite.")
-STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
-
-
 def _postgres_url(value, *, production=False):
     if value.startswith("postgres://"):
         value = "postgresql://" + value[len("postgres://"):]
     try:
         url = make_url(value)
     except Exception:
-        raise RuntimeError("Invalid PostgreSQL DATABASE_URL.") from None
-    if url.drivername not in {"postgresql", "postgresql+psycopg"}:
-        raise RuntimeError("DATABASE_URL must use PostgreSQL with psycopg.")
+        raise RuntimeError("Invalid PostgreSQL DATABASE_URL. Use the database URI, not the Supabase project URL.") from None
+    if url.drivername not in {"postgresql", "postgresql+psycopg", "postgresql+psycopg2"} or not url.host:
+        raise RuntimeError("Invalid PostgreSQL DATABASE_URL. Use the database URI, not the Supabase project URL.")
     if production and url.query.get("sslmode") != "verify-full":
-        raise RuntimeError("Production DATABASE_URL requires sslmode=verify-full.")
+        raise RuntimeError("Production DATABASE_URL requires sslmode=verify-full and a trusted CA.")
     return url.set(drivername="postgresql+psycopg")
+
+
+_load_dotenv()
+
+STATE = Path(os.getenv("WELLNEXA_STATE", ROOT / ".state"))
+PRODUCTION = os.getenv("WELLNEXA_ENV") == "production"
+ENVIRONMENT = os.getenv("ENVIRONMENT", "production" if PRODUCTION else "local").lower()
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+if len(DATABASE_URL) >= 2 and DATABASE_URL[0] == DATABASE_URL[-1] and DATABASE_URL[0] in ("'", '"'):
+    DATABASE_URL = DATABASE_URL[1:-1].strip()
+USE_POSTGRES = bool(DATABASE_URL)
+ON_RENDER = os.getenv("RENDER", "").strip().lower() == "true"
+if ON_RENDER and not PRODUCTION:
+    raise RuntimeError("Render must use WELLNEXA_ENV=production.")
+if PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1":
+    raise RuntimeError("Demo mode is disabled for hosted production.")
+if PRODUCTION and not USE_POSTGRES:
+    raise RuntimeError("Set DATABASE_URL on the active Render backend to the Supabase PostgreSQL URI; refusing to use local SQLite.")
+if USE_POSTGRES:
+    _postgres_url(DATABASE_URL, production=PRODUCTION)
+STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
 @lru_cache(maxsize=2)

@@ -16,7 +16,7 @@ def app_import(tmp_path, setup=None, code="import backend.main"):
         "WELLNEXA_DEMO": "0",
         "WELLNEXA_PUBLIC_URL": "https://api.example.test",
         "FRONTEND_URL": "https://app.example.test",
-        "DATABASE_URL": "postgresql://test:test@db.example.test/test",
+        "DATABASE_URL": "postgresql://test:test@db.example.test/test?sslmode=verify-full",
         "SUPABASE_URL": "https://storage.example.test",
         "SUPABASE_SERVICE_ROLE_KEY": "synthetic-not-a-real-key",
         "EMAIL_PROVIDER": "resend",
@@ -33,6 +33,8 @@ def app_import(tmp_path, setup=None, code="import backend.main"):
     ({"WELLNEXA_ENV": "development"}, "must use WELLNEXA_ENV=production"),
     ({"WELLNEXA_DEMO": "1"}, "Demo mode is disabled"),
     ({"DATABASE_URL": ""}, "refusing to use local SQLite"),
+    ({"DATABASE_URL": "https://test.example.test"}, "Use the database URI, not the Supabase project URL"),
+    ({"DATABASE_URL": "postgresql://test@db.example.test/test?sslmode=require"}, "requires sslmode=verify-full"),
     ({"EMAIL_PROVIDER": "gmail_smtp"}, "requires a configured Resend"),
     ({"SUPABASE_SERVICE_ROLE_KEY": ""}, "requires private document storage"),
 ])
@@ -51,4 +53,15 @@ assert "/api/auth/login" in paths
 assert "/api/admin/users" not in paths
 assert "/api/admin/account-activity" not in paths
 """)
+    assert result.returncode == 0, result.stderr
+
+
+
+def test_hosted_accepts_quoted_uri_without_weakening_tls(tmp_path):
+    result = app_import(
+        tmp_path,
+        {"DATABASE_URL": "'postgresql+psycopg2://test@db.example.test/test?sslmode=verify-full'"},
+        code="from backend.store import DATABASE_URL, _postgres_url; "
+             "assert _postgres_url(DATABASE_URL, production=True).drivername == 'postgresql+psycopg'",
+    )
     assert result.returncode == 0, result.stderr
