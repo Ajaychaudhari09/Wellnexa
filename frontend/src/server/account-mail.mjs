@@ -45,7 +45,7 @@ export function mailTemplate(data, origin) {
   if (kind === 'verify_email' && keys === 'code,kind,role,to' && ['doctor','patient'].includes(role)) {
     const where = role === 'doctor' ? 'Professional profile' : 'Settings → Security';
     const page = role === 'doctor' ? 'profile' : 'settings';
-    return { to, subject: 'Verify your WellNexa email', text: `Sign in at ${origin}/workspace#${page}, open ${where}, and select Enter token.\n\nVerification token: ${code}\n\nThis token can be used once and expires in 30 minutes.` };
+    return { to, subject: 'Verify your WellNexa email', text: `Sign in at ${origin}/workspace#${page}, open ${where}, and select Verify email.\n\nVerification token: ${code}\n\nThis token can be used once and expires in 30 minutes.` };
   }
   return null;
 }

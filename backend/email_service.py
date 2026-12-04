@@ -69,7 +69,7 @@ def send_account_mail(to, kind, code, origin, role=None):
                           f"Open this single-use link within 30 minutes: {origin}/#reset={code}")
     if kind == "verify_email":
         destination, where = ("profile", "Professional profile") if role == "doctor" else ("settings", "Settings → Security")
-        text = (f"Open {origin}/#{destination}. After signing in, open {where} and select Enter token.\n\n"
+        text = (f"Open {origin}/#{destination}. After signing in, open {where} and select Verify email.\n\n"
                 f"Verification token: {code}\n\nThis token is single-use and expires in 30 minutes.")
         return send_email(to, "Verify your WellNexa email", text)
     return False

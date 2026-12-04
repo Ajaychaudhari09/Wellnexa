@@ -20,3 +20,5 @@ dialog{border:1px solid #e4dded;border-radius:17px;width:min(650px,calc(100vw - 
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;animation-duration:0s!important;transition-duration:0s!important}}
 
 .nexa-exchange{display:grid;gap:8px;border:0;padding:4px 0}.nexa-exchange .question{justify-self:end;max-width:92%;background:#eee7fa;border-radius:13px 13px 3px 13px}.nexa-exchange .answer{justify-self:stretch;background:#faf8ff;border:1px solid #e8dff6;border-radius:3px 13px 13px 13px}.nexa-meta{font-size:.82rem;line-height:1.5;margin:7px 0 12px}.nexa-meta a,.nexa-terms a{color:#54388a;text-decoration:underline}.nexa-dialog-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}.nexa-terms{width:min(720px,calc(100% - 36px));margin:36px auto 60px;line-height:1.65}.nexa-terms h1{margin:16px 0}.nexa-terms h2{margin:20px 0 4px}
+
+.verification-address{overflow-wrap:anywhere}

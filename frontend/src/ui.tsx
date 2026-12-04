@@ -47,7 +47,9 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
     const body = await response.json().catch(() => ({}));
     const fields = body.fields?.map((field: any) => [field.field, field.message].filter(Boolean).join(' — ')).join(' ');
     const error = new Error(fields || body.detail || 'Please try again.');
-    Object.assign(error, { status: response.status, mfa: body.mfa_required });
+    const existingDocumentId = path === '/health/documents' && method === 'POST' && response.status === 409
+      && typeof body.existing_id === 'string' && /^[a-f0-9]{32}$/.test(body.existing_id) ? body.existing_id : undefined;
+    Object.assign(error, { status: response.status, mfa: body.mfa_required, existingDocumentId });
     throw error;
   }
   return response;
@@ -94,17 +96,18 @@ export function downloadBlob(blob: Blob, filename: string) {
   }
 }
 
-export function useLoad(path: string | null, version: number = 0) {
+export function useLoad(path: string | null, version: number = 0, keepPrevious = false) {
   const key = path === null ? '' : path + ':' + version;
-  const [state, set] = useState<{key: string; data: any; error: string; pending: boolean}>();
+  const [state, set] = useState<{key: string; path: string; data: any; error: string; pending: boolean}>();
   useEffect(() => {
     let current = true;
     if (!path) return;
-    api(path).then(data => { if (current) set({key, data, error: '', pending: false}); })
-      .catch(error => { if (current) set({key, data: null, error: error.message, pending: false}); });
+    api(path).then(data => { if (current) set({key, path, data, error: '', pending: false}); })
+      .catch(error => { if (current) set(previous => ({key, path, data: keepPrevious && previous?.path === path ? previous.data : null, error: error.message, pending: false})); });
     return () => { current = false; };
-  }, [path, key]);
-  return state?.key === key ? state : {data: null, error: '', pending: true};
+  }, [path, key, keepPrevious]);
+  return state?.key === key ? state : keepPrevious && state?.path === path && state?.data
+    ? {...state, error: '', pending: false} : {data: null, error: '', pending: true};
 }
 
 export const count = (n: number) => Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 }).format(n);

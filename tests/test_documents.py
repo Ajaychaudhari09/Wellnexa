@@ -258,3 +258,60 @@ def test_postgres_report_quota_is_enforced_transactionally(monkeypatch, limit, s
     with connect(write=False) as db:
         assert not db.execute("SELECT 1 FROM entries WHERE owner=? AND kind='document'",
                               (account["id"],)).fetchone()
+
+
+def test_verified_signup_can_ocr_a_scanned_report_and_save_only_after_confirmation(monkeypatch):
+    from PIL import ImageDraw, ImageFont
+    from backend import email_service
+
+    if not shutil.which("tesseract"):
+        pytest.skip("Real Tesseract is not installed")
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 36)
+    except OSError:
+        pytest.skip("DejaVu Sans font is required for the synthetic scan")
+    monkeypatch.setattr(files, "PRODUCTION", True)
+    monkeypatch.setattr(files.storage, "postgres_only", lambda: True)
+    monkeypatch.setattr(files.storage, "is_configured", lambda: False)
+    captured = {}
+    def capture(recipient, kind, token, *_):
+        assert kind == "verify_email"
+        captured[recipient] = token
+        return True
+    monkeypatch.setattr(email_service, "send_account_mail", capture)
+    client, account = register_patient()
+    outsider, _ = register_patient()
+    image = Image.new("RGB", (1100, 300), "white")
+    draw = ImageDraw.Draw(image)
+    draw.text((42, 38), "LAB RESULTS", font=font, fill="black")
+    draw.text((42, 120), "Hemoglobin 13.2 g/dL (12.0-15.0)", font=font, fill="black")
+    buf = io.BytesIO()
+    image.save(buf, format="PNG", dpi=(300, 300))
+    def upload():
+        return client.post("/api/health/documents", data={"category": "report"},
+                           files={"file": ("synthetic-scan.png", buf.getvalue(), "image/png")})
+    assert upload().status_code == 403
+    assert client.post("/api/auth/verify-email/request").status_code == 200
+    token = captured[account["email"]]
+    assert outsider.post("/api/auth/verify-email/confirm", json={"token": token}).status_code == 400
+    assert client.post("/api/auth/verify-email/confirm", json={"token": token}).status_code == 200
+    assert client.get("/api/auth/me").json()["email_verified"]
+    up = upload()
+    assert up.status_code == 202, up.text
+    path = f"/api/health/documents/{up.json()['id']}"
+    assert files.run_one()
+    review = client.get(path).json()
+    assert review["status"] == "needs_review", review
+    candidate = next(item for item in review["candidates"] if item["name"].casefold() == "hemoglobin")
+    assert candidate["value"] == 13.2
+    assert outsider.get(path).status_code == 404
+    workspace = client.get("/api/health/workspace").json()
+    assert not any(row["kind"] == "lab" for row in workspace["rows"])
+    payload = {"idempotency_key": "verified-scan-test", "items": [{
+        "candidate_id": candidate["candidate_id"], "lab": {
+            "name": candidate["name"], "value": 13.2, "unit": "g/dL", "day": workspace["today"],
+        },
+    }]}
+    assert client.post(f"{path}/confirm", json=payload).status_code == 200
+    rows = client.get("/api/health/workspace").json()["rows"]
+    assert len([row for row in rows if row["kind"] == "lab"]) == 1

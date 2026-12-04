@@ -163,7 +163,7 @@ const PHARMACIES = [
   {name: 'PharmEasy', url: 'https://pharmeasy.in/'},
 ];
 
-export function Medicines({ info, change, run, version }: any) {
+export function Medicines({ info, change, run, version, withDocumentAccess }: any) {
   const [tab, setTab] = useState('today');
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
@@ -190,7 +190,7 @@ export function Medicines({ info, change, run, version }: any) {
   };
   return <>
     <PageHead title="Medicines" description="Track doses, refills and the prescriptions you receive.">
-      {tab === 'prescriptions' ? <><button className="button secondary" onClick={() => setModal('upload')}><UploadCloud size={17}/>Upload prescription</button><Add onClick={() => setModal('rx')}>Add prescription</Add></> :
+      {tab === 'prescriptions' ? <><button className="button secondary" onClick={() => withDocumentAccess(() => setModal('upload'))}><UploadCloud size={17}/>Upload prescription</button><Add onClick={() => setModal('rx')}>Add prescription</Add></> :
         <Add onClick={() => { setTarget(null); setModal('medicine'); }}>Add medicine</Add>}
     </PageHead>
     <div className="tabs">{[['today','Today’s doses'],['list','Medicine schedules'],['prescriptions','Prescriptions']].map(([key,text]) => <button key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab === key} onClick={() => setTab(key)}>{text}</button>)}</div>
@@ -235,7 +235,7 @@ export function Medicines({ info, change, run, version }: any) {
       onSave={() => api('/health/record/' + target.id,'DELETE')}>This permanently removes the record and any associated extraction or dose history.</Confirm>}
     {modal === 'rx' && <DialogForm title="Add a prescription" close={close} label="Save prescription" onDone={change}
       onSave={(values: any) => api('/health/prescriptions','POST',prescriptionInput(values))}><PrescriptionFields/></DialogForm>}
-    {modal === 'upload' && <UploadDialog category="prescription" close={close} change={change}/>}
+    {modal === 'upload' && <UploadDialog category="prescription" close={close} onUploaded={(document: any) => { setTarget(document); setModal('document'); change(); }}/>}
     {modal === 'document' && <DocumentReview doc={target} today={info.today} close={close} change={change}/>}
     {modal === 'history' && target && <Modal title={'Dose history · ' + target.name} close={close}>
       <State state={historyState}>{(events: any[]) => events.length ? events.map((ev: any) =>
@@ -295,25 +295,43 @@ function labInput(v: any, document?: string) {
   return {...v, value:Number(v.value), low:number(v.low), high:number(v.high), ...(document ? {document} : {})};
 }
 
-function UploadDialog({ category, close, change }: any) {
+function UploadDialog({ category, close, onUploaded }: any) {
   const [filename, setFilename] = useState('');
   const [drop, setDrop] = useState<File | null>(null);
-  return <DialogForm title={category === 'report' ? 'Upload a medical report' : 'Upload a prescription'} close={close} label="Upload for review" onDone={change}
-    onSave={(_: any, form: FormData) => {
-      if (drop) form.set('file', drop);
-      form.set('category',category);
-      const file = form.get('file') as File;
-      if (!file?.size) throw new Error('Choose a file to upload.');
-      if (file.size > 10 * 1024 * 1024) throw new Error('Choose a file of 10 MB or less.');
-      return api('/health/documents','POST',form);
-    }}>
-    <div className="drop-zone" onDragOver={e => e.preventDefault()} onDrop={e => {e.preventDefault();const file = e.dataTransfer.files[0];if (file) {setDrop(file);setFilename(file.name);}}}>
-      <UploadCloud size={30}/><strong>{filename || 'Drop a file here or choose one'}</strong>
-      <Field label="Document file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/png,image/jpeg,image/webp" onChange={(e: any) => {setDrop(null);setFilename(e.target.files[0]?.name || '');}}/>
-      <small>PDF, JPG, PNG or WEBP · 10 MB and 20 pages maximum</small>
-    </div>
-    <p className="muted">You’ll review extracted details before they become health records.</p>
-  </DialogForm>;
+  const [uploaded, setUploaded] = useState<any>(null);
+  async function upload(_: any, form: FormData) {
+    if (drop) form.set('file', drop);
+    form.set('category', category);
+    const file = form.get('file');
+    if (!(file instanceof File) || !file.size) throw new Error('Choose a file to upload.');
+    if (file.size > 10 * 1024 * 1024) throw new Error('Choose a file of 10 MB or less.');
+    if (!/\.(?:pdf|jpe?g|png|webp)$/i.test(file.name) &&
+        !['application/pdf','image/jpeg','image/png','image/webp'].includes(file.type)) {
+      throw new Error('Choose a PDF, JPG, PNG or WEBP file.');
+    }
+    try {
+      const result = await api('/health/documents', 'POST', form);
+      setUploaded({id: result.id, name: file.name, type: category});
+    } catch (error) {
+      const existing = (error as {existingDocumentId?: string}).existingDocumentId;
+      if (!existing) throw error;
+      const document = await api('/health/documents/' + existing);
+      setUploaded({...document, alreadyUploaded: true});
+    }
+  }
+  return <Modal title={category === 'report' ? 'Upload a medical report' : 'Upload a prescription'} close={close}>
+    {uploaded ? <div className="stack">
+      <p role="status">{uploaded.alreadyUploaded ? 'This file was already uploaded. Open it instead of creating a duplicate.' : 'File uploaded. Open the review to follow extraction.'}</p>
+      <button type="button" className="button primary" onClick={() => onUploaded(uploaded)}>Open document review</button>
+    </div> : <Form onSave={upload} label="Upload for review">
+      <div className="drop-zone" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const file = e.dataTransfer.files[0]; if (file) { setDrop(file); setFilename(file.name); } }}>
+        <UploadCloud size={30}/><strong>{filename || 'Drop a file here or choose one'}</strong>
+        <Field label="Document file" name="file" type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,application/pdf,image/png,image/jpeg,image/webp" onChange={(e: any) => { setDrop(null); setFilename(e.target.files[0]?.name || ''); }}/>
+        <small>PDF, JPG, PNG or WEBP · 10 MB and 20 pages maximum</small>
+      </div>
+      <p className="muted">Use a clear, upright scan with all edges visible. You’ll check the extracted details before saving anything to your health records.</p>
+    </Form>}
+  </Modal>;
 }
 
 function DocumentsList({ items, onOpen, onDelete }: any) {
@@ -332,7 +350,7 @@ function DocumentReview({ doc, today, close, change }: any) {
   const [actionError, setActionError] = useState('');
   const [actionPending, setActionPending] = useState(false);
   const manualDraft = useRef<{ payload: string; key: string } | null>(null);
-  const state = useLoad('/health/documents/' + doc.id, revision);
+  const state = useLoad('/health/documents/' + doc.id, revision, true);
   const media = state.data?.media;
   useEffect(() => {
     setOriginalUrl(''); setPreviewError('');
@@ -354,15 +372,16 @@ function DocumentReview({ doc, today, close, change }: any) {
     finally { setActionPending(false); }
   }
   useEffect(() => {
-    if (!['queued', 'running'].includes(state.data?.status)) return;
+    if (state.error || !['queued', 'running'].includes(state.data?.status)) return;
     const id = setTimeout(() => setRevision(n => n + 1), 2500);
     return () => clearTimeout(id);
-  }, [state.data]);
-  const isLab = doc.type === 'report';
-  return <Modal title={'Review ' + doc.name} close={close}>
-    <State state={state}>{(item: any) => <>
+  }, [state.data, state.error]);
+  const isLab = (state.data?.type || doc.type) === 'report';
+  return <Modal title={'Review ' + (state.data?.name || doc.name)} close={close}>
+    {state.error && <><Alert danger>{state.error}</Alert><button type="button" className="button secondary small" onClick={() => setRevision(n => n + 1)}>Refresh document</button></>}
+    <State state={{...state, error: ''}}>{(item: any) => item && <>
       <div className="action-row">
-        <Pill value={item.status}/>
+        <Pill value={({queued:'Waiting to scan',running:'Reading document',needs_review:'Ready to review',partially_confirmed:'Partly saved',confirmed:'Saved',failed:'Could not read'})[item.status as string] || item.status}/>
         {item.report_type && <Pill value={item.report_type}/>}
         <button className="button small secondary" onClick={() => setPreview(v => !v)}>{preview ? 'Hide original' : 'Preview original'}</button>
         <button className="button small secondary" disabled={actionPending} onClick={() => documentAction(async () => {
@@ -382,7 +401,8 @@ function DocumentReview({ doc, today, close, change }: any) {
             ? <a className="button secondary" href={originalUrl} target="_blank" rel="noopener noreferrer">Open original PDF in a new tab</a>
             : <img alt={'Original ' + item.name} src={originalUrl} style={{maxWidth: '100%', maxHeight: '320px'}}/>}
       </div>}
-      {['queued','running'].includes(item.status) && <p className="muted">Extracting text in the background. This view refreshes automatically.</p>}
+      {['queued','running'].includes(item.status) && <p className="muted" role="status">Extraction runs in the background. You can close this window and reopen the file later.</p>}
+      {['needs_review','partially_confirmed'].includes(item.status) && <p className="muted">Compare extracted values, units, dates and doses with the original. Only confirmed fields are saved.</p>}
       {item.status === 'failed' && <p className="muted">Retry extraction, or close this dialog and use {isLab ? 'Add lab result' : 'Add prescription'} to record the details yourself.</p>}
       {item.error && <Alert danger>{item.error}</Alert>}
       {item.warnings?.map((warning: string) => <Alert key={warning}>{warning}</Alert>)}
@@ -402,7 +422,7 @@ function DocumentReview({ doc, today, close, change }: any) {
             const key = candidate.candidate_id ? 'confirm-' + item.id + '-' + candidate.candidate_id : manualDraft.current!.key;
             const res = await api('/health/documents/' + item.id + '/confirm', 'POST', {idempotency_key: key, items: [payload]});
             const outcome = res.items?.[0] || {outcome: 'confirmed'};
-            setAdded({...added, [i]: outcome});
+            setAdded((current: any) => ({...current, [i]: outcome}));
             setRevision(n => n + 1);
             change();
           }} label={isLab ? 'Confirm lab result' : 'Confirm prescription'}>
@@ -424,7 +444,7 @@ function dateInProfileZone(instant: Date, timezone: string) {
   return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
-export function Records({ info, change, version }: any) {
+export function Records({ info, change, version, withDocumentAccess }: any) {
   const docs = useLoad('/health/documents', version);
   const [tab, setTab] = useState('labs');
   const [modal, setModal] = useState('');
@@ -442,7 +462,7 @@ export function Records({ info, change, version }: any) {
   return <>
     <PageHead title="Health records" description="Store reports, review results and see your health history in one place.">
       <button className="button secondary" onClick={() => setModal(tab === 'vitals' ? 'vital' : tab === 'conditions' ? 'condition' : 'lab')}><PlusSmall/>{tab === 'vitals' ? 'Log vital' : tab === 'conditions' ? 'Add condition' : 'Add lab result'}</button>
-      <Add onClick={() => setModal('upload')}>Upload report</Add>
+      <Add onClick={() => withDocumentAccess(() => setModal('upload'))}>Upload report</Add>
     </PageHead>
     <div className="tabs">{[['labs','Reports & results'],['vitals','Vitals'],['conditions','Conditions'],['timeline','Timeline'],['notes','Clinical notes']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab===key} onClick={() => setTab(key)}>{label}</button>)}</div>
     {tab === 'labs' && <div className="grid columns">
@@ -501,7 +521,7 @@ export function Records({ info, change, version }: any) {
       </div>
       <Field label="Notes" name="notes" area maxLength={4000}/>
     </DialogForm>}
-    {modal === 'upload' && <UploadDialog category="report" close={close} change={change}/>}
+    {modal === 'upload' && <UploadDialog category="report" close={close} onUploaded={(document: any) => { setTarget(document); setModal('review'); change(); }}/>}
     {modal === 'review' && <DocumentReview doc={target} today={info.today} close={close} change={change}/>}
     {modal === 'delete' && <Confirm title="Delete this health record?" close={close} label="Delete record" onDone={change} onSave={() => api('/health/record/' + target.id,'DELETE')}>The record and any linked extracted results will be permanently deleted.</Confirm>}
     {modal === 'explain' && <Modal title={target.name} close={close}>

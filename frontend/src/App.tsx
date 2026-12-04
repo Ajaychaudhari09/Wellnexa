@@ -1,10 +1,10 @@
 'use client';
-import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Bell, CalendarDays, ChevronDown, CircleHelp, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
 import { AdminPortal, DoctorPortal, PatientCare } from './care';
 import { Dashboard, Medicines, Records } from './patient';
 import { Fitness, Nutrition, Preventive, Wellness } from './wellness';
-import { Auth, Mfa, PatientSettings } from './account';
+import { Auth, EmailVerificationDialog, Mfa, PatientSettings } from './account';
 import { NexaLauncher } from './nexa-launcher';
 import { Feedback } from './feedback';
 import { Alert, api, Brand, Card, Toast } from './ui';
@@ -38,6 +38,8 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const [menu, setMenu] = useState(false);
   const [profileMenu, setProfileMenu] = useState(false);
   const [careInitial, setCareInitial] = useState('');
+  const [verifyEmail, setVerifyEmail] = useState<'signup' | 'upload' | null>(null);
+  const afterVerification = useRef<(() => void) | null>(null);
   const clearNotice = useCallback(() => setNotice(null), []);
   const change = useCallback(() => setVersion(n => n + 1), []);
   useEffect(() => {
@@ -82,6 +84,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   }, [user?.id, user?.role]);
 
   function signedOut() {
+    afterVerification.current = null; setVerifyEmail(null);
     setInfo(null);setUser(null);setPage('');setMenu(false);setProfileMenu(false);
     history.replaceState(null, '', location.pathname);
   }
@@ -111,7 +114,28 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     try {await api(path,method,data);change();if (success) setNotice({text:success,error:false});}
     catch (e) {setNotice({text:(e as Error).message,error:true});}
   };
-  const login = (account: any) => {setInfo(null);setUser(account);setPage(entry(account.role));};
+  const login = (account: any, newlyRegistered = false) => {
+    setInfo(null); setUser(account); setPage(entry(account.role));
+    if (newlyRegistered && !account.email_verified) setVerifyEmail('signup');
+  };
+  function withDocumentAccess(action: () => void) {
+    if (!hosted || user?.email_verified) { action(); return; }
+    afterVerification.current = action;
+    setVerifyEmail('upload');
+  }
+  function skipVerification() {
+    afterVerification.current = null;
+    setVerifyEmail(null);
+  }
+  async function verifyComplete() {
+    const account = await api('/auth/me');
+    if (account?.id !== user?.id || !account.email_verified) throw new Error('Could not confirm the verification. Try signing in again.');
+    const action = afterVerification.current;
+    skipVerification();
+    setUser(account);
+    setNotice({text:'Email verified.',error:false});
+    action?.();
+  }
   const switchDemo = async (role: string) => {
     try {await api('/auth/logout','POST');const account = await api('/demo/' + role,'POST');history.replaceState(null,'',location.pathname);login(account);setProfileMenu(false);}
     catch (e) {setNotice({text:(e as Error).message,error:true});}
@@ -122,8 +146,10 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   </Card></main>;
   if (user === undefined) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
   if (!user) return <Auth setUser={login} demo={demo} source={source} mode={initialAuthMode}/>;
+  const verificationDialog = verifyEmail && !user.email_verified && <EmailVerificationDialog
+    email={user.email} newlyRegistered={verifyEmail === 'signup'} close={skipVerification} onVerified={verifyComplete}/>;
   if (user.needs_mfa) return <main className="enrollment"><Brand/><Card title="Secure your account" note="An authenticator is required for clinician and administrator access.">
-    <Mfa setUser={setUser}/><button className="text-button top-gap" onClick={logout}>Sign out</button></Card></main>;
+    <Mfa setUser={setUser}/><button className="text-button top-gap" onClick={logout}>Sign out</button></Card>{verificationDialog}</main>;
   const role = user.role;
   const activePage = page || entry(role);
   const roleName = role === 'doctor' ? 'Doctor portal' : role === 'admin' ? 'Admin console' : 'Patient portal';
@@ -132,7 +158,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const synthetic = demo && user.email === role + '@wellnexa.example';
   const allOptions = navigation[role].flatMap(([,items]: any) => items);
   const currentLabel = allOptions.find(([key]: any) => key === activePage)?.[1] || roleName;
-  const common = {info, user, go, change, run, version};
+  const common = {info, user, go, change, run, version, withDocumentAccess};
   const pages: any = {overview:Dashboard, records:Records, medicines:Medicines, care:PatientCare, reminders:PatientCare,
     nutrition:Nutrition, fitness:Fitness, wellness:Wellness, preventive:Preventive, assistant:Assistant, settings:PatientSettings};
   const PatientPage = pages[activePage] || Dashboard;
@@ -183,6 +209,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     <nav className="bottom-nav" aria-label="Mobile navigation">{mobileLinks.map(([key,label,Icon]: any) => <button key={key} className={activePage===key?'selected':''} aria-current={activePage===key?'page':undefined} onClick={() => go(key)}><Icon size={18}/><span>{label}</span></button>)}
       <button onClick={() => setMenu(!menu)} aria-expanded={menu}><Menu size={19}/><span>More</span></button></nav>
     {role === 'patient' && activePage !== 'assistant' && <NexaLauncher key={user.id} openFull={() => go('assistant')}/>}
+    {verificationDialog}
     <Toast value={notice} clear={clearNotice}/>
   </div>;
 }

@@ -23,49 +23,63 @@ function EmailField({ defaultValue, signIn = false }: {defaultValue?: string; si
     }}/>;
 }
 
-export function EmailVerification({ email, verified, onVerified }: {
-  email: string; verified: boolean; onVerified: () => void | Promise<void>;
-}) {
-  const [dialog, setDialog] = useState(false);
+function EmailVerificationPanel({ email, onVerified }: { email: string; onVerified: () => void | Promise<void> }) {
   const [busy, setBusy] = useState(false);
+  const [requested, setRequested] = useState(false);
   const [status, setStatus] = useState({text: '', error: false});
   async function requestVerification() {
     if (busy) return;
     setBusy(true);
     setStatus({text: '', error: false});
     try {
-      await api('/auth/me'); // allows an expired access token to refresh for this signed-in session
+      await api('/auth/me'); // refresh expired access for the signed-in account
       const response = await api('/auth/verify-email/request', 'POST');
       if (response.already_verified) {
         await onVerified();
-        setStatus({text: 'Email verified.', error: false});
       } else {
-        setStatus({text: 'Verification requested. Check your inbox or spam folder, then choose Enter token.', error: false});
+        setRequested(true);
+        setStatus({text: 'Request received. Check your inbox or spam folder, then paste the token from the latest email.', error: false});
       }
     } catch (e) { setStatus({text: (e as Error).message, error: true}); }
     finally { setBusy(false); }
   }
-  return <Card title="Email verification">
-    <Row Icon={ShieldCheck} title={verified ? 'Email verified' : 'Email not verified'} note={email}>
-      {!verified && <>
-        <button type="button" className="button secondary small" disabled={busy} onClick={requestVerification}>
-          {busy ? 'Requesting…' : 'Send verification email'}
-        </button>
-        <button type="button" className="button primary small" onClick={() => setDialog(true)}>Enter token</button>
-      </>}
-    </Row>
-    {status.text && <Alert danger={status.error}>{status.text}</Alert>}
-    {dialog && <DialogForm title="Verify email" close={() => setDialog(false)} label="Confirm email"
-      onSave={async (v: any) => {
-        await api('/auth/me');
-        await api('/auth/verify-email/confirm', 'POST', {token: v.token.trim()});
-        await onVerified();
-        setStatus({text: 'Email verified.', error: false});
-      }}>
+  return <>
+    <p>Verify <strong className="verification-address">{email}</strong> to unlock protected features.</p>
+    <button type="button" className="button secondary" disabled={busy} onClick={requestVerification}>
+      {busy ? 'Requesting…' : requested ? 'Request a new verification email' : 'Send verification email'}
+    </button>
+    {status.text && <div className="top-gap" role={status.error ? 'alert' : 'status'}><Alert danger={status.error}>{status.text}</Alert></div>}
+    <Form className="top-gap" label="Confirm email" onSave={async (v: any) => {
+      await api('/auth/me');
+      await api('/auth/verify-email/confirm', 'POST', {token: v.token.trim()});
+      await onVerified();
+    }}>
       <Field label="Verification token" name="token" required minLength={40} maxLength={120}
         autoCapitalize="none" autoCorrect="off" spellCheck={false} onInput={trimInput}
-        hint="Copy just the verification token from your email."/>
-    </DialogForm>}
+        hint="Copy just the token from the email. The newest token expires after 30 minutes."/>
+    </Form>
+  </>;
+}
+
+export function EmailVerificationDialog({ email, onVerified, close, newlyRegistered = false }: {
+  email: string; onVerified: () => void | Promise<void>; close: () => void; newlyRegistered?: boolean;
+}) {
+  return <Modal title={newlyRegistered ? 'Account created. Verify your email' : 'Verify your email'} close={close}>
+    <EmailVerificationPanel email={email} onVerified={onVerified}/>
+    <button type="button" className="text-button top-gap" onClick={close}>Verify later</button>
+  </Modal>;
+}
+
+export function EmailVerification({ email, verified, onVerified }: {
+  email: string; verified: boolean; onVerified: () => void | Promise<void>;
+}) {
+  const [opened, setOpened] = useState(false);
+  return <Card title="Email verification">
+    <Row Icon={ShieldCheck} title={verified ? 'Email verified' : 'Email not verified'} note={email}>
+      {!verified && <button type="button" className="button primary small" onClick={() => setOpened(true)}>Verify email</button>}
+    </Row>
+    {opened && !verified && <EmailVerificationDialog email={email} close={() => setOpened(false)}
+      onVerified={async () => { await onVerified(); setOpened(false); }}/>}
   </Card>;
 }
 
@@ -122,7 +136,7 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
       const {council, registration, ...account} = v;
       setUser(await api('/auth/register', 'POST', {
         ...account, email, role, registration: role === 'doctor' ? council.trim() + ' · ' + registration.trim() : null,
-      }));
+      }), true);
       return;
     }
     try { setUser(await api('/auth/login', 'POST', {...v, email})); }
