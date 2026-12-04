@@ -154,20 +154,34 @@ def advice(db, owner, question, allow_records, deferred=None):
     return _answer(chosen, intent_info, model)
 
 
+ANSWER_WORD_LIMIT = 80
+
+
 def _answer(chosen, intent_info, model=None, layout=None):
+    # Budget complete reviewed passages; never chop off qualifiers or leave dangling citations.
     sources, parts = [], []
+    remaining = ANSWER_WORD_LIMIT
     for _, text, source in chosen:
+        count = len(text.split()) + 1  # Include the inline citation marker.
+        if count > remaining:
+            continue
         if source not in sources:
             sources.append(source)
         part = f"{text} [{sources.index(source) + 1}]"
         if model == gemini_provider.ALIAS and layout == "by_topic":
-            part = f"{source['title']}\n{part}"
+            heading_count = len(source["title"].split())
+            if count + heading_count <= remaining:
+                part = f"{source['title']}\n{part}"
+                count += heading_count
+        remaining -= count
         parts.append(part)
+    if not parts:
+        return {"answer": "I couldn't find a short, reviewed answer to this question. Try asking about one specific topic.",
+                "flag": None, "intent": intent_info, "sources": [], "provider_mode": "unavailable_fallback"}
     return {"answer": "\n\n".join(parts), "flag": None, "intent": intent_info, "sources": sources,
             "provider_mode": (gemini_provider.ALIAS if model == gemini_provider.ALIAS else
                               "ollama_ranked" if model else "deterministic_extractive"),
             **({"model": gemini_provider.MODEL if model == gemini_provider.ALIAS else model} if model else {})}
-
 
 @router.post("/chat")
 def chat(data: S.Question, request: Request):
@@ -192,7 +206,9 @@ def chat(data: S.Question, request: Request):
     topics, choices, intent_info = deferred[0]
     selected, model, layout = gemini_provider.compose_evidence(topics, choices)
     if model:
-        result = _answer(selected, intent_info, model, layout)
+        planned = _answer(selected, intent_info, model, layout)
+        if planned["sources"]:
+            result = planned
     with connect() as db:
         user = patient(user=authenticate(request, db))
         return _save_chat(db, user, data, result)

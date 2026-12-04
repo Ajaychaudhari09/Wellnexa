@@ -119,3 +119,25 @@ def test_model_rejects_unvalidated_text_and_never_connects_in_production(monkeyp
     monkeypatch.setenv("WELLNEXA_ENV", "production")
     assert local_model.rank("public education", choices) == (choices, None)
     assert len(calls) == 1
+
+
+def test_answer_budget_preserves_whole_passages_and_citation_order():
+    oversized = " ".join(["long"] * 81)
+    complete = " ".join(["first"] * 70) + " Keep this qualifier intact."
+    tiny = "Drink water."
+    ranked = [(1, oversized, {"title": "Too long"}), (1, complete, {"title": "First"}),
+              (1, "This reviewed passage does not fit now.", {"title": "Skipped"}),
+              (1, tiny, {"title": "Next"})]
+    reply = education._answer(ranked, {})
+    assert len(reply["answer"].split()) <= 80
+    assert reply["answer"] == f"{complete} [1]\n\n{tiny} [2]"
+    assert reply["sources"] == [{"title": "First"}, {"title": "Next"}]
+    assert education._answer(ranked[:1], {})["sources"] == []
+
+
+def test_heading_is_optional_and_counts_towards_answer_budget():
+    complete = " ".join(["word"] * 79)
+    reply = education._answer([(1, complete, {"title": "Optional heading"})], {},
+                              education.gemini_provider.ALIAS, "by_topic")
+    assert reply["answer"] == f"{complete} [1]"
+    assert len(reply["answer"].split()) == 80
