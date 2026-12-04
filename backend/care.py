@@ -3,14 +3,15 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException
 
 from . import schemas as S
-from .auth import authorization, transaction
+from .auth import STAFF_LOCK, authorization, staff_identity, transaction
+from .staff_console import DoctorApproval
 from .store import audit, entries, now, put, reveal, seal, uid
 
 router = APIRouter(prefix="/api", tags=["Care"])
 admin_router = APIRouter(prefix="/api", tags=["Local administrator"])
 patient = authorization("patient")
 doctor = authorization("doctor", verified=True)
-staff = authorization("admin")
+staff = staff_identity
 clinician = authorization("doctor")
 member = authorization("patient", "doctor")
 VISIT_SECONDS = 30 * 60
@@ -19,8 +20,8 @@ CATEGORY = {"profile": ("profile",), "labs": ("lab",), "medicines": ("medicine",
 
 
 def verified_doctor(db, ident):
-    row = db.execute("SELECT id,name FROM users WHERE id=? AND role='doctor' AND verified=1 AND totp IS NOT NULL",
-                     (ident,)).fetchone()
+    row = db.execute("SELECT id,name FROM users WHERE id=? AND role='doctor' AND verified=1 AND totp IS NOT NULL AND locked<>?",
+                     (ident, STAFF_LOCK)).fetchone()
     if not row:
         raise HTTPException(404, "Verified doctor unavailable.")
     return row
@@ -55,7 +56,8 @@ def visit(db, ident, owner, column):
 @router.get("/doctors")
 def doctors(db=Depends(transaction, scope="function"), user=Depends(patient)):
     return [dict(row) for row in db.execute(
-        "SELECT id,name FROM users WHERE role='doctor' AND verified=1 AND totp IS NOT NULL ORDER BY name")]
+        "SELECT id,name FROM users WHERE role='doctor' AND verified=1 AND totp IS NOT NULL AND locked<>? ORDER BY name",
+        (STAFF_LOCK,))]
 
 
 @router.get("/appointments")
@@ -262,11 +264,12 @@ def users(db=Depends(transaction, scope="function"), user=Depends(staff)):
 
 
 @admin_router.post("/admin/users/{ident}/approve")
-def approve(ident: str, db=Depends(transaction, scope="function"), user=Depends(staff)):
+def approve(ident: str, data: DoctorApproval | None = None, db=Depends(transaction, scope="function"), user=Depends(staff)):
     changed = db.execute("UPDATE users SET verified=1 WHERE id=? AND role='doctor' AND verified=0 AND totp IS NOT NULL", (ident,))
     if changed.rowcount != 1:
         raise HTTPException(409, "A pending doctor with an enabled authenticator is required.")
     audit(db, user["id"], "verified", "doctor", ident)
+    audit(db, user["id"], (data or DoctorApproval()).reason, "doctor_review_reason", ident)
     return {"ok": True}
 
 

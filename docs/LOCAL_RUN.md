@@ -70,3 +70,23 @@ Instead of Compose, pass an explicit URI in `WELLNEXA_LOCAL_DEMO_DB_URL` or `WEL
 The old SQLite export helpers are for legacy snapshots, not for recovering either PostgreSQL database. Back up the relevant database plus its private state directory (which contains encryption keys) according to your data policy. `docker compose stop` preserves the database volumes; do not use `down -v` for a database you intend to keep.
 
 Optional browser smoke: start the demo DB and Mailpit, stop any manually running site on ports 3000/8000, then run `npx playwright test` with `@playwright/test` and Chromium installed in your test environment. The test config launches local demo only.
+
+### Private staff console
+
+In the local normal workspace, sign in using the local staff account and its
+authenticator. To disable administration in the local launcher, set
+`WELLNEXA_LOCAL_ENABLE_ADMIN=0` before starting it. After first-time MFA
+enrollment, staff access requires valid MFA proof. The stock launcher identifies
+a local run. A direct, loopback-only FastAPI launch also requires explicit
+`WELLNEXA_ENABLE_ADMIN=1`; never use this setting on a public service. Staff approvals expire after
+15 minutes; sign out and sign back in with a fresh authenticator code when prompted. There is no administrator shortcut in the synthetic
+demo, and the hosted public app does not serve an administrator console.
+
+The staff sidebar has Overview, Users and roles, Doctor verification, Active
+sessions, Audit trail, and Knowledge sources. Counts of active sessions are not
+counts of people online. Audit export is filtered and capped, and contains
+administrative metadata, not patient files. Treat exports as private. For
+production clinician review, use the named private reviewer workflow in
+[RENDER_SETUP.md](../RENDER_SETUP.md), not a public web route.
+
+Local doctor approval and revocation record only preset review reasons. A local review never grants a role on the hosted database.

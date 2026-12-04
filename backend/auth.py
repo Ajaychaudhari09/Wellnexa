@@ -23,6 +23,9 @@ ISSUER = "wellnexa"
 AUDIENCE = "wellnexa-portal"
 ACCESS = 900
 REFRESH = 604800
+# Outside the timestamp range used by the rate-limit lock; survives user recovery.
+STAFF_LOCK = 2**63 - 1
+STAFF_MFA_TTL = 900
 
 
 @lru_cache(maxsize=1)
@@ -105,7 +108,7 @@ def authenticate(request, db):
     user = db.execute("""SELECT u.*,s.id AS session FROM users u JOIN sessions s ON s.user_id=u.id
                         WHERE u.id=? AND s.id=? AND s.revoked=0 AND s.expires>?""",
                       (claims["sub"], claims["sid"], now())).fetchone()
-    if not user or (PRODUCTION and user["role"] == "admin"):
+    if not user or user["locked"] == STAFF_LOCK or (PRODUCTION and user["role"] == "admin"):
         raise HTTPException(401, "Sign in to continue.")
     return user
 
@@ -146,10 +149,30 @@ def cookies(response, user_id, family, refresh, expires):
     return access
 
 
-def fresh(db, response, user_id):
+def staff_mfa_key(user_id, family):
+    return f"staff_mfa:{user_id}:{family}"
+
+
+def mark_staff_mfa(db, user_id, family, expires):
+    # This expiring server-side assertion cannot be produced by refresh or demo sign-in.
+    db.execute("INSERT INTO limits(key,expires,count) VALUES(?,?,1) ON CONFLICT(key) DO NOTHING",
+               (staff_mfa_key(user_id, family), min(expires, now() + STAFF_MFA_TTL)))
+
+
+def staff_identity(db=Depends(transaction, scope="function"), user=Depends(identity)):
+    if (PRODUCTION or ENVIRONMENT != "local" or user["role"] != "admin" or not user["totp"]
+            or not db.execute("SELECT 1 FROM limits WHERE key=? AND expires>?",
+                              (staff_mfa_key(user["id"], user["session"]), now())).fetchone()):
+        raise HTTPException(403, "Sign in as a local administrator with an authenticator code.")
+    return user
+
+
+def fresh(db, response, user_id, *, staff_mfa=False):
     family, refresh, expires = uid(), secrets.token_urlsafe(32), now() + REFRESH
     db.execute("INSERT INTO sessions(id,user_id,expires) VALUES(?,?,?)", (family, user_id, expires))
     db.execute("INSERT INTO refresh(hash,family) VALUES(?,?)", (digest(refresh), family))
+    if staff_mfa and not PRODUCTION:
+        mark_staff_mfa(db, user_id, family, expires)
     return cookies(response, user_id, family, refresh, expires)
 
 
@@ -192,7 +215,8 @@ def register(data: S.Register, request: Request, response: Response):
 def login(data: S.Login, request: Request, response: Response):
     rate(request, "login", 45, 900)
     with connect() as db:
-        user = db.execute("SELECT * FROM users WHERE email=?", (data.email,)).fetchone()
+        user = db.execute("SELECT * FROM users WHERE email=?" + (" FOR UPDATE" if USE_POSTGRES else ""),
+                          (data.email,)).fetchone()
         if user and PRODUCTION and user["role"] == "admin":
             user = None
         valid = verify(data.password, user["password"] if user else dummy_hash())
@@ -201,7 +225,7 @@ def login(data: S.Login, request: Request, response: Response):
                 return JSONResponse({"detail": "Enter the six-digit authenticator code.", "mfa_required": True}, 401)
             if not user["totp"] or consume_code(db, user, data.code):
                 db.execute("UPDATE users SET failures=0,locked=0 WHERE id=?", (user["id"],))
-                access = fresh(db, response, user["id"])
+                access = fresh(db, response, user["id"], staff_mfa=user["role"] == "admin" and bool(user["totp"]))
                 audit(db, user["id"], "signed_in", "account")
                 return {**public(user), "access_token": access, "token_type": "bearer"}
         if user and user["locked"] <= now():
@@ -218,9 +242,9 @@ def refresh(request: Request, response: Response):
     with connect() as db:
         # Lock the family before changing tokens, in the same order as revocation.
         session_lock = " FOR UPDATE OF s" if USE_POSTGRES else ""
-        row = db.execute("""SELECT s.*,u.role FROM refresh r JOIN sessions s ON s.id=r.family
+        row = db.execute("""SELECT s.*,u.role,u.locked FROM refresh r JOIN sessions s ON s.id=r.family
                             JOIN users u ON u.id=s.user_id WHERE r.hash=?""" + session_lock, (old,)).fetchone()
-        if row and not (PRODUCTION and row["role"] == "admin") and not row["revoked"] and row["expires"] > now():
+        if row and not (PRODUCTION and row["role"] == "admin") and row["locked"] != STAFF_LOCK and not row["revoked"] and row["expires"] > now():
             claimed = db.execute("UPDATE refresh SET used=1 WHERE hash=? AND used=0 RETURNING hash",
                                  (old,)).fetchone()
             if not claimed:
@@ -281,6 +305,10 @@ def confirm(data: S.TOTP, db=Depends(transaction, scope="function"), user=Depend
         return JSONResponse({"detail": "The authenticator code is invalid."}, 400)
     db.execute("UPDATE users SET totp=?,pending_totp=NULL WHERE id=?", (seal(secret, f"totp:{user['id']}"), user["id"]))
     db.execute("UPDATE sessions SET revoked=1 WHERE user_id=? AND id<>?", (user["id"], user["session"]))
+    if user["role"] == "admin" and not PRODUCTION:
+        session = db.execute("SELECT expires FROM sessions WHERE id=? AND revoked=0", (user["session"],)).fetchone()
+        if session:
+            mark_staff_mfa(db, user["id"], user["session"], session["expires"])
     audit(db, user["id"], "enabled_totp", "account")
     return {**public(user), "needs_mfa": False, "mfa": True}
 
@@ -327,7 +355,7 @@ def reset(data: S.Reset, request: Request):
                          (digest(data.token), now())).fetchone()
         if not row:
             raise HTTPException(400, "This password reset link is invalid or expired.")
-        db.execute("UPDATE users SET password=?,failures=0,locked=0 WHERE id=?", (ph.hash(data.password), row["user_id"]))
+        db.execute("UPDATE users SET password=?,failures=0,locked=CASE WHEN locked=? THEN locked ELSE 0 END WHERE id=?", (ph.hash(data.password), STAFF_LOCK, row["user_id"]))
         db.execute("DELETE FROM resets WHERE user_id=?", (row["user_id"],))
         db.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (row["user_id"],))
         audit(db, row["user_id"], "password_reset", "account")
@@ -468,8 +496,8 @@ def reset_password_otp(data: S.ResetPasswordOtp, request: Request):
         if not row:
             raise HTTPException(400, "Reset token is invalid or expired.")
         db.execute(
-            "UPDATE users SET password=?,failures=0,locked=0 WHERE id=?",
-            (ph.hash(data.new_password), row["user_id"]),
+            "UPDATE users SET password=?,failures=0,locked=CASE WHEN locked=? THEN locked ELSE 0 END WHERE id=?",
+            (ph.hash(data.new_password), STAFF_LOCK, row["user_id"]),
         )
         db.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (row["user_id"],))
         db.execute("UPDATE refresh SET used=1 WHERE family IN (SELECT id FROM sessions WHERE user_id=?)", (row["user_id"],))

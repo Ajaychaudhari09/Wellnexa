@@ -46,12 +46,13 @@ test('ambient production secrets and DB options are not forwarded to local proce
     WELLNEXA_LOCAL_NORMAL_DB_URL: 'postgresql://localuser:secret@127.0.0.1/wellnexa_normal',
     DATABASE_URL: 'not-this-db', WELLNEXA_MIGRATION_URL: 'not-this-migration-db',
     PGHOSTADDR: 'not-this-host', SUPABASE_SERVICE_ROLE_KEY: 'not-this-key',
-    WELLNEXA_DATA_KEY: 'not-this-key', RESEND_API_KEY: 'not-this-key',
+    WELLNEXA_DATA_KEY: 'not-this-key', RESEND_API_KEY: 'not-this-key', GEMINI_API_KEY: 'not-this-key',
+    WELLNEXA_LOCAL_ENABLE_ADMIN: '0',
     NEXT_PUBLIC_SUPABASE_URL: 'not-this-project', WELLNEXA_ADMIN_EMAIL: 'not-this-admin',
     WELLNEXA_LOCAL_ADMIN_EMAIL: 'operator@example.test', WELLNEXA_LOCAL_ADMIN_PASSWORD: 'local-only',
   });
-  for (const key of ['PGHOSTADDR', 'SUPABASE_SERVICE_ROLE_KEY', 'WELLNEXA_DATA_KEY', 'RESEND_API_KEY']) {
-    assert.equal(normal.backendEnv[key], undefined);
+  for (const key of ['PGHOSTADDR', 'SUPABASE_SERVICE_ROLE_KEY', 'WELLNEXA_DATA_KEY', 'RESEND_API_KEY', 'GEMINI_API_KEY', 'WELLNEXA_ENABLE_ADMIN']) {
+    assert.equal(normal.backendEnv[key], key === 'WELLNEXA_ENABLE_ADMIN' ? '0' : undefined);
     assert.equal(normal.frontendEnv[key], undefined);
   }
   assert.equal(normal.backendEnv.WELLNEXA_LOCAL_LAUNCH, '1');

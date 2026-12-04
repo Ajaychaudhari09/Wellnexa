@@ -35,7 +35,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     if (process.env.RENDER || process.env.VERCEL) throw new Error('Use the shared frontend launcher on your local computer only.');
     const api = await checkSharedAPI(process.env.NEXT_PUBLIC_API_URL);
-    const env = { ...process.env, NEXT_PUBLIC_API_URL: api, WELLNEXA_SAME_ORIGIN_AUTH: '1' };
+    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(?:NEXT_PUBLIC_)?GEMINI_|^WELLNEXA_GEMINI_/i.test(key))), NEXT_PUBLIC_API_URL: api, WELLNEXA_SAME_ORIGIN_AUTH: '1' };
     const child = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'dev', 'frontend', '-H', '127.0.0.1', '-p', '3000'], { stdio: 'inherit', env });
     child.on('error', () => { process.exitCode = 1; console.error('Could not start Next.js. Run npm ci first.'); });
     child.on('exit', (status, signal) => { process.exitCode = status ?? (signal === 'SIGINT' ? 130 : 1); });

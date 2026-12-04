@@ -15,7 +15,7 @@ from starlette.datastructures import MutableHeaders
 from . import auth, care, education, email_service, files, health, schemas as S, storage
 from pydantic import Field
 
-from .store import ON_RENDER, PRODUCTION, ROOT, audit, connect, entries, initialize, now, put, uid
+from .store import ENVIRONMENT, ON_RENDER, PRODUCTION, ROOT, audit, connect, entries, initialize, now, put, uid
 
 STATIC = ROOT / "frontend" / "dist"
 DEMO = not PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1"
@@ -192,8 +192,22 @@ async def validation_errors(request, error):
 
 for router in (auth.router, care.router, health.router, files.router, education.router):
     app.include_router(router)
-if not PRODUCTION:
+
+
+def local_staff_console_enabled():
+    if PRODUCTION or ON_RENDER or ENVIRONMENT != "local":
+        return False
+    setting = os.getenv("WELLNEXA_ENABLE_ADMIN")
+    if setting is not None:
+        return setting.strip() == "1"
+    return os.getenv("WELLNEXA_LOCAL_LAUNCH") == "1" or os.getenv("WELLNEXA_TESTING") == "1"
+
+
+if local_staff_console_enabled():
+    from . import staff_console
+
     app.include_router(care.admin_router)
+    app.include_router(staff_console.router)
 
 
 @app.get("/health")
@@ -230,7 +244,7 @@ def download_source():
 
 @app.post("/api/demo/{role}")
 def demo(role: str, request: Request, response: Response):
-    if not DEMO or role not in ("patient", "doctor", "admin"):
+    if not DEMO or role not in ("patient", "doctor"):
         raise HTTPException(404, "Demo access unavailable.")
     auth.rate(request, "synthetic", 36, 600)
     with connect() as db:

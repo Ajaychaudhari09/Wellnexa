@@ -13,7 +13,7 @@ const topics = [
 ];
 
 const answerLabels = new Map<string, string>([
-  ['gemini_grounded', 'Gemini selected from reviewed sources'],
+  ['gemini_grounded', 'Gemini organized reviewed sources'],
   ['ollama_ranked', 'Local model-ranked summary'],
   ['safety_refusal', 'Safety guidance'],
   ['unavailable_fallback', 'No approved source match'],
@@ -55,7 +55,7 @@ export function Assistant({ version, change }: any) {
       </div>
       {(head === 'crisis' || head === 'emergency') && <Emergency crisis={head === 'crisis'} />}
       <div className="grid dashboard-grid">
-        <Card title="Ask Nexa" note="Nexa answers from reviewed public health summaries and can include records you authorize.">
+        <Card title="Ask Nexa" note="Nexa answers from reviewed sources. If Gemini is enabled, it receives only approved public passages and topic labels. Your question and authorized records stay in WellNexa.">
           <form className="form assistant-form" onSubmit={e => { e.preventDefault(); send(question); }}>
             <label className="field">
               <span>Your question</span>

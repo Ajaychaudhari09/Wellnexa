@@ -83,6 +83,17 @@ export async function downloadAccountExport(format: 'json' | 'pdf') {
   downloadBlob(await response.blob(), 'wellnexa-health.' + format);
 }
 
+export async function downloadStaffAudit(format: 'json' | 'csv', filterQuery: string) {
+  const params = new URLSearchParams(filterQuery);
+  params.set('format', format);
+  const response = await apiResponse('/admin/audit/export?' + params, 'GET');
+  const expected = format === 'json' ? 'application/json' : 'text/csv';
+  if (!response.headers.get('content-type')?.startsWith(expected)) {
+    throw new Error('The server did not return the expected audit export.');
+  }
+  downloadBlob(await response.blob(), 'wellnexa-audit.' + format);
+}
+
 export function downloadBlob(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   try {

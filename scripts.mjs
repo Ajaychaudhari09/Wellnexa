@@ -58,7 +58,7 @@ export function localConfiguration(mode, env = process.env) {
   // The server and browser never inherit ambient database/cloud/mail/token
   // configuration. The Python server also skips the repository .env loader.
   const common = Object.fromEntries(Object.entries(env).filter(([key]) =>
-    !/^(PG|WELLNEXA_|NEXT_PUBLIC_|SUPABASE_|PLAYWRIGHT_|EMAIL_|MAILPIT_|RESEND_|GMAIL_|JWT_|POSTGRES_|PYTHONPATH$|PYTHONHOME$|PGOPTIONS$|DATABASE_URL$|DIRECT_URL$|FRONTEND_URL$|ALLOWED_ORIGINS$|NODE_ENV$|PORT$|HOST$|RENDER$)/i.test(key)));
+    !/^(PG|WELLNEXA_|NEXT_PUBLIC_|SUPABASE_|PLAYWRIGHT_|EMAIL_|MAILPIT_|RESEND_|GMAIL_|GEMINI_|JWT_|POSTGRES_|PYTHONPATH$|PYTHONHOME$|PGOPTIONS$|DATABASE_URL$|DIRECT_URL$|FRONTEND_URL$|ALLOWED_ORIGINS$|NODE_ENV$|PORT$|HOST$|RENDER$)/i.test(key)));
   const backendEnv = {
     ...common,
     WELLNEXA_LOCAL_LAUNCH: '1',
@@ -76,6 +76,10 @@ export function localConfiguration(mode, env = process.env) {
     MAILPIT_PORT: String(smtp),
     WELLNEXA_OCR_LANG: env.WELLNEXA_LOCAL_OCR_LANG || 'eng',
   };
+  if (env.WELLNEXA_LOCAL_ENABLE_ADMIN !== undefined) {
+    if (!['0', '1'].includes(env.WELLNEXA_LOCAL_ENABLE_ADMIN)) throw new Error('WELLNEXA_LOCAL_ENABLE_ADMIN must be 0 or 1.');
+    backendEnv.WELLNEXA_ENABLE_ADMIN = env.WELLNEXA_LOCAL_ENABLE_ADMIN;
+  }
   if (mode === 'normal' && env.WELLNEXA_LOCAL_ADMIN_EMAIL && env.WELLNEXA_LOCAL_ADMIN_PASSWORD) {
     backendEnv.WELLNEXA_ADMIN_EMAIL = env.WELLNEXA_LOCAL_ADMIN_EMAIL;
     backendEnv.WELLNEXA_ADMIN_PASSWORD = env.WELLNEXA_LOCAL_ADMIN_PASSWORD;

@@ -178,7 +178,6 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
       {demo && view === 'login' && <div className="demo-options"><span>Explore with synthetic records</span><div className="action-row">
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('patient')}>Patient demo</button>
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button>
-        <button disabled={busy} className="button secondary" onClick={() => demoLogin('admin')}>Admin demo</button>
       </div>{source && <a href="/api/demo/source" download>Download project ZIP</a>}</div>}
     </div></section>
   </main>;

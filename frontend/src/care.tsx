@@ -231,14 +231,15 @@ export function AdminPortal({ page, change, run, version }: any) {
         <Row Icon={LockKeyhole} title="Successful sign-ins in the last 7 days" note={counts.sign_ins.toLocaleString()}/>
         <Row Icon={Clock3} title="Distinct accounts that signed in" note={counts.signed_in_users.toLocaleString()}/>
       </>}</State></Card>}
-    {['users','verifications'].includes(page) && <Card title={page === 'verifications' ? 'Verification queue' : 'Accounts'}>
+    {['users','verifications'].includes(page) && <Card title={page === 'verifications' ? 'Local clinician accounts' : 'Accounts'}>
       <State state={users}>{(items: any[]) => {
-        const shown = page === 'verifications' ? items.filter(item => item.role === 'doctor' && !item.verified) : items;
+        const shown = page === 'verifications' ? items.filter(item => item.role === 'doctor') : items;
         return shown.length ? shown.map(item => <Row key={item.id} Icon={UserRound} title={item.name} note={item.email + (item.registration ? ' · ' + item.registration : '')}>
           <Pill value={item.role === 'doctor' ? (item.verified ? 'verified' : 'pending') : item.role}/>
           {item.role === 'doctor' && !item.verified && <button className="button primary small" onClick={() => { setTarget(item); setModal('approve'); }}>Verify doctor</button>}
+          {page === 'verifications' && item.verified && <button className="button secondary small" onClick={() => { setTarget(item); setModal('revokeDoctor'); }}>Revoke verification</button>}
           {page === 'users' && item.role !== 'doctor' && <button className="button secondary small" onClick={() => { setTarget(item); setModal('role'); }}>Change role</button>}
-        </Row>) : <Empty Icon={ShieldCheck}>There are no pending registrations.</Empty>;
+        </Row>) : <Empty Icon={ShieldCheck}>There are no local clinician accounts.</Empty>;
       }}</State></Card>}
     {page === 'audit' && <Card title="Recent activity"><State state={audit}>{(items: any[]) => items.length ? items.map(item => <Row key={item.id} Icon={Clock3}
       title={title(item.action) + ' · ' + title(item.category)} note={when(item.time) + ' · Actor ' + (item.actor || 'anonymous') + (item.subject && item.subject !== item.actor ? ' · Subject ' + item.subject : '')}/>) :
@@ -251,8 +252,17 @@ export function AdminPortal({ page, change, run, version }: any) {
       <Field label="Source URL" name="url" type="url" required/><Field label="Licence or permission" name="license" required maxLength={200}/>
       <Field label="Reviewed summary" name="summary" area minLength={30} required/><p className="muted">Use a reputable public health source, and confirm this summary accurately reflects it.</p>
     </DialogForm>}
-    {modal === 'approve' && <Confirm title={'Verify ' + target.name + '?'} label="Verify doctor" close={() => setModal('')} onDone={change}
-      onSave={() => api('/admin/users/' + target.id + '/approve','POST')}>Confirm that you checked the clinician’s registration with the relevant authority.</Confirm>}
+    {modal === 'approve' && <DialogForm title={'Verify ' + target.name + ' locally?'} label="Verify doctor" close={() => setModal('')} onDone={change}
+      onSave={(values: any) => api('/admin/users/' + encodeURIComponent(target.id) + '/approve','POST',values)}>
+      <Field label="Review basis" name="reason" options={[['synthetic_demo_review','Synthetic rehearsal only'],['registry_and_identity_reviewed','Registry and identity checked']]} required/>
+      <p>This does not approve a clinician on the public app. Hosted approvals use the private operator workflow.</p>
+    </DialogForm>}
+    {modal === 'revokeDoctor' && <DialogForm title={'Revoke verification for ' + target.name + '?'} label="Revoke verification"
+      close={() => setModal('')} onDone={change}
+      onSave={(values: any) => api('/admin/users/' + encodeURIComponent(target.id) + '/revoke-doctor-verification','POST',values)}>
+      <Field label="Reason" name="reason" options={[["review_required","Review required"],["credential_mismatch","Credential mismatch"],["institutional_confirmation_withdrawn","Institutional confirmation withdrawn"]]} required/>
+      <p>This removes local clinician access, revokes active consents, and signs the clinician out. Hosted review is handled separately by the private operator.</p>
+    </DialogForm>}
     {modal === 'role' && <DialogForm title={'Change role for ' + target.name} label="Change role" close={() => setModal('')} onDone={change}
       onSave={(values: any) => api('/admin/users/' + target.id + '/role','PATCH',values)}><Field label="Role" name="role" options={['patient','admin']} defaultValue={target.role}/></DialogForm>}
     {modal === 'remove' && <Confirm title="Remove knowledge source?" label="Remove source" close={() => setModal('')} onDone={change}

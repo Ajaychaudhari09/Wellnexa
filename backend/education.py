@@ -75,7 +75,7 @@ def ml_status(user=Depends(patient)):
     return {**ml.INTENT_CLASSIFIER.metrics, "gemini_public_wellness_configured": gemini_provider.enabled(),
             "retrieval_version": MODEL,
             "retrieval_method": "Topic and alias normalization; ranked TF-IDF over reviewed summaries",
-            "answer_method": "Cited exact evidence spans; optional loopback evidence selection"}
+            "answer_method": "Cited reviewed excerpts; optional Gemini editorial planning or loopback selection"}
 
 
 def safety_response(question):
@@ -154,12 +154,15 @@ def advice(db, owner, question, allow_records, deferred=None):
     return _answer(chosen, intent_info, model)
 
 
-def _answer(chosen, intent_info, model=None):
+def _answer(chosen, intent_info, model=None, layout=None):
     sources, parts = [], []
     for _, text, source in chosen:
         if source not in sources:
             sources.append(source)
-        parts.append(f"{text} [{sources.index(source) + 1}]")
+        part = f"{text} [{sources.index(source) + 1}]"
+        if model == gemini_provider.ALIAS and layout == "by_topic":
+            part = f"{source['title']}\n{part}"
+        parts.append(part)
     return {"answer": "\n\n".join(parts), "flag": None, "intent": intent_info, "sources": sources,
             "provider_mode": (gemini_provider.ALIAS if model == gemini_provider.ALIAS else
                               "ollama_ranked" if model else "deterministic_extractive"),
@@ -187,9 +190,9 @@ def chat(data: S.Question, request: Request):
     # Finish the quota transaction before the remote call. Recheck the session
     # afterward; reporting a result never restores a revoked account session.
     topics, choices, intent_info = deferred[0]
-    selected, model = gemini_provider.select_evidence(topics, choices)
+    selected, model, layout = gemini_provider.compose_evidence(topics, choices)
     if model:
-        result = _answer(selected, intent_info, model)
+        result = _answer(selected, intent_info, model, layout)
     with connect() as db:
         user = patient(user=authenticate(request, db))
         return _save_chat(db, user, data, result)

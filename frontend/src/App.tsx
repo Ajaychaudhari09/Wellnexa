@@ -1,7 +1,8 @@
 'use client';
 import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Activity, Bell, CalendarDays, ChevronDown, CircleHelp, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
-import { AdminPortal, DoctorPortal, PatientCare } from './care';
+import { DoctorPortal, PatientCare } from './care';
+import { StaffConsole } from './staff-console';
 import { Dashboard, Medicines, Records } from './patient';
 import { Fitness, Nutrition, Preventive, Wellness } from './wellness';
 import { Auth, Mfa, PatientSettings } from './account';
@@ -21,9 +22,9 @@ const navigation: any = {
   ],
   doctor: [['', [['overview','Overview',House],['appointments','Appointments',CalendarDays],['patients','Shared patients',UsersRound],
     ['prescriptions','Prescriptions',ClipboardList],['profile','Professional profile',UserRound]]]],
-  admin: [['', [['verifications','Verifications',ShieldCheck],['users','User management',UsersRound],['knowledge','Knowledge sources',FileText],['audit','Audit log',ClipboardList]]]]
+  admin: [['', [['staff-overview','Overview',House],['users','Users and roles',UsersRound],['verifications','Doctor verification',ShieldCheck],['sessions','Active sessions',Activity],['audit','Audit trail',ClipboardList],['knowledge','Knowledge sources',FileText]]]]
 };
-const entry = (role: string) => role === 'admin' ? 'verifications' : 'overview';
+const entry = (role: string) => role === 'admin' ? 'staff-overview' : 'overview';
 
 export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 'register' } = {}) {
   const [user, setUser] = useState<any>(undefined);
@@ -122,6 +123,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   </Card></main>;
   if (user === undefined) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
   if (!user) return <Auth setUser={login} demo={demo} source={source} mode={initialAuthMode}/>;
+  if (hosted && user.role === 'admin') return <main className="enrollment"><Brand/><Card title="Staff access is not available here" note="Use the private staff workspace for administrator tools."><button type="button" className="text-button" onClick={logout}>Sign out</button></Card></main>;
   if (user.needs_mfa) return <main className="enrollment"><Brand/><Card title="Secure your account" note="An authenticator is required for clinician and administrator access.">
     <Mfa setUser={setUser}/><button className="text-button top-gap" onClick={logout}>Sign out</button></Card></main>;
   const role = user.role;
@@ -164,7 +166,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
             <button className="account-button" onClick={() => setProfileMenu(!profileMenu)} aria-label="Account menu" aria-expanded={profileMenu}><span className="avatar">{initials}</span><span className="account-name"><strong>{user.name}</strong><small>{roleName}</small></span><ChevronDown size={16}/></button>
             {profileMenu && <div className="account-menu">
               <button onClick={() => go(role==='patient'?'settings':role==='doctor'?'profile':'users')}><Settings size={17}/>Account settings</button>
-              {synthetic && Object.keys(navigation).filter(r => r!==role).map(r => <button key={r} onClick={() => switchDemo(r)}><UsersRound size={17}/>Open {r} demo</button>)}
+              {synthetic && Object.keys(navigation).filter(r => r!==role && r!=='admin').map(r => <button key={r} onClick={() => switchDemo(r)}><UsersRound size={17}/>Open {r} demo</button>)}
               {source && <a href="/api/demo/source" download><Download size={17}/>Download project ZIP</a>}
               <button onClick={logout}><LogOut size={17}/>Sign out</button>
             </div>}
@@ -176,7 +178,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         {role === 'patient' && (!info && activePage !== 'assistant' ? (!error && <div className="loading" role="status">Loading your health workspace…</div>) :
           <Suspense fallback={<div className="loading" role="status">Opening Nexa assistant…</div>}><PatientPage key={activePage + (activePage==='care' ? careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
         {role === 'doctor' && <DoctorPortal page={activePage} {...common} change={refreshDoctor}/>}
-        {role === 'admin' && <AdminPortal page={activePage} {...common}/>}
+        {role === 'admin' && <StaffConsole page={activePage} user={user} {...common}/>}
         <footer className="footer">WellNexa supports health management and education. For medical decisions, consult a qualified professional. Emergency: <a href="tel:112">112 (India)</a>.</footer>
       </main>
     </div>
