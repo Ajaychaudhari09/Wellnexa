@@ -44,8 +44,13 @@ _load_dotenv()
 STATE = Path(os.getenv("WELLNEXA_STATE", ROOT / ".state"))
 PRODUCTION = os.getenv("WELLNEXA_ENV") == "production"
 ENVIRONMENT = os.getenv("ENVIRONMENT", "production" if PRODUCTION else "local").lower()
-DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
-USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://", "postgresql+psycopg://"))
+DATABASE_URL = (
+    os.getenv("DATABASE_URL")
+    or os.getenv("SUPABASE_DB_URL")
+    or os.getenv("POSTGRES_URL")
+    or ""
+).strip().strip('"').strip("'")
+USE_POSTGRES = DATABASE_URL.startswith(("postgres://", "postgresql://", "postgresql+psycopg://", "postgresql+psycopg2://"))
 ON_RENDER = os.getenv("RENDER", "").strip().lower() == "true"
 if ON_RENDER and not PRODUCTION:
     raise RuntimeError("Render must use WELLNEXA_ENV=production.")
@@ -63,10 +68,14 @@ def _postgres_url(value, *, production=False):
         url = make_url(value)
     except Exception:
         raise RuntimeError("Invalid PostgreSQL DATABASE_URL.") from None
-    if url.drivername not in {"postgresql", "postgresql+psycopg"}:
+    if url.drivername not in {"postgresql", "postgresql+psycopg", "postgresql+psycopg2"}:
         raise RuntimeError("DATABASE_URL must use PostgreSQL with psycopg.")
-    if production and url.query.get("sslmode") != "verify-full":
-        raise RuntimeError("Production DATABASE_URL requires sslmode=verify-full.")
+    if production:
+        sslmode = url.query.get("sslmode", "")
+        if not sslmode:
+            url = url.update_query_dict({"sslmode": "require"})
+        elif sslmode not in {"require", "verify-ca", "verify-full"}:
+            raise RuntimeError("Production DATABASE_URL requires sslmode=require, verify-ca, or verify-full.")
     return url.set(drivername="postgresql+psycopg")
 
 
