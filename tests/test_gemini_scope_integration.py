@@ -71,7 +71,7 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
         uid = user.json()["id"]
         monkeypatch.setenv("WELLNEXA_GEMINI_PILOT_USER_ID", uid)
         private = "PRIVATE-mark-f8us29"
-        question = {"question": f"How does sleep support health? {private}"}
+        question = {"question": f"How does sleep support health? {private}", "gemini_consent": "public-wellness-v1"}
 
         def chat(body, status=200):
             reply = client.post("/api/education/chat", json=body)
@@ -83,7 +83,10 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
         assert not sent
         with connect() as db:
             db.execute("UPDATE users SET email_verified=1 WHERE id=?", (uid,))
-        assert client.get("/api/education/ml-status").json()["gemini_public_wellness_configured"]
+        assert client.get("/api/education/ml-status").json()["gemini_consent_version"] == "public-wellness-v1"
+        assert chat({"question": question["question"]})["provider_mode"] == "deterministic_extractive"
+        assert not sent
+        assert client.post("/api/education/chat", json={**question, "gemini_consent": "previous"}).status_code == 422
         other = TestClient(app, headers={"X-WellNexa-Request": "1"})
         outsider = other.post("/api/auth/register", json={
             "name": "Other test patient", "email": f"other-{uuid.uuid4().hex}@example.invalid",
@@ -115,7 +118,7 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
         assert "Not reviewed text" not in fallback["answer"]
         assert chat({"question": "What is sleep?", "use_records": True}, 403)
         assert client.put("/api/health/consent", json={"allow_ai_analysis": True, "allow_doctor_sharing": False}).status_code == 200
-        assert chat({"question": "What is sleep?", "use_records": True})["provider_mode"] != "gemini_grounded"
+        assert chat({"question": "What is sleep?", "use_records": True, "gemini_consent": "public-wellness-v1"})["provider_mode"] != "gemini_grounded"
 
         for _ in range(3):
             assert chat(question)["provider_mode"] == "gemini_grounded"

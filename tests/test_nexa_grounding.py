@@ -141,3 +141,18 @@ def test_heading_is_optional_and_counts_towards_answer_budget():
                               education.gemini_provider.ALIAS, "by_topic")
     assert reply["answer"] == f"{complete} [1]"
     assert len(reply["answer"].split()) == 80
+
+
+
+@pytest.mark.parametrize("question", ["What should I eat?", "What can I eat for lunch?", "Kya khaun?"])
+def test_everyday_meal_questions_get_reviewed_general_diet_guidance(question):
+    result = education.advice(PublicCatalog(), "fixture", question, False)
+    assert result["provider_mode"] == "deterministic_extractive"
+    assert result["sources"][0]["title"] == "Healthy diet"
+    assert "legumes" in result["answer"]
+    assert len(result["answer"].split()) <= 80
+
+
+def test_generic_meal_alias_does_not_override_emergency_or_unrelated_request():
+    assert education.safety_response("What should I eat? I cannot breathe.")["flag"] == "emergency"
+    assert education.safety_response("Write code for what I should eat.")["answer"] == education.OUT_OF_SCOPE_ANSWER

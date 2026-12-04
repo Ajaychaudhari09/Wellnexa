@@ -12,7 +12,8 @@ from .health import get_profile, lab_status, owned, save
 from .store import audit, connect, entries
 
 router = APIRouter(prefix="/api/education", tags=["Education"])
-NOTICE = "Reviewed-source education may be incomplete. Consult a qualified clinician for medical decisions."
+NOTICE = "For general education. For personal medical or nutrition advice, talk to a qualified clinician."
+GEMINI_CONSENT = "public-wellness-v1"
 MODEL = "wellnexa-grounded-extractive-v2"
 CRISIS = re.compile(r"\b(suicid\w*|self[- ]harm|kill myself|end my life|end it all|want to die|hurt myself|take my own life|no reason to live)\b", re.I)
 EMERGENCY = re.compile(r"\b(can'?t breathe|cannot breathe|severe (bleeding|breathlessness|chest pain|allergic reaction)|"
@@ -72,7 +73,9 @@ def emergency(text):
 
 @router.get("/ml-status")
 def ml_status(user=Depends(patient)):
-    return {**ml.INTENT_CLASSIFIER.metrics, "gemini_public_wellness_configured": gemini_provider.allowed_for(user),
+    eligible = gemini_provider.allowed_for(user)
+    return {**ml.INTENT_CLASSIFIER.metrics, "gemini_public_wellness_configured": eligible,
+            "gemini_consent_version": GEMINI_CONSENT if eligible else None,
             "retrieval_version": MODEL,
             "retrieval_method": "Topic and alias normalization; ranked TF-IDF over reviewed summaries",
             "answer_method": "Cited reviewed excerpts; optional Gemini editorial planning or loopback selection"}
@@ -149,7 +152,7 @@ def advice(db, owner, question, allow_records, deferred=None):
             else:
                 chosen, model = local_model.select_evidence(public_labels, chosen)
     if not chosen:
-        return {"answer": "I could not find this in the approved sources. Try asking about physical activity, sleep or healthy eating, or ask a healthcare professional.",
+        return {"answer": "I don’t have a reviewed source for that yet. Try a more specific question, such as “What foods are part of a balanced diet?”",
                 "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
     return _answer(chosen, intent_info, model)
 
@@ -195,7 +198,8 @@ def chat(data: S.Question, request: Request):
             pref = next(iter(entries(db, user["id"], ["consent_prefs"])), None)
             if not pref or not pref.get("allow_ai_analysis", False):
                 return JSONResponse({"detail": "Enable AI analysis over saved records in your privacy settings."}, 403)
-        pilot = gemini_provider.allowed_for(user)
+        pilot = (not data.use_records and data.gemini_consent == GEMINI_CONSENT
+                 and gemini_provider.allowed_for(user))
         result = restricted or advice(db, user["id"], data.question, data.use_records, deferred if pilot else None)
         permitted = (bool(deferred) and pilot
                      and attempt(db, f"gemini:user:{user['id']}", 5, 3600)

@@ -37,6 +37,11 @@ ALIASES = {
     "haemoglobin": "hemoglobin", "anaemia": "anemia",
     "hdl": "hdl cholesterol", "ldl": "ldl cholesterol", "triglycerides": "triglyceride cholesterol",
 }
+# Exact everyday meal queries map to general diet education, not a personal prescription.
+MEAL_QUESTION = re.compile(
+    r"^(?:(?:what (?:should|can|could) i eat|what to eat)(?: (?:for (?:breakfast|lunch|dinner)|today|now))?"
+    r"|(?:mujhe )?kya (?:khaun|khaoon|khau|khana chahiye))[?.!]*$"
+)
 PHRASES = [
     (re.compile(r"\b(?:blood sugar|sugar level|sugar test)\b"), "glucose"),
     (re.compile(r"\b(?:rakt chaap|raktchaap)\b"), "blood pressure"),
@@ -50,6 +55,8 @@ def normalized(text):
 
 def terms(text):
     text = normalized(text)
+    if MEAL_QUESTION.fullmatch(text):
+        text = "balanced diet"
     for pattern, replacement in PHRASES:
         text = pattern.sub(replacement, text)
     return [term for word in re.findall(r"[a-z0-9]{2,}", text)
