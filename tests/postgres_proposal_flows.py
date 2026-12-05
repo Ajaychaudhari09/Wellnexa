@@ -78,13 +78,15 @@ def lab_scan(patient, today):
     return doc_id, lab
 
 
-def proposal_flows(app):
+def proposal_flows(app, verify=None, packaged_food=False):
     with (
         TestClient(app, headers=HEADERS) as patient,
         TestClient(app, headers=HEADERS) as doctor,
         TestClient(app, headers=HEADERS) as admin,
     ):
         patient_account = create_account(patient, "Patient")
+        if verify:
+            verify(patient, patient_account)
         profile = result(patient.put("/api/health/profile", json={
             "timezone": "UTC", "birth": "1990-01-01", "sex": "female", "height": 165,
             "weight": 60, "calories": 1800, "goals": {"steps": 5000}
@@ -99,6 +101,9 @@ def proposal_flows(app):
         print("Proposal: real Tesseract OCR → edit → confirm → repeat safely → timeline")
 
         doc_account = create_account(doctor, "Doctor", "doctor")
+        result(doctor.get("/api/appointments"), 403)
+        if verify:
+            verify(doctor, doc_account)
         result(doctor.get("/api/appointments"), 403)
         secret = result(doctor.post("/api/auth/totp/setup"))["secret"]
         result(doctor.post("/api/auth/totp/confirm", json={"code": pyotp.TOTP(secret).now()}))
@@ -147,6 +152,15 @@ def proposal_flows(app):
         food = {"food": "Banana", "grams": 100, "meal": "Breakfast", "day": today}
         result(patient.post("/api/health/foods/batch", json={"items": [food]}), 201)
         assert result(patient.get("/api/health/workspace"))["nutrition"]["kcal"] == 89
+        if packaged_food:
+            barcode = result(patient.post("/api/health/foods/barcode", json={"barcode": "3017620422003"}))
+            assert result(patient.get("/api/health/workspace"))["nutrition"]["kcal"] == 89
+            assert barcode["nutrients"]["sugars"] is None
+            result(patient.post("/api/health/foods/barcode/log", json={"preview_token": barcode["preview_token"],
+                   "day": today, "meal": "Lunch", "unit": "g", "amount": 40}), 201)
+            dashboard = result(patient.get("/api/health/workspace"))
+            assert dashboard["nutrition"]["kcal"] == 169
+            assert any(r.get("barcode") == barcode["barcode"] for r in dashboard["rows"])
         assert abs(result(patient.get("/api/health/meal-plan"))["total"] - 1800) < 180
         result(patient.post("/api/health/metrics", json={"value": 5300, "metric": "steps", "day": today}), 201)
         device = "pg-synthetic-fitness-01"

@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ClipboardList, Download, HeartPulse, LockKeyhole, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
+import { ArrowLeft, ClipboardList, Download, HeartPulse, LockKeyhole, MailCheck, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Alert, api, Brand, Card, DialogForm, downloadAccountExport, Field, Form, list, Modal, number, PageHead, Row, State, title, useLoad } from './ui';
 
 function trimInput(event: React.FormEvent<HTMLInputElement>) {
@@ -83,6 +83,47 @@ export function EmailVerification({ email, verified, onVerified }: {
   </Card>;
 }
 
+export function VerifyEmailGate({ email, requested, mailToken, onVerified, onSignOut }: {
+  email: string; requested: boolean; mailToken: string; onVerified: (account: any) => void;
+  onSignOut: () => Promise<void>;
+}) {
+  const [status, setStatus] = useState({ text: '', error: false });
+  const [pending, setPending] = useState(false);
+  async function resend() {
+    setPending(true);
+    setStatus({ text: '', error: false });
+    try {
+      const result = await api('/auth/verify-email/request', 'POST');
+      if (result.already_verified) {
+        onVerified(await api('/auth/me'));
+      } else {
+        setStatus({ text: 'New email requested. Use the latest email and check Spam if it doesn’t appear.', error: false });
+      }
+    } catch (err) {
+      setStatus({ text: (err as Error).message, error: true });
+    } finally { setPending(false); }
+  }
+  return <main className="enrollment">
+    <Brand/>
+    <Card title="Verify your email" note="Verify your address to use WellNexa’s health features.">
+      <Row Icon={MailCheck} title={email} note={requested ? 'We requested a verification email for this address.' : 'Use the link or token in your WellNexa email.'}/>
+      <p className="muted">Look for “Verify your WellNexa email” in your inbox or Spam. The token expires after 30 minutes.</p>
+      {status.text && <Alert danger={status.error}>{status.text}</Alert>}
+      <Form key={mailToken} label="Verify email" onSave={async (v: any) => {
+        await api('/auth/verify-email/confirm', 'POST', { token: v.token.trim() });
+        onVerified(await api('/auth/me'));
+      }}>
+        <Field label="Verification token" name="token" defaultValue={mailToken} required
+          minLength={40} maxLength={100} autoComplete="off" autoCapitalize="none" autoCorrect="off"
+          spellCheck={false} onInput={trimInput} hint="Paste the token from the most recent email."/>
+      </Form>
+      <p className="top-gap"><button type="button" className="text-button" disabled={pending} onClick={resend}>
+        {pending ? 'Requesting…' : 'Resend verification email'}</button></p>
+      <button type="button" className="text-button top-gap" onClick={onSignOut}>Sign out</button>
+    </Card>
+  </main>;
+}
+
 export function Auth({ setUser, demo, source, mode: initial }: any) {
   const [mode, setMode] = useState(initial || 'login');
   const [role, setRole] = useState('patient');
@@ -95,7 +136,7 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
   const view = token ? 'reset' : mode;
   const specs: any = {
     login: ['Welcome back', 'Sign in to your WellNexa workspace.', 'Sign in'],
-    register: ['Create your account', 'Choose the workspace that fits your role.', 'Create account'],
+    register: ['Create your account', 'Choose your role. You may need to verify your email before using health features.', 'Create account'],
     forgot: ['Reset your password', 'Enter your email to receive a 6-digit verification code.', 'Send OTP'],
     verify_otp: ['Verify code', 'Enter the 6-digit code sent to your email.', 'Verify code'],
     reset: ['Choose a new password', 'Use a new password of at least 10 characters.', 'Reset password'],

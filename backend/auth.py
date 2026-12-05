@@ -119,10 +119,22 @@ def identity(request: Request, db=Depends(transaction, scope="function")):
     return authenticate(request, db)
 
 
-def authorization(*roles, verified=False):
+def email_verification_required():
+    return PRODUCTION or (os.getenv("WELLNEXA_DEMO") != "1"
+                          and os.getenv("WELLNEXA_REQUIRE_VERIFIED_EMAIL") == "1")
+
+
+def require_verified_email(user):
+    if email_verification_required() and user["role"] in ("patient", "doctor") and not public(user)["email_verified"]:
+        raise HTTPException(403, "Verify your email before using WellNexa health features.")
+
+
+def authorization(*roles, verified=False, require_email=True):
     def authorized(user=Depends(identity)):
         if user["role"] not in roles or public(user)["needs_mfa"] or (verified and not user["verified"]):
             raise HTTPException(403, "This account cannot perform that action.")
+        if require_email:
+            require_verified_email(user)
         return user
     return authorized
 
@@ -174,7 +186,7 @@ def consume_code(db, user, code, purpose="totp"):
 
 
 @router.post("/register", status_code=201)
-def register(data: S.Register, request: Request, response: Response):
+def register(data: S.Register, request: Request, response: Response, background_tasks: BackgroundTasks):
     rate(request, "register", 15, 3600)
     validate_password(data.password)
     if data.role == "doctor" and not data.registration:
@@ -185,7 +197,17 @@ def register(data: S.Register, request: Request, response: Response):
         ident = create_user(db, **data.model_dump())
         audit(db, ident, "created", "account")
         access = fresh(db, response, ident)
-        return {**public(db.execute("SELECT * FROM users WHERE id=?", (ident,)).fetchone()), "access_token": access, "token_type": "bearer"}
+        queued = False
+        if email_verification_required():
+            try:
+                origin = frontend_origin()
+            except HTTPException:
+                # Keep the account usable for sign-in and retry when mail is repaired.
+                pass
+            else:
+                queued = queue_email_verification(db, background_tasks, ident, data.email, data.role, origin)
+        user = public(db.execute("SELECT * FROM users WHERE id=?", (ident,)).fetchone())
+        return {**user, "access_token": access, "token_type": "bearer", "verification_email_requested": queued}
 
 
 @router.post("/login")
@@ -334,19 +356,26 @@ def reset(data: S.Reset, request: Request):
     return {"ok": True}
 
 
+def queue_email_verification(db, background_tasks, ident, email, role, origin):
+    if email_verification_required() and not attempt(db, f"verify_email_spacing:{ident}", 1, 60):
+        return False
+    if not attempt(db, f"verify_email:{ident}", 3, 3600):
+        return False
+    token = secrets.token_urlsafe(32)
+    db.execute("DELETE FROM email_verifications WHERE user_id=?", (ident,))
+    db.execute("INSERT INTO email_verifications VALUES(?,?,?)", (digest(token), ident, now() + 1800))
+    audit(db, ident, "email_verification_requested", "account")
+    background_tasks.add_task(email_service.send_account_mail, email, "verify_email", token, origin, role)
+    return True
+
+
 @router.post("/verify-email/request")
 def request_email_verification(background_tasks: BackgroundTasks,
                                db=Depends(transaction, scope="function"), user=Depends(identity)):
     if user["email_verified"]:
         return {"ok": True, "already_verified": True}
-    origin = frontend_origin()
-    token = secrets.token_urlsafe(32)
-    if not attempt(db, f"verify_email:{user['id']}", 3, 3600):
-        return JSONResponse({"detail": "Too many verification requests. Try again later."}, 429)
-    db.execute("DELETE FROM email_verifications WHERE user_id=?", (user["id"],))
-    db.execute("INSERT INTO email_verifications VALUES(?,?,?)", (digest(token), user["id"], now() + 1800))
-    audit(db, user["id"], "email_verification_requested", "account")
-    background_tasks.add_task(email_service.send_account_mail, user["email"], "verify_email", token, origin, user["role"])
+    if not queue_email_verification(db, background_tasks, user["id"], user["email"], user["role"], frontend_origin()):
+        return JSONResponse({"detail": "Please wait before requesting another email. Check your inbox or spam first."}, 429)
     return {"ok": True}
 
 

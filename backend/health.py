@@ -412,9 +412,7 @@ def foods(user=Depends(patient)):
 def preview_barcode(data: S.FoodBarcodeLookup, request: Request):
     # Release both DB scopes before contacting the upstream service.
     with connect(write=False) as db:
-        user = authenticate(request, db)
-    if user["role"] != "patient":
-        raise HTTPException(403, "This account cannot perform that action.")
+        user = patient(user=authenticate(request, db))
     barcode = food_barcode.gtin(data.barcode)
     with connect() as db:
         if not attempt(db, digest("food-barcode:" + user["id"]), 15, 60):

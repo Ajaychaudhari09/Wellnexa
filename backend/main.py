@@ -216,6 +216,8 @@ def readiness():
 def status():
     git_revision = os.getenv("RENDER_GIT_COMMIT", "").lower()
     result = {"ok": True, "demo": DEMO, "source": bool(DEMO_SOURCE and Path(DEMO_SOURCE).is_file())}
+    if auth.email_verification_required():
+        result["email_verification_required"] = True
     if len(git_revision) == 40 and all(c in "0123456789abcdef" for c in git_revision):
         result["revision"] = git_revision
     return result
@@ -304,7 +306,7 @@ def update_consent(data: ConsentPreferences, user=Depends(care.patient), db=Depe
 
 @app.get("/api/account/sessions")
 def account_sessions(db=Depends(auth.transaction, scope="function"),
-                     user=Depends(auth.authorization("patient", "doctor"))):
+                     user=Depends(auth.authorization("patient", "doctor", require_email=False))):
     count = db.execute(
         "SELECT count(*) FROM sessions WHERE user_id=? AND id<>? AND revoked=0 AND expires>?",
         (user["id"], user["session"], now()),
@@ -314,7 +316,7 @@ def account_sessions(db=Depends(auth.transaction, scope="function"),
 
 @app.post("/api/account/sessions/revoke-others")
 def revoke_other_sessions(db=Depends(auth.transaction, scope="function"),
-                          user=Depends(auth.authorization("patient", "doctor"))):
+                          user=Depends(auth.authorization("patient", "doctor", require_email=False))):
     revoked = db.execute(
         "UPDATE sessions SET revoked=1 WHERE user_id=? AND id<>? AND revoked=0 AND expires>?",
         (user["id"], user["session"], now()),
@@ -347,7 +349,9 @@ def export(format: str, user=Depends(care.patient), db=Depends(auth.transaction,
 
 
 @app.delete("/api/account")
-def delete_account(data: S.DeleteAccount, response: Response, user=Depends(care.patient), db=Depends(auth.transaction, scope="function")):
+def delete_account(data: S.DeleteAccount, response: Response,
+                   user=Depends(auth.authorization("patient", require_email=False)),
+                   db=Depends(auth.transaction, scope="function")):
     ident = user["id"]
     if DEMO and user["email"] == "patient@wellnexa.example":
         raise HTTPException(409, "Create your own account to test account deletion.")
