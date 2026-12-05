@@ -3,14 +3,14 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
-from . import nlp, schemas as S, storage
-from .auth import transaction
+from . import food_barcode, nlp, schemas as S, storage
+from .auth import attempt, authenticate, digest, transaction
 from .care import appointments, patient, timestamp
 from .fitness_sync import HISTORY_KIND, fingerprint, history_id, remember_key
 from .fitness_trends import daily_fitness_rows, trend_summary
-from .store import ROOT, audit, entries, now, put, uid, unpack
+from .store import ROOT, audit, connect, entries, now, put, uid, unpack
 
 router = APIRouter(prefix="/api", tags=["Patient health"])
 HEALTH = ("profile", "lab", "medicine", "dose", "vital", "fitness", "food", "mood", "journal", "prescription", "condition", "note", "reminder", "document", "chat")
@@ -406,6 +406,35 @@ def record_dose(ident: str, data: S.Dose, db=Depends(transaction, scope="functio
 @router.get("/health/foods")
 def foods(user=Depends(patient)):
     return list(FOODS.values())
+
+
+@router.post("/health/foods/barcode")
+def preview_barcode(data: S.FoodBarcodeLookup, request: Request):
+    # Release both DB scopes before contacting the upstream service.
+    with connect(write=False) as db:
+        user = authenticate(request, db)
+    if user["role"] != "patient":
+        raise HTTPException(403, "This account cannot perform that action.")
+    barcode = food_barcode.gtin(data.barcode)
+    with connect() as db:
+        if not attempt(db, digest("food-barcode:" + user["id"]), 15, 60):
+            raise HTTPException(429, "Too many barcode lookups. Wait a minute and try again.")
+    product = food_barcode.lookup(barcode)
+    return {**product, "preview_token": food_barcode.issue_preview(product, user["id"])}
+
+
+@router.post("/health/foods/barcode/log", status_code=201)
+def log_barcode(data: S.FoodBarcodeEntry, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    if data.day > local_day(get_profile(db, user["id"])):
+        raise HTTPException(422, "Choose today or an earlier date.")
+    entry = food_barcode.verify_preview(data.preview_token, user["id"])
+    nutrients = {key: round(value * data.amount / 100, 2) if value is not None else None
+                 for key, value in entry["nutrients"].items()}
+    return save(db, user, "food", {
+        "food": entry["food"], "barcode": entry["barcode"], "source": food_barcode.SOURCE,
+        "amount": data.amount, "unit": data.unit, "meal": data.meal, "day": data.day.isoformat(),
+        "nutrients": nutrients,
+    })
 
 
 def food_entry(data: S.Food, today):

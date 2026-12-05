@@ -172,6 +172,18 @@ class Food(Input):
     day: date
 
 
+class FoodBarcodeLookup(Input):
+    barcode: Annotated[str, StringConstraints(strip_whitespace=True, min_length=8, max_length=14)]
+
+
+class FoodBarcodeEntry(Input):
+    preview_token: Annotated[str, StringConstraints(min_length=32, max_length=3000)]
+    amount: float = Field(ge=0.1, le=5000, allow_inf_nan=False)
+    unit: Literal["g", "ml"]
+    meal: Literal["Breakfast", "Lunch", "Dinner", "Snack"]
+    day: date
+
+
 class FoodBatch(Input):
     items: list[Food] = Field(min_length=1, max_length=20)
 

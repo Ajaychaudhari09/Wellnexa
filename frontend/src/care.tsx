@@ -151,7 +151,7 @@ function sharedSummary(item: any) {
     case 'lab': return item.value + ' ' + item.unit + ' · ' + day(item.day) + (item.low !== null ? ' · Printed range ' + item.low + '–' + item.high : '');
     case 'medicine': return item.dose + ' · ' + item.frequency + ' · ' + day(item.start) + ' to ' + day(item.end);
     case 'nutrition':
-    case 'food': return item.grams + ' g · ' + item.meal + ' · ' + day(item.day);
+    case 'food': return (item.barcode ? item.amount + ' ' + item.unit : item.grams + ' g') + ' · ' + item.meal + ' · ' + day(item.day);
     default: return item.value + ' · ' + day(item.day);
   }
 }

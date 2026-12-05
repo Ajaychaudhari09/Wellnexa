@@ -439,6 +439,7 @@ function DocumentReview({ doc, today, close, change }: any) {
         const saved = added[i] || (candidate.status === 'confirmed' ? {outcome: 'confirmed', linked_record_id: candidate.linked_record_id} : null);
         return <details key={candidate.candidate_id || i} open={i === 0 || undefined}>
           <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : 'Enter details manually'}{saved ? ' · Saved' : ''}</summary>
+          {candidate.source_page > 0 && <p className="muted">Extracted from page {candidate.source_page}. Compare with the original document before confirming.</p>}
           {saved ? <p className="muted">Confirmed ({saved.outcome}){saved.linked_record_id ? ' · Record ' + saved.linked_record_id : ''}.</p> : <Form onSave={async (v: any) => {
             const payload = isLab
               ? {candidate_id: candidate.candidate_id || null, lab: labInput(v)}

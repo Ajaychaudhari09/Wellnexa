@@ -224,6 +224,12 @@ def confirm_document(ident: str, data: ConfirmRequest, db=Depends(transaction, s
             raise HTTPException(409, "Idempotency key reused with a different payload.")
         return idemp[data.idempotency_key]["response"]
 
+    expected_kind = {"report": "lab", "prescription": "prescription"}.get(doc.get("type"))
+    if not expected_kind or any(
+        ("lab" if item.lab is not None else "prescription") != expected_kind for item in data.items
+    ):
+        raise HTTPException(422, "Confirm the same kind of record as the uploaded document.")
+
     today = local_day(get_profile(db, user["id"]))
     candidates = doc.get("candidates") or []
     cand_map = {c.get("candidate_id"): c for c in candidates if c.get("candidate_id")}
@@ -237,6 +243,8 @@ def confirm_document(ident: str, data: ConfirmRequest, db=Depends(transaction, s
             cand = cand_map.get(item.candidate_id)
             if not cand:
                 raise HTTPException(404, "Candidate unavailable.")
+            if cand.get("kind", expected_kind) != expected_kind:
+                raise HTTPException(409, "Candidate category does not match this document.")
             if cand.get("status") == "confirmed":
                 results.append({
                     "candidate_id": item.candidate_id,
@@ -325,6 +333,9 @@ def run_one():
             return False
         db.execute("UPDATE documents SET state='running',lease=? WHERE id=?", (lease, row["id"]))
         item = unpack(row)
+        if item.get("status") != "running":
+            item["status"] = "running"
+            put(db, row["owner"], "document", payload(item), row["id"])
     try:
         raw = original_document_bytes(row, row["owner"])
     except HTTPException as exc:

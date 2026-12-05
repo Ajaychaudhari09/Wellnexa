@@ -315,3 +315,62 @@ def test_verified_signup_can_ocr_a_scanned_report_and_save_only_after_confirmati
     assert client.post(f"{path}/confirm", json=payload).status_code == 200
     rows = client.get("/api/health/workspace").json()["rows"]
     assert len([row for row in rows if row["kind"] == "lab"]) == 1
+
+
+@pytest.mark.parametrize("category, text, expected_kind", [
+    ("report", "Hemoglobin 13.2 g/dL (12.0-15.0)", "lab"),
+    ("prescription", "Synthetic Product 10 mg once daily for 5 days", "prescription"),
+])
+def test_document_confirmation_requires_matching_category(category, text, expected_kind):
+    client, _ = register_patient()
+    upload = client.post("/api/health/documents", data={"category": category},
+                         files={"file": ("synthetic.pdf", make_pdf(text), "application/pdf")})
+    assert upload.status_code == 202, upload.text
+    assert files.run_one()
+    path = f"/api/health/documents/{upload.json()['id']}"
+    document = client.get(path).json()
+    candidate, = document["candidates"]
+    today = client.get("/api/health/workspace").json()["today"]
+    lab = {"lab": {"name": "Hemoglobin", "value": 13.2, "unit": "g/dL", "day": today}}
+    prescription = {"prescription": {"medicines": [
+        {"name": "Synthetic Product", "dose": "10 mg", "frequency": "once daily", "duration": "5 days"},
+    ]}}
+    correct, wrong = (lab, prescription) if expected_kind == "lab" else (prescription, lab)
+    valid = {**correct, "candidate_id": candidate["candidate_id"]}
+
+    # Reject a wrong manual entry and a wrong candidate entry together with an
+    # otherwise valid entry, without partially saving the batch.
+    for overlap in ({**wrong}, {**wrong, "candidate_id": candidate["candidate_id"]}):
+        response = client.post(path + "/confirm", json={
+            "idempotency_key": "mismatched-document-category", "items": [valid, overlap],
+        })
+        assert response.status_code == 422
+        assert "same kind" in response.json()["detail"]
+    assert client.get(path).json()["status"] == "needs_review"
+    count = [r for r in client.get("/api/health/workspace").json()["rows"] if r["kind"] in ("lab", "prescription")]
+    assert not count
+
+    response = client.post(path + "/confirm", json={"idempotency_key": "matching-document-category", "items": [valid]})
+    assert response.status_code == 200, response.text
+    record_id = response.json()["items"][0]["linked_record_id"]
+    records = [r for r in client.get("/api/health/workspace").json()["rows"] if r["id"] == record_id]
+    assert len(records) == 1 and records[0]["kind"] == expected_kind
+
+
+def test_processing_document_exposes_running_stage(monkeypatch):
+    client, _ = register_patient()
+    upload = client.post("/api/health/documents", data={"category": "report"},
+                         files={"file": ("synthetic.pdf", make_pdf("Hemoglobin 13.2 g/dL"), "application/pdf")})
+    assert upload.status_code == 202, upload.text
+    path = f"/api/health/documents/{upload.json()['id']}"
+    assert client.get(path).json()["status"] == "queued"
+    extract = files.worker
+
+    def check_stage(raw, media, category, action):
+        assert action == "extract"
+        assert client.get(path).json()["status"] == "running"
+        return extract(raw, media, category, action)
+
+    monkeypatch.setattr(files, "worker", check_stage)
+    assert files.run_one()
+    assert client.get(path).json()["status"] == "needs_review"
