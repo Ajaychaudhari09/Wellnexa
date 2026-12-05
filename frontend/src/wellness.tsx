@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Apple, BookOpen, Check, Droplets, Footprints, Gauge, Heart, Leaf, Moon, Scale, ScanBarcode, ShoppingBasket, Wind } from 'lucide-react';
 import { Add, Alert, api, Card, Chart, Confirm, count, day, DialogForm, Empty, Emergency, Field, list, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad } from './ui';
 import { labels, metricValue, series } from './patient';
-import { FoodBarcode } from './food-barcode';
+import { FoodBarcode, LoggedFoodNutrients } from './food-barcode';
 import { foodTotals, nutrientFields, servingEstimate } from './nutrition.mjs';
 
 function nutrientSummary(nutrients: any) {
@@ -185,9 +185,9 @@ export function Nutrition({ info, change, version }: any) {
     <Card title="Food log">
       {all.length ? foodMeals.map(meal => {
         const rows = all.filter((item: any) => item.meal === meal);
-        return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <Row key={item.id} Icon={Apple} title={item.food} note={(item.barcode ? item.amount + ' ' + item.unit + ' · Packaged food' : item.grams + ' g') + ' · ' + nutrientSummary(item.nutrients)}>
+        return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <div key={item.id}><Row Icon={Apple} title={item.food} note={(item.barcode ? item.amount + ' ' + item.unit + ' · Packaged food' : item.grams + ' g') + ' · ' + nutrientSummary(item.nutrients)}>
           <button className="button secondary small" onClick={() => {setSelected(item);setModal('delete');}}>Delete</button>
-        </Row>)}</div> : null;
+        </Row>{item.barcode && <LoggedFoodNutrients barcode={item.barcode} nutrients={item.nutrients}/>}</div>)}</div> : null;
       }) : <Empty Icon={Apple} action={<button className="button secondary" onClick={() => openFood()}>Log food</button>}>No foods were logged for this date.</Empty>}
     </Card>
   </div>}

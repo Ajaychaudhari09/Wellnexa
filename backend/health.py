@@ -426,13 +426,22 @@ def log_barcode(data: S.FoodBarcodeEntry, db=Depends(transaction, scope="functio
     if data.day > local_day(get_profile(db, user["id"])):
         raise HTTPException(422, "Choose today or an earlier date.")
     entry = food_barcode.verify_preview(data.preview_token, user["id"])
-    nutrients = {key: round(value * data.amount / 100, 2) if value is not None else None
-                 for key, value in entry["nutrients"].items()}
-    return save(db, user, "food", {
+    payload = {
         "food": entry["food"], "barcode": entry["barcode"], "source": food_barcode.SOURCE,
         "amount": data.amount, "unit": data.unit, "meal": data.meal, "day": data.day.isoformat(),
-        "nutrients": nutrients,
-    })
+        "nutrients": food_barcode.portion_nutrients(entry["nutrients"], data.amount),
+    }
+    ident = digest("food-barcode-entry:" + data.preview_token)[:32]
+    existing = db.execute("SELECT * FROM entries WHERE id=? AND owner=? AND kind='food'",
+                          (ident, user["id"])).fetchone()
+    if existing:
+        prev = unpack(existing)
+        if any(prev.get(key) != payload[key] for key in ("amount", "unit", "meal", "day")):
+            raise HTTPException(409, "This scan was already logged. Scan again to log a different portion.")
+        return {"id": ident}
+    put(db, user["id"], "food", payload, ident)
+    audit(db, user["id"], "created", "food")
+    return {"id": ident}
 
 
 def food_entry(data: S.Food, today):

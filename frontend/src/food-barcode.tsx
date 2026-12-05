@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, api, count, Field, Form, Modal } from './ui';
+import { Alert, api, Field, Form, Modal } from './ui';
 
 const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 const facts = [
@@ -8,6 +8,33 @@ const facts = [
   ['fat', 'Fat', 'g'], ['fiber', 'Fiber', 'g'], ['sugars', 'Sugars', 'g'],
   ['saturated_fat', 'Saturated fat', 'g'], ['salt', 'Salt', 'g'], ['sodium', 'Sodium', 'mg'],
 ] as const;
+const labelNumber = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 2 });
+function labelValue(values: Record<string, number | null> | undefined, key: string, unit: string, scale = 1) {
+  const value = values?.[key];
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 'Not listed';
+  const scaled = value * scale * (key === 'sodium' ? 1000 : 1);
+  return scaled > 0 && scaled < .01 ? '<0.01 ' + unit : labelNumber.format(scaled) + ' ' + unit;
+}
+
+function FoodNutrients({ values, portion }: { values: Record<string, number | null>; portion?: number }) {
+  return <dl className="form-grid">
+    {facts.map(([key, label, unit]) => <React.Fragment key={key}>
+      <dt>{label}</dt><dd style={{ margin: 0 }}>{labelValue(values, key, unit, portion)}</dd>
+    </React.Fragment>)}
+  </dl>;
+}
+
+export function LoggedFoodNutrients({ barcode, nutrients }: {
+  barcode: string; nutrients: Record<string, number | null>;
+}) {
+  return <details className="subsection">
+    <summary>Nutrients for this portion</summary>
+    <FoodNutrients values={nutrients}/>
+    {/^[0-9]{8,14}$/.test(barcode) &&
+      <small><a href={'https://world.openfoodfacts.org/product/' + barcode} target="_blank" rel="noreferrer">Source: Open Food Facts</a></small>}
+  </details>;
+}
+
 type Product = {
   food: string; barcode: string; brand: string; serving: string; nutrients: Record<string, number | null>;
   ingredients: string; allergens: string; source_url: string; preview_token: string | null;
@@ -91,10 +118,6 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
 
   const amountNumber = Number(amount);
   const canScale = Boolean(unit) && Number.isFinite(amountNumber) && amountNumber >= .1 && amountNumber <= 5000;
-  const shown = (key: string, suffix: string, scale = 1) => {
-    const value = product?.nutrients[key];
-    return typeof value === 'number' ? count(Math.round(value * scale * (key === 'sodium' ? 1000 : 1) * 100) / 100) + ' ' + suffix : 'Not listed';
-  };
   return <Modal title="Scan packaged food" close={() => { if (!savingRef.current) close(); }}>
     <p>Take a clear photo of the barcode or type the digits printed below it. The photo stays on your device.</p>
     <form className="form" onSubmit={e => { e.preventDefault(); if (!pending && code.trim()) void start(); }}>
@@ -113,9 +136,9 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
       <p className="muted">{[product.brand, product.barcode, product.serving && 'Listed serving: ' + product.serving].filter(Boolean).join(' · ')}</p>
       <p><a href={product.source_url} target="_blank" rel="noreferrer">Source: Open Food Facts</a>. Compare this with your package. Catalog data can be incomplete; missing allergen information does not mean allergen-free.</p>
       <p><strong>Ingredients:</strong> {product.ingredients || 'Not listed'}<br/><strong>Allergens:</strong> {product.allergens || 'Not listed'}</p>
-      <div className="form-grid"><strong>Nutrient</strong><strong>Per 100 g or 100 mL*</strong>
-        {facts.map(([key, label, suffix]) => <React.Fragment key={key}><span>{label}</span><span>{shown(key, suffix)}</span></React.Fragment>)}
-      </div>
+      <details open><summary>Per 100 {unit === 'ml' ? 'mL' : unit === 'g' ? 'g' : 'g or 100 mL'}*</summary>
+        <FoodNutrients values={product.nutrients}/>
+      </details>
       <p className="muted">*Use the same unit as the nutrition panel on your package. Do not substitute milliliters for grams.</p>
       {product.preview_token ? <Form label="Confirm & log packaged food" onSave={async (data: Record<string,string>) => {
         if (!canScale) throw new Error('Check the package unit and enter an amount from 0.1 to 5000.');
@@ -135,7 +158,9 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
           <Field label="Meal" name="meal" options={meals} defaultValue="Lunch"/>
           <Field label="Date" name="day" type="date" defaultValue={day} max={today} required/>
         </div>
-        {canScale && <p>{facts.slice(0, 4).map(([key, label, suffix]) => label + ': ' + shown(key, suffix, amountNumber / 100)).join(' · ')}</p>}
+        {canScale && <details open><summary>Your portion: {amountNumber} {unit === 'ml' ? 'mL' : 'g'}</summary>
+          <FoodNutrients values={product.nutrients} portion={amountNumber / 100}/>
+        </details>}
       </Form> : <Alert>This match is missing one or more core nutrition values. It can’t be logged from this result.</Alert>}
     </div>}
     <button type="button" className="text-button" disabled={saving} onClick={manual}>Use the regular food log instead</button>

@@ -3,12 +3,13 @@ import hmac
 import json
 import math
 import re
+from decimal import Decimal, ROUND_HALF_UP
 
 import httpx
 import jwt
 from fastapi import HTTPException
 
-from .store import SIGNING_KEY, now
+from .store import SIGNING_KEY, now, uid
 
 SOURCE = 'Open Food Facts'
 _BASE = 'https://world.openfoodfacts.org/api/v2/product/'
@@ -111,7 +112,8 @@ def issue_preview(product, owner):
     if any(product['nutrients'][key] is None for key in CORE):
         return None
     entry = {key: product[key] for key in ('food', 'barcode', 'nutrients')}
-    return jwt.encode({'sub': owner, 'aud': _AUDIENCE, 'exp': now() + 900, 'entry': entry}, _key(), algorithm='HS256')
+    return jwt.encode({'sub': owner, 'aud': _AUDIENCE, 'exp': now() + 900, 'jti': uid(), 'entry': entry},
+                      _key(), algorithm='HS256')
 
 
 def verify_preview(token, owner):
@@ -121,3 +123,15 @@ def verify_preview(token, owner):
     except jwt.InvalidTokenError:
         raise HTTPException(422, 'This barcode preview expired or is invalid. Look it up again.') from None
     return claims['entry']
+
+
+def portion_nutrients(reference, amount):
+    factor = Decimal(str(amount)) / 100
+    # Sodium arrives in grams from the provider. Keep hundredths of a milligram,
+    # rather than rounding grams so early that a small amount turns into zero.
+    return {
+        key: float((Decimal(str(value)) * factor).quantize(
+            Decimal("0.00001" if key == "sodium" else "0.01"), rounding=ROUND_HALF_UP,
+        )) if value is not None else None
+        for key, value in reference.items()
+    }

@@ -42,7 +42,7 @@ def patient():
 
 
 def test_public_catalog_result_does_not_write_until_confirmed(patient, monkeypatch):
-    values = {**MACROS, "fiber_100g": 3, "sodium_100g": .1, "salt_100g": .25}
+    values = {**MACROS, "fiber_100g": 3, "sodium_100g": .001, "salt_100g": .25}
     monkeypatch.setattr(food_barcode, "_read_product", lambda _: product(values))
     day = patient.get("/api/health/workspace").json()["today"]
     response = patient.post("/api/health/foods/barcode", json={"barcode": CODE})
@@ -52,17 +52,23 @@ def test_public_catalog_result_does_not_write_until_confirmed(patient, monkeypat
     assert preview["serving"] == "40 g"
     assert preview["nutrients"]["sugars"] is None
     assert not any(row["kind"] == "food" for row in patient.get("/api/health/workspace").json()["rows"])
-    saved = patient.post("/api/health/foods/barcode/log", json={
-        "preview_token": preview["preview_token"], "day": day, "meal": "Lunch", "amount": 40, "unit": "g",
-    })
+    entry = {"preview_token": preview["preview_token"], "day": day, "meal": "Lunch", "amount": 40, "unit": "g"}
+    saved = patient.post("/api/health/foods/barcode/log", json=entry)
     assert saved.status_code == 201, saved.text
+    replay = patient.post("/api/health/foods/barcode/log", json=entry)
+    assert replay.status_code == 201 and replay.json() == saved.json()
+    assert patient.post("/api/health/foods/barcode/log", json={**entry, "amount": 20}).status_code == 409
+    second_scan = patient.post("/api/health/foods/barcode", json={"barcode": CODE}).json()
+    assert preview["preview_token"] != second_scan["preview_token"]
     snapshot = patient.get("/api/health/workspace").json()
     row = next(row for row in snapshot["rows"] if row["id"] == saved.json()["id"])
     assert row["source"] == "Open Food Facts"
     assert row["amount"] == 40 and row["unit"] == "g"
     assert row["nutrients"]["kcal"] == 80 and row["nutrients"]["protein"] == 2
     assert row["nutrients"]["fiber"] == 1.2 and row["nutrients"]["sugars"] is None
+    assert row["nutrients"]["sodium"] == .0004  # 0.4 mg, not zero
     assert snapshot["nutrition"]["kcal"] == 80
+    assert sum(row["kind"] == "food" for row in snapshot["rows"]) == 1
 
 
 def test_auth_checksum_missing_and_unavailable_are_distinct(patient, monkeypatch):
