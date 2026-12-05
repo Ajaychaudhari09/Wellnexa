@@ -17,7 +17,7 @@ from pydantic import Field, model_validator
 
 from . import schemas as S
 from . import storage
-from .auth import attempt, authenticate, transaction
+from .auth import require_verified_email, attempt, authenticate, transaction
 from .care import patient
 from .health import get_profile, local_day, owned, payload
 from .store import PRODUCTION, audit, connect, entries, now, open_bytes, put, seal_bytes, uid, unpack
@@ -82,6 +82,8 @@ def upload_user(request: Request):
         user = authenticate(request, db)
         if user["role"] != "patient":
             raise HTTPException(403, "Patient access is required.")
+        # This upload authorizes directly to avoid holding a DB transaction during OCR validation.
+        require_verified_email(user)
         if PRODUCTION and storage.postgres_only() and not user["email_verified"]:
             raise HTTPException(403, "Verify your email in Settings before uploading a report.")
         return user

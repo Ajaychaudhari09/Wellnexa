@@ -4,7 +4,7 @@ import { Activity, Bell, CalendarDays, ChevronDown, CircleHelp, ClipboardList, D
 import { AdminPortal, DoctorPortal, PatientCare } from './care';
 import { Dashboard, Medicines, Records } from './patient';
 import { Fitness, Nutrition, Preventive, Wellness } from './wellness';
-import { Auth, Mfa, PatientSettings } from './account';
+import { Auth, Mfa, PatientSettings, VerifyEmailGate } from './account';
 import { NexaLauncher } from './nexa-launcher';
 import { Feedback } from './feedback';
 import { Alert, api, Brand, Card, Toast } from './ui';
@@ -28,6 +28,9 @@ const entry = (role: string) => role === 'admin' ? 'verifications' : 'overview';
 export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 'register' } = {}) {
   const [user, setUser] = useState<any>(undefined);
   const [demo, setDemo] = useState(false);
+  const [emailRequired, setEmailRequired] = useState(false);
+  const [mailToken, setMailToken] = useState('');
+  const emailBlocked = Boolean(user && emailRequired && user.role !== 'admin' && !user.email_verified);
   const [serviceUnavailable, setServiceUnavailable] = useState(false);
   const [source, setSource] = useState(false);
   const [page, setPage] = useState('');
@@ -42,6 +45,15 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const change = useCallback(() => setVersion(n => n + 1), []);
   useEffect(() => {
     let active = true;
+    const captureMailToken = () => {
+      const prefix = '#verify-email=';
+      if (!location.hash.startsWith(prefix)) return;
+      const token = location.hash.slice(prefix.length);
+      if (/^[A-Za-z0-9_-]{43}$/.test(token)) setMailToken(token);
+      history.replaceState(null, '', location.pathname + location.search);
+    };
+    captureMailToken();
+    window.addEventListener('hashchange', captureMailToken);
     async function openWorkspace() {
       try {
         const result = await api('/status');
@@ -50,6 +62,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
           setServiceUnavailable(true);
           return;
         }
+        setEmailRequired(result?.email_verification_required === true);
         setDemo(!hosted && result.demo === true);
         setSource(!hosted && result.source === true);
       } catch {
@@ -64,7 +77,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         .catch(() => { if (active) setUser(null); });
     }
     openWorkspace();
-    return () => { active = false; };
+    return () => { active = false; window.removeEventListener('hashchange', captureMailToken); };
   }, []);
   useEffect(() => {
     if (!user) return;
@@ -82,7 +95,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   }, [user?.id, user?.role]);
 
   function signedOut() {
-    setInfo(null);setUser(null);setPage('');setMenu(false);setProfileMenu(false);
+    setInfo(null);setUser(null);setMailToken('');setPage('');setMenu(false);setProfileMenu(false);
     history.replaceState(null, '', location.pathname);
   }
   async function logout() {
@@ -90,7 +103,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     catch (e) {setNotice({text:(e as Error).message,error:true});}
   }
   useEffect(() => {
-    if (user?.role !== 'patient') return;
+    if (user?.role !== 'patient' || emailBlocked) return;
     let alive = true;
     async function load() {
       try {const result = await api('/health/workspace');if (alive) {setInfo(result);setError('');}}
@@ -99,7 +112,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     load();
     const interval = setInterval(() => { if (!document.hidden) load(); }, 30000);
     return () => {alive=false;clearInterval(interval);};
-  }, [user?.id, user?.role, version]);
+  }, [user?.id, user?.role, version, emailBlocked]);
 
   const go = (key: string, initial = '') => {
     setCareInitial(initial);setPage(key);setMenu(false);setProfileMenu(false);
@@ -122,6 +135,8 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   </Card></main>;
   if (user === undefined) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
   if (!user) return <Auth setUser={login} demo={demo} source={source} mode={initialAuthMode}/>;
+  if (emailBlocked) return <><VerifyEmailGate key={user.id} email={user.email} requested={user.verification_email_requested === true}
+    mailToken={mailToken} onVerified={account => { setMailToken(''); setUser(account); }} onSignOut={logout}/><Toast value={notice} clear={clearNotice}/></>;
   if (user.needs_mfa) return <main className="enrollment"><Brand/><Card title="Secure your account" note="An authenticator is required for clinician and administrator access.">
     <Mfa setUser={setUser}/><button className="text-button top-gap" onClick={logout}>Sign out</button></Card></main>;
   const role = user.role;
