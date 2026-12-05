@@ -124,3 +124,46 @@ def test_lookup_is_rate_limited_before_upstream_call(patient, monkeypatch):
         assert patient.post("/api/health/foods/barcode", json={"barcode": CODE}).status_code == 200
     assert patient.post("/api/health/foods/barcode", json={"barcode": CODE}).status_code == 429
     assert len(called) == 15
+
+
+def test_label_portions_preserve_mass_volume_and_piece_conversion(patient, monkeypatch):
+    from backend.portions import label_portions
+
+    assert label_portions("2 slices (30 g)") == {"basis": "g", "units": {"serving": 30, "slice": 15}}
+    assert label_portions("1 cup (250 mL)") == {"basis": "ml", "units": {"serving": 250, "cup": 250}}
+    assert label_portions("Serving size: 12,5 g") == {"basis": "g", "units": {"serving": 12.5}}
+    assert label_portions("a heaped bowl") is None
+    assert label_portions("per portion (30 g or 45 mL)") is None
+    fixture = product()
+    fixture["product"]["serving_size"] = "1 cup (250 mL)"
+    monkeypatch.setattr(food_barcode, "_read_product", lambda _: fixture)
+    preview = patient.post("/api/health/foods/barcode", json={"barcode": CODE}).json()
+    assert preview["portions"] == {"basis": "ml", "units": {"serving": 250, "cup": 250}}
+    day = patient.get("/api/health/workspace").json()["today"]
+    payload = {"preview_token": preview["preview_token"], "day": day, "meal": "Lunch", "amount": .5,
+               "unit": "ml", "portion_unit": "cup"}
+    path = "/api/health/foods/barcode/log"
+    assert patient.post(path, json={**payload, "unit": "g"}).status_code == 422
+    assert patient.post(path, json={**payload, "portion_unit": "slice"}).status_code == 422
+    res = patient.post(path, json=payload)
+    assert res.status_code == 201, res.text
+    row = next(row for row in patient.get("/api/health/workspace").json()["rows"] if row["id"] == res.json()["id"])
+    assert row["amount"] == 125 and row["unit"] == "ml"
+    assert row["entered_amount"] == .5 and row["entered_unit"] == "cup"
+    assert row["nutrients"]["kcal"] == 250
+
+
+def test_bundled_portions_use_food_specific_estimates_not_generic_unit_assumptions(patient):
+    catalog = patient.get("/api/health/foods").json()
+    assert next(x for x in catalog if x["name"] == "Banana")["portions"] == {"piece": 118}
+    day = patient.get("/api/health/workspace").json()["today"]
+    data = {"food": "Banana", "portion": {"amount": .5, "unit": "piece"}, "day": day, "meal": "Lunch"}
+    route = "/api/health/foods"
+    assert patient.post(route, json={**data, "grams": 100}).status_code == 422
+    assert patient.post(route, json={**data, "food": "Cooked brown rice"}).status_code == 422
+    assert patient.post(route, json={**data, "portion": {"amount": 1, "unit": "cup"}}).status_code == 422
+    res = patient.post(route, json=data)
+    assert res.status_code == 201, res.text
+    row = next(row for row in patient.get("/api/health/workspace").json()["rows"] if row["id"] == res.json()["id"])
+    assert row["grams"] == 59 and row["entered_amount"] == .5 and row["entered_unit"] == "piece"
+    assert row["nutrients"]["kcal"] == 52.51

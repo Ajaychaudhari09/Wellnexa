@@ -4,7 +4,7 @@ import { Activity, Apple, BookOpen, Check, Droplets, Footprints, Gauge, Heart, L
 import { Add, Alert, api, Card, Chart, Confirm, count, day, DialogForm, Empty, Emergency, Field, list, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad } from './ui';
 import { labels, metricValue, series } from './patient';
 import { FoodBarcode, LoggedFoodNutrients } from './food-barcode';
-import { foodTotals, nutrientFields, servingEstimate } from './nutrition.mjs';
+import { foodTotals, measuredAmount, nutrientFields, portionText, servingEstimate } from './nutrition.mjs';
 
 function nutrientSummary(nutrients: any) {
   return nutrientFields.map(([key, unit]) =>
@@ -39,12 +39,23 @@ export function Nutrition({ info, change, version }: any) {
   const [foodDraft, setFoodDraft] = useState<{ meal: string; day: string; repeat: boolean }>({ meal: 'Breakfast', day: info.today, repeat: false });
   const [foodName, setFoodName] = useState('');
   const [foodAmount, setFoodAmount] = useState('');
+  const [foodUnit, setFoodUnit] = useState('g');
   const catalog = new Map<string, any>((foods.data ?? []).map((item: any) => [item.name, item]));
   const estimates = (nlResult?.items ?? []).map((item: any, i: number) => servingEstimate(catalog.get(item.food), Number(portions[i])));
-  const manualEstimate = servingEstimate(catalog.get(foodName.trim()), Number(foodAmount));
+  const unitOptions = catalog.get(foodName.trim())?.portions ?? {};
+  const gramFactor = foodUnit === 'g' ? 1 : unitOptions[foodUnit];
+  const converted = measuredAmount(Number(foodAmount), gramFactor);
+  const manualEstimate = servingEstimate(catalog.get(foodName.trim()), converted ?? NaN);
+  function displayAmount(item: any) {
+    const amount = portionText(item.barcode ? item.amount : item.grams, item.barcode ? item.unit : 'g');
+    return item.entered_unit ? portionText(item.entered_amount, item.entered_unit) + ' (' + amount + ')' : amount;
+  }
   function openFood(item?: any) {
     setFoodName(item?.food ?? '');
-    setFoodAmount(item ? String(item.grams) : '');
+    const available = catalog.get(item?.food)?.portions ?? {};
+    const unit = item?.entered_unit && available[item.entered_unit] ? item.entered_unit : 'g';
+    setFoodUnit(unit);
+    setFoodAmount(item ? String(unit === 'g' ? item.grams : item.entered_amount) : '');
     setFoodDraft({ meal: foodMeals.includes(item?.meal) ? item.meal : 'Breakfast', day: item ? info.today : dayFilter, repeat: Boolean(item) });
     setModal('food');
   }
@@ -178,14 +189,14 @@ export function Nutrition({ info, change, version }: any) {
       <p className="muted">{info.indicators.estimated_calories ? 'Estimated adult needs: ' + count(info.indicators.estimated_calories) + ' kcal/day (Mifflin–St Jeor and activity level).' : 'Complete your adult profile to see an estimated target.'}</p>
     </Card>
     {recent.length > 0 && <Card title="Repeat a recent food" note="Start with an editable copy for today. Nothing is logged until you confirm.">
-      {recent.map(item => <Row key={item.id} Icon={Apple} title={item.food} note={item.grams + ' g · ' + item.meal + ' · ' + day(item.day)}>
+      {recent.map(item => <Row key={item.id} Icon={Apple} title={item.food} note={displayAmount(item) + ' · ' + item.meal + ' · ' + day(item.day)}>
         <button type="button" className="button secondary small" disabled={busy} aria-label={'Repeat ' + item.food + ' (' + item.meal + ')'} onClick={() => openFood(item)}>Repeat</button>
       </Row>)}
     </Card>}
     <Card title="Food log">
       {all.length ? foodMeals.map(meal => {
         const rows = all.filter((item: any) => item.meal === meal);
-        return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <div key={item.id}><Row Icon={Apple} title={item.food} note={(item.barcode ? item.amount + ' ' + item.unit + ' · Packaged food' : item.grams + ' g') + ' · ' + nutrientSummary(item.nutrients)}>
+        return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <div key={item.id}><Row Icon={Apple} title={item.food} note={displayAmount(item) + (item.barcode ? ' · Packaged food' : '') + ' · ' + nutrientSummary(item.nutrients)}>
           <button className="button secondary small" onClick={() => {setSelected(item);setModal('delete');}}>Delete</button>
         </Row>{item.barcode && <LoggedFoodNutrients barcode={item.barcode} nutrients={item.nutrients}/>}</div>)}</div> : null;
       }) : <Empty Icon={Apple} action={<button className="button secondary" onClick={() => openFood()}>Log food</button>}>No foods were logged for this date.</Empty>}
@@ -214,22 +225,26 @@ export function Nutrition({ info, change, version }: any) {
     onSave={async (v: any) => {
       if (savingFood.current) throw new Error('A food entry is already being saved.');
       const food = String(v.food).trim();
-      const grams = Number(v.grams);
-      if (!servingEstimate(catalog.get(food), grams)) throw new Error('Select a catalog food and enter a quantity from 0.1 to 5000 g.');
+      if (!manualEstimate || converted === null || (foodUnit !== 'g' && Number(foodAmount) > 100))
+        throw new Error('Select a catalog food and enter a supported portion size.');
       savingFood.current = true;
       try {
-        await api('/health/foods','POST',{ food, grams, meal: v.meal, day: v.day });
+        const measure = foodUnit === 'g' ? { grams: converted } : { portion: { amount: Number(foodAmount), unit: foodUnit } };
+        await api('/health/foods','POST',{ food, ...measure, meal: v.meal, day: v.day });
         setDay(v.day);
       } finally { savingFood.current = false; }
     }}>
     <Field label="Food from catalog" name="food" required list="food-options" value={foodName}
-      onChange={(e: any) => setFoodName(e.target.value)} placeholder="Search or type a food name"/>
+      onChange={(e: any) => {setFoodName(e.target.value);setFoodUnit('g');setFoodAmount('');}} placeholder="Search or type a food name"/>
     <datalist id="food-options">{foods.data?.map((item: any) => <option value={item.name} key={item.name}/>)}</datalist>
-    <div className="form-grid"><Field label="Quantity (g)" name="grams" type="number" step=".1" min=".1" max="5000" required
+    <div className="form-grid"><Field label="Portion unit" options={[[ 'g', 'Grams (g)'],
+      ...Object.entries(unitOptions).map(([key, value]) => [key, key[0].toUpperCase() + key.slice(1) + ' (about ' + value + ' g)'])]}
+      value={foodUnit} onChange={(e: any) => {setFoodUnit(e.target.value);setFoodAmount('');}}/>
+    <Field label={foodUnit === 'g' ? 'Quantity (g)' : 'Quantity'} name="quantity" type="number" step="0.001" min="0.001" max={foodUnit === 'g' ? 5000 : 100} required
       value={foodAmount} onChange={(e: any) => setFoodAmount(e.target.value)}/>
-    <Field label="Meal" name="meal" options={foodMeals} defaultValue={foodDraft.meal}/></div>
-    <Field label="Date" name="day" type="date" defaultValue={foodDraft.day} max={info.today} required/>
-    <p className="muted">{manualEstimate ? nutrientSummary(manualEstimate) + ' · Source: WellNexa’s bundled food catalog.'
+    <Field label="Meal" name="meal" options={foodMeals} defaultValue={foodDraft.meal}/>
+    <Field label="Date" name="day" type="date" defaultValue={foodDraft.day} max={info.today} required/></div>
+    <p className="muted">{manualEstimate ? (foodUnit === 'g' ? '' : 'Estimated weight: ' + converted + ' g · ') + nutrientSummary(manualEstimate) + ' · Source: WellNexa’s bundled food catalog.'
       : 'Select a catalog food and enter a quantity to preview the estimate.'}</p>
   </DialogForm>}
   {modal === 'replace-groceries' && <Confirm title="Replace grocery list?" close={close} label="Use meal plan"

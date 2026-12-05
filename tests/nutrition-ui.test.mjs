@@ -26,3 +26,13 @@ test('partial daily nutrition does not silently treat an unknown nutrient as zer
   ]), {kcal: 200, protein: 1.3, carbs: null, fat: 0.5});
   assert.deepEqual(foodTotals([]), {kcal: 0, protein: 0, carbs: 0, fat: 0});
 });
+
+test('formats nutrition units distinctly and validates converted portions', async () => {
+  const { measuredAmount, portionText } = await import('../frontend/src/nutrition.mjs');
+  assert.equal(measuredAmount(.5, 250), 125);
+  assert.equal(measuredAmount(2, 15), 30);
+  assert.equal(measuredAmount(.2, NaN), null);
+  assert.equal(measuredAmount(100, 250), null);
+  assert.equal(portionText(.5, 'cup'), '0.5 cups');
+  assert.equal(portionText(125, 'ml'), '125 mL');
+});

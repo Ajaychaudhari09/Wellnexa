@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, CalendarDays, Check, CircleAlert, HeartPulse, Plus, ScanLine, X } from 'lucide-react';
 
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
@@ -170,16 +170,25 @@ export function Field({ label, options, area, hint, ...props }: any) {
   </label>;
 }
 
-export function Modal({ title: text, close, children }: any) {
+type ModalSize = 'compact' | 'standard' | 'wide';
+
+export function Modal({ title: text, close, children, size = 'standard' }: {
+  title: string;
+  close: () => void;
+  children: React.ReactNode;
+  size?: ModalSize;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useEffect(() => {
-    ref.current?.showModal();
     const dialog = ref.current;
+    dialog?.showModal();
     return () => { dialog?.close(); };
   }, []);
-  return <dialog ref={ref} onCancel={(event) => { event.preventDefault(); close(); }} aria-labelledby="modal-title">
-    <header className="modal-head"><h2 id="modal-title">{text}</h2><button className="icon-btn" aria-label="Close dialog" onClick={close}><X size={20}/></button></header>
-    {children}
+  return <dialog className="app-modal" data-size={size} ref={ref}
+    onCancel={(event) => { event.preventDefault(); close(); }} aria-labelledby={titleId}>
+    <header className="modal-head"><h2 id={titleId}>{text}</h2><button type="button" className="icon-btn" aria-label="Close dialog" onClick={close}><X size={20}/></button></header>
+    <div className="modal-body">{children}</div>
   </dialog>;
 }
 
@@ -207,12 +216,12 @@ export function Form({ onSave, children, label = 'Save changes', className = '',
   </form>;
 }
 
-export function DialogForm({ title: text, close, onSave, onDone, label, children }: any) {
-  return <Modal title={text} close={close}><Form onSave={onSave} label={label} onDone={() => { close(); onDone?.(); }}>{children}</Form></Modal>;
+export function DialogForm({ title: text, close, onSave, onDone, label, children, size }: any) {
+  return <Modal title={text} close={close} size={size}><Form onSave={onSave} label={label} onDone={() => { close(); onDone?.(); }}>{children}</Form></Modal>;
 }
 
 export function Confirm({ title: text, children, label = 'Confirm', onSave, close, onDone }: any) {
-  return <DialogForm title={text} close={close} onSave={onSave} onDone={onDone} label={label}><p className="muted">{children}</p></DialogForm>;
+  return <DialogForm title={text} close={close} onSave={onSave} onDone={onDone} label={label} size="compact"><p className="muted">{children}</p></DialogForm>;
 }
 
 export function Chart({ points, labels, legend, height = 155, style = 'bars' }: {points: (number|null)[]; labels?: string[]; legend?: string; height?: number; style?: 'bars' | 'line'}) {

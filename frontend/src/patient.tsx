@@ -405,7 +405,7 @@ function DocumentReview({ doc, today, close, change }: any) {
     return () => clearTimeout(id);
   }, [state.data, state.error]);
   const isLab = (state.data?.type || doc.type) === 'report';
-  return <Modal title={'Review ' + (state.data?.name || doc.name)} close={close}>
+  return <Modal title={'Review ' + (state.data?.name || doc.name)} close={close} size="wide">
     {state.error && <><Alert danger>{state.error}</Alert><button type="button" className="button secondary small" onClick={() => setRevision(n => n + 1)}>Refresh document</button></>}
     <State state={{...state, error: ''}}>{(item: any) => item && <>
       <div className="action-row">

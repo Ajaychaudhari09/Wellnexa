@@ -1,5 +1,7 @@
 'use client';
 import React, { useEffect, useRef, useState } from 'react';
+import { Camera } from 'lucide-react';
+import { measuredAmount, portionText } from './nutrition.mjs';
 import { Alert, api, Field, Form, Modal } from './ui';
 
 const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
@@ -38,16 +40,22 @@ export function LoggedFoodNutrients({ barcode, nutrients }: {
 type Product = {
   food: string; barcode: string; brand: string; serving: string; nutrients: Record<string, number | null>;
   ingredients: string; allergens: string; source_url: string; preview_token: string | null;
+  portions?: { basis: 'g' | 'ml'; units: Record<string, number> } | null;
 };
 
 async function decodeBarcode(file: File) {
-  if (file.size > 12 * 1024 * 1024 || (file.type && !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))) {
+  if (file.size > 12 * 1024 * 1024 || (file.type && !['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'].includes(file.type))) {
     throw new Error('Choose a JPEG, PNG, or WebP image under 12 MB, or enter the barcode digits.');
   }
   const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] = await Promise.all([
     import('@zxing/browser'), import('@zxing/library'),
   ]);
-  const bitmap = await createImageBitmap(file);
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new Error('This browser couldn’t open that photo. Try JPEG or PNG, or enter the barcode digits.');
+  }
   const canvas = document.createElement('canvas');
   try {
     const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
@@ -83,10 +91,20 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
   const [product, setProduct] = useState<Product | null>(null);
   const [amount, setAmount] = useState('');
   const [unit, setUnit] = useState('');
+  const [portionUnit, setPortionUnit] = useState('');
+  const [phoneCamera, setPhoneCamera] = useState(false);
+  const cameraFile = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const revision = useRef(0);
-  useEffect(() => () => { revision.current++; }, []);
+  useEffect(() => {
+    const touch = window.matchMedia('(max-width: 1100px) and (pointer: coarse)');
+    const refresh = () => setPhoneCamera(touch.matches &&
+      !/Windows NT|CrOS|Linux x86_64/i.test(navigator.userAgent));
+    refresh();
+    touch.addEventListener('change', refresh);
+    return () => { revision.current++; touch.removeEventListener('change', refresh); };
+  }, []);
 
   async function lookup(raw: string, id: number) {
     setPending('Looking up food…');
@@ -94,7 +112,7 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
     if (id === revision.current) setProduct(next);
   }
   function reset() {
-    setError(''); setProduct(null); setAmount(''); setUnit('');
+    setError(''); setProduct(null); setAmount(''); setUnit(''); setPortionUnit('');
     return ++revision.current;
   }
   async function start(file?: File) {
@@ -117,14 +135,25 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
   }
 
   const amountNumber = Number(amount);
-  const canScale = Boolean(unit) && Number.isFinite(amountNumber) && amountNumber >= .1 && amountNumber <= 5000;
+  const choices = unit && unit === product?.portions?.basis ? product.portions.units : {};
+  const factor = portionUnit ? choices[portionUnit] : 1;
+  const baseAmount = unit && (!portionUnit || amountNumber <= 100) ? measuredAmount(amountNumber, factor) : null;
+  const canScale = baseAmount !== null;
+  function imageChosen(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) void start(file);
+  }
   return <Modal title="Scan packaged food" close={() => { if (!savingRef.current) close(); }}>
-    <p>Take a clear photo of the barcode or type the digits printed below it. The photo stays on your device.</p>
+    <p>{phoneCamera ? 'Use your phone camera or upload a clear barcode photo.' : 'Upload a clear barcode photo.'} You can also enter the printed digits. The photo stays on your device.</p>
     <form className="form" onSubmit={e => { e.preventDefault(); if (!pending && code.trim()) void start(); }}>
-      <Field label="Photo of barcode" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={saving || Boolean(pending)}
-        onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-          const file = e.target.files?.[0]; e.target.value = ''; if (file) void start(file);
-        }}/>
+      {phoneCamera && <>
+        <input ref={cameraFile} type="file" aria-label="Take a barcode photo" accept="image/*" capture="environment" hidden onChange={imageChosen}/>
+        <button type="button" className="button primary" disabled={saving || Boolean(pending)} onClick={() => cameraFile.current?.click()}>
+          <Camera size={18} aria-hidden="true"/> Open phone camera
+        </button>
+      </>}
+      <Field label="Upload barcode image" type="file" accept="image/jpeg,image/png,image/webp" disabled={saving || Boolean(pending)} onChange={imageChosen}/>
       <Field label="Barcode digits" inputMode="numeric" autoComplete="off" maxLength={14} value={code} disabled={saving}
         onChange={(e: React.ChangeEvent<HTMLInputElement>) => { reset(); setPending(''); setCode(e.target.value); }}/>
       <button type="submit" className="button secondary" disabled={saving || Boolean(pending) || !code.trim()}>Find product</button>
@@ -136,7 +165,7 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
       <p className="muted">{[product.brand, product.barcode, product.serving && 'Listed serving: ' + product.serving].filter(Boolean).join(' · ')}</p>
       <p><a href={product.source_url} target="_blank" rel="noreferrer">Source: Open Food Facts</a>. Compare this with your package. Catalog data can be incomplete; missing allergen information does not mean allergen-free.</p>
       <p><strong>Ingredients:</strong> {product.ingredients || 'Not listed'}<br/><strong>Allergens:</strong> {product.allergens || 'Not listed'}</p>
-      <details open><summary>Per 100 {unit === 'ml' ? 'mL' : unit === 'g' ? 'g' : 'g or 100 mL'}*</summary>
+      <details><summary>Nutrition label per 100 {unit === 'ml' ? 'mL' : unit === 'g' ? 'g' : 'g or 100 mL'}*</summary>
         <FoodNutrients values={product.nutrients}/>
       </details>
       <p className="muted">*Use the same unit as the nutrition panel on your package. Do not substitute milliliters for grams.</p>
@@ -145,21 +174,25 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
         savingRef.current = true; setSaving(true);
         try {
           await api('/health/foods/barcode/log', 'POST', {
-            preview_token: product.preview_token, amount: amountNumber, unit, meal: data.meal, day: data.day,
+            preview_token: product.preview_token, amount: amountNumber, unit, portion_unit: portionUnit || null, meal: data.meal, day: data.day,
           });
           onSaved(data.day);
         } finally { savingRef.current = false; setSaving(false); }
       }}>
         <div className="form-grid">
-          <Field label="Label basis" required options={[[ '', 'Choose from the package'], ['g','Per 100 g'], ['ml','Per 100 mL']]} value={unit}
-            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setUnit(e.target.value)}/>
-          <Field label={unit === 'ml' ? 'Amount eaten (mL)' : unit === 'g' ? 'Amount eaten (g)' : 'Amount eaten'} type="number" min="0.1" max="5000" step="0.1" required
+          <Field label="Nutrition label basis" required options={[[ '', 'Choose from the package'], ['g','Per 100 g'], ['ml','Per 100 mL']]} value={unit}
+            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {setUnit(e.target.value);setPortionUnit('');setAmount('');}}/>
+          <Field label="Portion unit" options={[[ '', unit === 'ml' ? 'Milliliters (mL)' : unit === 'g' ? 'Grams (g)' : 'Choose label basis first'],
+              ...Object.entries(choices).map(([name, value]) => [name, name[0].toUpperCase() + name.slice(1) + ' (' + portionText(value,unit) + ')'])]}
+            disabled={!unit || saving} value={portionUnit}
+            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {setPortionUnit(e.target.value);setAmount('');}}/>
+          <Field label={unit === 'ml' && !portionUnit ? 'Amount eaten (mL)' : unit === 'g' && !portionUnit ? 'Amount eaten (g)' : 'Amount eaten'} type="number" min="0.001" max={portionUnit ? 100 : 5000} step="0.001" required
             value={amount} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setAmount(e.target.value)}/>
           <Field label="Meal" name="meal" options={meals} defaultValue="Lunch"/>
           <Field label="Date" name="day" type="date" defaultValue={day} max={today} required/>
         </div>
-        {canScale && <details open><summary>Your portion: {amountNumber} {unit === 'ml' ? 'mL' : 'g'}</summary>
-          <FoodNutrients values={product.nutrients} portion={amountNumber / 100}/>
+        {canScale && <details><summary>Your portion: {portionText(baseAmount, unit)} · {labelValue(product.nutrients, 'kcal', 'kcal', baseAmount / 100)}</summary>
+          <FoodNutrients values={product.nutrients} portion={baseAmount / 100}/>
         </details>}
       </Form> : <Alert>This match is missing one or more core nutrition values. It can’t be logged from this result.</Alert>}
     </div>}

@@ -10,6 +10,7 @@ from .auth import attempt, authenticate, digest, transaction
 from .care import appointments, patient, timestamp
 from .fitness_sync import HISTORY_KIND, fingerprint, history_id, remember_key
 from .fitness_trends import daily_fitness_rows, trend_summary
+from .portions import CATALOG_PORTIONS, scaled_amount
 from .store import ROOT, audit, connect, entries, now, put, uid, unpack
 
 router = APIRouter(prefix="/api", tags=["Patient health"])
@@ -405,7 +406,7 @@ def record_dose(ident: str, data: S.Dose, db=Depends(transaction, scope="functio
 
 @router.get("/health/foods")
 def foods(user=Depends(patient)):
-    return list(FOODS.values())
+    return [{**food, "portions": CATALOG_PORTIONS.get(food["name"], {})} for food in FOODS.values()]
 
 
 @router.post("/health/foods/barcode")
@@ -426,17 +427,28 @@ def log_barcode(data: S.FoodBarcodeEntry, db=Depends(transaction, scope="functio
     if data.day > local_day(get_profile(db, user["id"])):
         raise HTTPException(422, "Choose today or an earlier date.")
     entry = food_barcode.verify_preview(data.preview_token, user["id"])
+    amount = data.amount
+    if data.portion_unit:
+        measure = entry.get("portions") or {}
+        factor = measure.get("units", {}).get(data.portion_unit)
+        if not factor or data.unit != measure.get("basis") or data.amount > 100:
+            raise HTTPException(422, "This portion unit does not match the package label.")
+        amount = scaled_amount(data.amount, factor)
+    if not 0.1 <= amount <= 5000:
+        raise HTTPException(422, "Choose a portion between 0.1 and 5000 g or mL.")
     payload = {
         "food": entry["food"], "barcode": entry["barcode"], "source": food_barcode.SOURCE,
-        "amount": data.amount, "unit": data.unit, "meal": data.meal, "day": data.day.isoformat(),
-        "nutrients": food_barcode.portion_nutrients(entry["nutrients"], data.amount),
+        "amount": amount, "unit": data.unit, "meal": data.meal, "day": data.day.isoformat(),
+        "nutrients": food_barcode.portion_nutrients(entry["nutrients"], amount),
     }
+    if data.portion_unit:
+        payload.update(entered_amount=data.amount, entered_unit=data.portion_unit)
     ident = digest("food-barcode-entry:" + data.preview_token)[:32]
     existing = db.execute("SELECT * FROM entries WHERE id=? AND owner=? AND kind='food'",
                           (ident, user["id"])).fetchone()
     if existing:
         prev = unpack(existing)
-        if any(prev.get(key) != payload[key] for key in ("amount", "unit", "meal", "day")):
+        if any(prev.get(key) != payload.get(key) for key in ("amount", "unit", "meal", "day", "entered_amount", "entered_unit")):
             raise HTTPException(409, "This scan was already logged. Scan again to log a different portion.")
         return {"id": ident}
     put(db, user["id"], "food", payload, ident)
@@ -450,7 +462,17 @@ def food_entry(data: S.Food, today):
         raise HTTPException(422, "Choose a food from the catalog.")
     if data.day > today:
         raise HTTPException(422, "Choose today or an earlier date.")
-    return {**data.model_dump(mode="json"), "nutrients": {key: round(food[key] * data.grams / 100, 2) for key in MACROS}}
+    grams = data.grams
+    entry = data.model_dump(mode="json", exclude={"portion"})
+    if data.portion:
+        factor = CATALOG_PORTIONS.get(data.food, {}).get(data.portion.unit)
+        if factor is None:
+            raise HTTPException(422, "This food does not have that portion unit. Choose grams or an available portion.")
+        grams = scaled_amount(data.portion.amount, factor)
+        if not 0.1 <= grams <= 5000:
+            raise HTTPException(422, "Choose a portion between 0.1 and 5000 g.")
+        entry.update(grams=grams, entered_amount=data.portion.amount, entered_unit=data.portion.unit)
+    return {**entry, "nutrients": {key: round(food[key] * grams / 100, 2) for key in MACROS}}
 
 
 @router.post("/health/foods", status_code=201)

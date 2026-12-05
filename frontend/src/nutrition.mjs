@@ -18,3 +18,14 @@ export function foodTotals(entries) {
       ? amounts.reduce((sum, amount) => sum + amount, 0) : null];
   }));
 }
+
+export function portionText(amount, unit) {
+  if (unit === 'g' || unit === 'ml') return amount + ' ' + (unit === 'ml' ? 'mL' : unit);
+  return amount + ' ' + unit + (Number(amount) === 1 ? '' : 's');
+}
+
+export function measuredAmount(amount, factor) {
+  if (!Number.isFinite(amount) || amount <= 0 || !Number.isFinite(factor) || factor <= 0) return null;
+  const base = Math.round((amount * factor + Number.EPSILON) * 1000) / 1000;
+  return base >= 0.1 && base <= 5000 ? base : null;
+}

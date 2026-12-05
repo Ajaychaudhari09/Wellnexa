@@ -9,6 +9,7 @@ import httpx
 import jwt
 from fastapi import HTTPException
 
+from .portions import label_portions
 from .store import SIGNING_KEY, now, uid
 
 SOURCE = 'Open Food Facts'
@@ -94,9 +95,10 @@ def lookup(raw):
     tags = product.get('allergens_tags')
     tagged = ', '.join(_text(value, 60).removeprefix('en:') for value in tags[:20] if isinstance(value, str)) if isinstance(tags, list) else ''
     nutrients = {name: _number(values.get(field), cap) for name, (field, cap) in NUTRIENTS.items()}
+    serving = _text(product.get('serving_size'))
     return {
         'barcode': code, 'food': name, 'brand': _text(product.get('brands')),
-        'serving': _text(product.get('serving_size')),
+        'serving': serving, 'portions': label_portions(serving),
         'ingredients': _text(product.get('ingredients_text'), 2000),
         'allergens': _text(product.get('allergens'), 600) or tagged,
         'nutrients': nutrients, 'source': SOURCE,
@@ -111,7 +113,7 @@ def _key():
 def issue_preview(product, owner):
     if any(product['nutrients'][key] is None for key in CORE):
         return None
-    entry = {key: product[key] for key in ('food', 'barcode', 'nutrients')}
+    entry = {key: product[key] for key in ('food', 'barcode', 'nutrients', 'portions')}
     return jwt.encode({'sub': owner, 'aud': _AUDIENCE, 'exp': now() + 900, 'jti': uid(), 'entry': entry},
                       _key(), algorithm='HS256')
 

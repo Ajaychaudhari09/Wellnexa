@@ -165,11 +165,26 @@ class Journal(Input):
     day: date
 
 
+PortionUnit = Literal["serving", "piece", "slice", "cup", "biscuit", "tablespoon", "teaspoon"]
+
+
+class FoodPortion(Input):
+    amount: float = Field(gt=0, le=100, allow_inf_nan=False)
+    unit: PortionUnit
+
+
 class Food(Input):
     food: Text
-    grams: float = Field(gt=0, le=5000)
+    grams: float | None = Field(None, gt=0, le=5000, allow_inf_nan=False)
+    portion: FoodPortion | None = None
     meal: Literal["Breakfast", "Lunch", "Dinner", "Snack"]
     day: date
+
+    @model_validator(mode="after")
+    def one_measure(self):
+        if (self.grams is None) == (self.portion is None):
+            raise ValueError("Enter grams or one catalog portion.")
+        return self
 
 
 class FoodBarcodeLookup(Input):
@@ -178,8 +193,9 @@ class FoodBarcodeLookup(Input):
 
 class FoodBarcodeEntry(Input):
     preview_token: Annotated[str, StringConstraints(min_length=32, max_length=3000)]
-    amount: float = Field(ge=0.1, le=5000, allow_inf_nan=False)
+    amount: float = Field(ge=0.001, le=5000, allow_inf_nan=False)
     unit: Literal["g", "ml"]
+    portion_unit: PortionUnit | None = None
     meal: Literal["Breakfast", "Lunch", "Dinner", "Snack"]
     day: date
 
