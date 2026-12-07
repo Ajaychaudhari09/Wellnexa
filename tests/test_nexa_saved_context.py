@@ -167,7 +167,7 @@ def test_nexa_summarizes_saved_fitness_mood_medicines_and_vitals_without_identit
 
     monkeypatch.setattr(education.gemini_provider, "compose_evidence", external)
     monkeypatch.setattr(education.local_model, "select_evidence", external)
-    with TestClient(app, headers={"X-WellNexa-Request": "1"}) as patient, TestClient(app, headers={"X-WellNexa-Request": "1"}) as other:
+    with TestClient(app, headers={"X-WellNexa-Request": "1"}, client=("127.0.0.58", 50000)) as patient, TestClient(app, headers={"X-WellNexa-Request": "1"}, client=("127.0.0.59", 50000)) as other:
         owner, stranger = register(patient), register(other)
 
         def ask(question, expected=200):
