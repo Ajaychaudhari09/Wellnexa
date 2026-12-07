@@ -1,8 +1,9 @@
 from datetime import datetime
+from hashlib import sha256
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from . import schemas as S
+from . import demo_booking, schemas as S
 from .auth import authorization, transaction
 from .store import audit, entries, now, put, reveal, seal, uid
 
@@ -19,9 +20,9 @@ CATEGORY = {"profile": ("profile",), "labs": ("lab",), "medicines": ("medicine",
 
 
 def verified_doctor(db, ident):
-    row = db.execute("SELECT id,name FROM users WHERE id=? AND role='doctor' AND verified=1 AND totp IS NOT NULL",
+    row = db.execute("SELECT id,name,email FROM users WHERE id=? AND role='doctor' AND verified=1 AND totp IS NOT NULL",
                      (ident,)).fetchone()
-    if not row:
+    if not row or not demo_booking.fixture_allowed(row["email"]):
         raise HTTPException(404, "Verified doctor unavailable.")
     return row
 
@@ -33,14 +34,16 @@ def timestamp(value: datetime):
 
 
 def appt(row):
+    demo_mode = demo_booking.mode_for(row["doctor_email"])
     return {"id": row["id"], "doctor": row["doctor"], "patient": row["patient"], "when": row["slot"],
             "status": row["status"], "doctor_name": row["doctor_name"], "patient_name": row["patient_name"],
-            **reveal(row["payload"], f'appointment:{row["id"]}:{row["patient"]}')}
+            **reveal(row["payload"], f'appointment:{row["id"]}:{row["patient"]}'),
+            **({"demo_booking": demo_mode} if demo_mode else {})}
 
 
 def appointments(db, user):
     column = "patient" if user["role"] == "patient" else "doctor"
-    return [appt(row) for row in db.execute(f"""SELECT a.*,d.name AS doctor_name,p.name AS patient_name
+    return [appt(row) for row in db.execute(f"""SELECT a.*,d.name AS doctor_name,d.email AS doctor_email,p.name AS patient_name
                 FROM appointments a LEFT JOIN users d ON a.doctor=d.id JOIN users p ON a.patient=p.id
                 WHERE a.{column}=? ORDER BY slot""", (user["id"],))]
 
@@ -54,8 +57,28 @@ def visit(db, ident, owner, column):
 
 @router.get("/doctors")
 def doctors(db=Depends(transaction, scope="function"), user=Depends(patient)):
-    return [dict(row) for row in db.execute(
-        "SELECT id,name FROM users WHERE role='doctor' AND verified=1 AND totp IS NOT NULL ORDER BY name")]
+    result = []
+    for row in db.execute("SELECT id,name,email FROM users WHERE role='doctor' AND verified=1 AND totp IS NOT NULL ORDER BY name"):
+        if not demo_booking.fixture_allowed(row["email"]):
+            continue
+        mode = demo_booking.mode_for(row["email"])
+        result.append({"id": row["id"], "name": row["name"], **({"demo_booking": mode} if mode else {})})
+    return result
+
+
+@router.get("/doctor/appointment-notices")
+def appointment_notices(db=Depends(transaction, scope="function"), user=Depends(doctor)):
+    # Derive the notification from the current queue. No patient names, reasons
+    # or other clinic records are returned by this polling endpoint.
+    pending = db.execute("""SELECT id, slot FROM appointments
+                            WHERE doctor=? AND status='requested' AND slot>? ORDER BY id""",
+                         (user["id"], now())).fetchall()
+    # A decline and a new booking can leave the count unchanged. Invalidate
+    # the UI queue when its membership or a pending slot changes.
+    revision = sha256()
+    for item in pending:
+        revision.update(f'{item["id"]}:{item["slot"]} '.encode())
+    return {"pending": len(pending), "queue_revision": revision.hexdigest()}
 
 
 @router.get("/appointments")
@@ -74,8 +97,9 @@ def list_appointments(db=Depends(transaction, scope="function"), user=Depends(me
 def book(data: S.Appointment, db=Depends(transaction, scope="function"), user=Depends(patient)):
     if bool(data.doctor) == bool(data.external):
         raise HTTPException(422, "Select a verified doctor or enter an outside clinician.")
-    if data.doctor:
-        verified_doctor(db, data.doctor)
+    clinician_record = verified_doctor(db, data.doctor) if data.doctor else None
+    auto_demo = bool(clinician_record and demo_booking.mode_for(clinician_record["email"]) == "automatic")
+    status = "approved" if auto_demo else "requested" if clinician_record else "scheduled"
     slot = timestamp(data.when)
     if not now() < slot <= now() + 366 * 86400:
         raise HTTPException(422, "Choose a time within the next year.")
@@ -95,11 +119,13 @@ def book(data: S.Appointment, db=Depends(transaction, scope="function"), user=De
     ident = uid()
     inserted = db.execute("""INSERT INTO appointments VALUES(?,?,?,?,?,?)
                              ON CONFLICT DO NOTHING""",
-                          (ident, user["id"], data.doctor, slot, "requested" if data.doctor else "scheduled",
+                          (ident, user["id"], data.doctor, slot, status,
                            seal({"external": data.external, "reason": data.reason, "reminder_ready_at": now()}, f'appointment:{ident}:{user["id"]}')))
     if inserted.rowcount != 1:
         raise HTTPException(409, "That time is already booked.")
     audit(db, user["id"], "booked", "appointments")
+    if auto_demo:
+        audit(db, clinician_record["id"], "demo_auto_approved", "appointments", user["id"])
     return {"id": ident}
 
 
@@ -138,8 +164,8 @@ def reschedule(ident: str, data: S.AppointmentReschedule, db=Depends(transaction
         raise HTTPException(422, "Choose a future time within the next year.")
     if slot == row["slot"]:
         return {"id": ident, "status": row["status"], "when": slot}
-    if row["doctor"]:
-        verified_doctor(db, row["doctor"])
+    clinician_record = verified_doctor(db, row["doctor"]) if row["doctor"] else None
+    auto_demo = bool(clinician_record and demo_booking.mode_for(clinician_record["email"]) == "automatic")
     lower, upper = slot - VISIT_SECONDS, slot + VISIT_SECONDS
     if db.execute("""SELECT 1 FROM appointments WHERE id<>? AND patient=? AND slot>? AND slot<?
                      AND status IN ('requested','approved','scheduled') LIMIT 1""",
@@ -148,7 +174,7 @@ def reschedule(ident: str, data: S.AppointmentReschedule, db=Depends(transaction
                        AND status IN ('requested','approved') LIMIT 1""",
                     (ident, row["doctor"], lower, upper)).fetchone()):
         raise HTTPException(409, "That time overlaps another appointment.")
-    status = "requested" if row["doctor"] else "scheduled"
+    status = "approved" if auto_demo else "requested" if clinician_record else "scheduled"
     context = f'appointment:{ident}:{row["patient"]}'
     details = {**reveal(row["payload"], context), "reminder_ready_at": now()}
     db.execute("UPDATE appointments SET slot=?,status=?,payload=? WHERE id=?", (slot, status, seal(details, context), ident))
@@ -156,6 +182,8 @@ def reschedule(ident: str, data: S.AppointmentReschedule, db=Depends(transaction
         if prior.get("source") == f"visit.{ident}":
             db.execute("DELETE FROM entries WHERE id=? AND owner=?", (prior["id"], user["id"]))
     audit(db, user["id"], "rescheduled", "appointments", user["id"])
+    if auto_demo:
+        audit(db, clinician_record["id"], "demo_auto_approved", "appointments", user["id"])
     return {"id": ident, "status": status, "when": slot}
 
 
@@ -198,7 +226,9 @@ def sharing_allowed(db, patient_id):
 
 @router.post("/grants", status_code=201)
 def grant(data: S.Consent, db=Depends(transaction, scope="function"), user=Depends(patient)):
-    verified_doctor(db, data.doctor)
+    clinician_record = verified_doctor(db, data.doctor)
+    if demo_booking.mode_for(clinician_record["email"]) == "automatic":
+        raise HTTPException(422, "This demo doctor is for test bookings only; use Doctor demo to test record sharing.")
     ident = user["id"]
     if not sharing_allowed(db, ident):
         raise HTTPException(403, "Doctor sharing is disabled in your privacy settings.")

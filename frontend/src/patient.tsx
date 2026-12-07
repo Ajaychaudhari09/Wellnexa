@@ -318,19 +318,76 @@ function MedicineRow({ item, setTarget, setModal, change }: any) {
   </Row>;
 }
 
-export function LabFields({ candidate = {}, today, requireDate = false }: any) {
+export function LabFields({ candidate = {}, today, requireDate = false, prefix = '', sharedDate = false }: any) {
   return <div className="form-grid">
-    <Field label="Test name" name="name" defaultValue={candidate.name || ''} required maxLength={200}/>
-    <Field label="Result value" name="value" type="number" step="any" defaultValue={candidate.value ?? ''} required/>
-    <Field label="Unit" name="unit" defaultValue={candidate.unit || ''} placeholder="g/dL" required maxLength={200}/>
-    <Field label="Result date" name="day" type="date" defaultValue={candidate.day || (requireDate ? undefined : today)} max={today} required/>
-    <Field label="Printed range, lower" name="low" type="number" step="any" defaultValue={candidate.low ?? ''}/>
-    <Field label="Printed range, upper" name="high" type="number" step="any" defaultValue={candidate.high ?? ''}/>
+    <Field label="Test name" name={prefix + 'name'} defaultValue={candidate.name || ''} required maxLength={200}/>
+    <Field label="Result value" name={prefix + 'value'} type="number" step="any" defaultValue={candidate.value ?? ''} required/>
+    <Field label="Unit" name={prefix + 'unit'} defaultValue={candidate.unit || ''} placeholder="g/dL" required maxLength={200}/>
+    <Field label="Result date" name={prefix + 'day'} type="date" defaultValue={candidate.day || (requireDate ? undefined : today)} max={today} required={!sharedDate} hint={sharedDate ? 'Leave blank to use the shared date.' : undefined}/>
+    <Field label="Printed range, lower" name={prefix + 'low'} type="number" step="any" defaultValue={candidate.low ?? ''}/>
+    <Field label="Printed range, upper" name={prefix + 'high'} type="number" step="any" defaultValue={candidate.high ?? ''}/>
   </div>;
 }
 
 function labInput(v: any, document?: string) {
   return {...v, value:Number(v.value), low:number(v.low), high:number(v.high), ...(document ? {document} : {})};
+}
+
+// Keep scanned values editable. Saving links the selected rows to this source document in one request.
+function LabBatchReview({ item, today, onSaved }: any) {
+  const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
+  const [savedIds, setSavedIds] = useState<Set<string>>(() => new Set());
+  const [savedCount, setSavedCount] = useState(0);
+  const attempt = useRef<{ content: string; key: string } | null>(null);
+  const candidates = (item.candidates || []).filter((row: any) => row.kind === 'lab' || !row.kind);
+  const pending = candidates.filter((row: any) => row.status !== 'confirmed' && !savedIds.has(row.candidate_id));
+  const confirmed = candidates.length - pending.length;
+  if (!candidates.length) return null;
+
+  return <section className="document-candidates" aria-label="Extracted lab results">
+    <h3>Review extracted lab results</h3>
+    <p className="muted">Compare the selected test names, values, units, and dates with your original. Saving adds them to Lab results and your health timeline.</p>
+    {savedCount > 0 && <p role="status">{savedCount} {savedCount === 1 ? 'result linked' : 'results linked'} to your lab records.</p>}
+    {confirmed > 0 && <p className="muted">{confirmed} {confirmed === 1 ? 'result already saved' : 'results already saved'}. They won’t be saved again.</p>}
+    {pending.length > 0 && <Form label="Confirm and save selected results" onSave={async (v: any) => {
+      const selection = pending.filter((row: any) => !excluded.has(row.candidate_id));
+      if (!selection.length) throw new Error('Select at least one result to save.');
+      const items = selection.map((row: any) => {
+        const id = row.candidate_id;
+        const fields = Object.fromEntries(['name','value','unit','day','low','high'].map(key => [key, v[id + ':' + key]]));
+        fields.day = fields.day || v.sharedDay;
+        if (!fields.day) throw new Error('Enter the collection date for ' + row.name + ' or use the shared date.');
+        if (!fields.name?.trim() || !fields.unit?.trim() || !fields.value?.trim()) throw new Error('Check the name, value and unit for ' + row.name + '.');
+        return {candidate_id: id, lab: labInput(fields)};
+      });
+      const content = JSON.stringify(items);
+      if (attempt.current?.content !== content) attempt.current = {content, key: crypto.randomUUID()};
+      const response = await api('/health/documents/' + item.id + '/confirm', 'POST', {idempotency_key: attempt.current.key, items});
+      const ids: string[] = response.items.filter((saved: any) => saved.linked_record_id).map((saved: any) => saved.candidate_id);
+      setSavedIds(prior => new Set([...prior, ...ids]));
+      setSavedCount(ids.length);
+      onSaved();
+    }}>
+      <Field label="Collection date for rows with no date" name="sharedDay" type="date" max={today}
+        hint="Optional if every selected result already has its own date."/>
+      {pending.map((row: any) => {
+        const id = row.candidate_id;
+        const include = !excluded.has(id);
+        return <details key={id} open>
+          <summary>Scanned: {row.name} · {row.value} {row.unit}{row.day ? '' : ' · check date'}{!include ? ' · not selected' : ''}</summary>
+          <label><input type="checkbox" checked={include} onChange={e => {
+            const checked = e.currentTarget.checked;
+            setExcluded(prior => { const next = new Set(prior); if (checked) next.delete(id); else next.add(id); return next; });
+          }}/> Include {row.name}</label>
+          {row.possible_ocr_character_correction && <p className="muted">OCR may have confused the letter O with zero. Verify this value against the original.</p>}
+          {row.source_page > 0 && <p className="muted">Page {row.source_page}{row.source_text ? <>: <q>{row.source_text}</q></> : ''}</p>}
+          <fieldset disabled={!include}>
+            <LabFields candidate={row} today={today} requireDate sharedDate prefix={id + ':'}/>
+          </fieldset>
+        </details>;
+      })}
+    </Form>}
+  </section>;
 }
 
 function UploadDialog({ category, close, onUploaded }: any) {
@@ -385,6 +442,32 @@ function DocumentsList({ items, onOpen, onDelete }: any) {
   </Row>) : <Empty Icon={ScanLine}>You haven’t uploaded any files here.</Empty>;
 }
 
+const REPORT_LABELS: Record<string, string> = {
+  DEXA: 'Bone density (DEXA)', BONE_XRAY: 'Bone X-ray', XRAY: 'X-ray', MRI: 'MRI',
+  CT: 'CT scan', ULTRASOUND: 'Ultrasound', IMAGING: 'Imaging report', EYE_EXAM: 'Eye exam',
+  BLOOD_LAB: 'Blood / laboratory test', URINALYSIS: 'Urinalysis', CBC: 'Complete blood count',
+  LIPID_PROFILE: 'Lipid profile', BLOOD_GLUCOSE: 'Blood glucose', THYROID: 'Thyroid test',
+  MIXED_LAB: 'Mixed laboratory tests', MIXED_REPORT: 'Mixed report types', UNKNOWN: 'Unclassified report',
+};
+
+function sourceNoteDraft(item: any) {
+  const sections = (item.report_sections || []).map((part: any) =>
+    part.label + ' (page ' + part.source_page + ')\n' + part.text);
+  if (!sections.length && item.eye_findings?.length) {
+    const readings = item.eye_findings.map((f: any) =>
+      'Page ' + f.source_page + ' · ' + [f.laterality + ':', f.label, f.value, f.unit].filter(Boolean).join(' '));
+    sections.push('Findings — extracted eye measurements\n' + readings.join('\n'));
+  }
+  if (!sections.length) return '';
+  let result = '';
+  for (const section of sections) {
+    const next = [result, section].filter(Boolean).join('\n\n');
+    if (next.length > 3800) break;
+    result = next;
+  }
+  return result;
+}
+
 function DocumentReview({ doc, today, close, change }: any) {
   const [revision, setRevision] = useState(0);
   const [added, setAdded] = useState<any>({});
@@ -423,12 +506,15 @@ function DocumentReview({ doc, today, close, change }: any) {
     return () => clearTimeout(id);
   }, [state.data, state.error]);
   const isLab = (state.data?.type || doc.type) === 'report';
+  const narrative = state.data?.report_review_mode === 'narrative';
+  const preparedNote = narrative && state.data ? sourceNoteDraft(state.data) : '';
+  const visibleNote = noteDraft ?? state.data?.review_note ?? preparedNote;
   return <Modal title={'Review ' + (state.data?.name || doc.name)} close={close} size="wide">
     {state.error && <><Alert danger>{state.error}</Alert><button type="button" className="button secondary small" onClick={() => setRevision(n => n + 1)}>Refresh document</button></>}
     <State state={{...state, error: ''}}>{(item: any) => item && <>
       <div className="action-row">
-        <Pill value={documentStage(item.status)}/>
-        {item.report_type && item.report_type !== 'UNKNOWN' && <Pill value={item.report_type === 'EYE_EXAM' ? 'Eye exam' : item.report_type}/>}
+        <Pill value={narrative && (item.review_note || noteSaved) ? 'Private note saved' : documentStage(item.status)}/>
+        {item.report_type && <Pill value={REPORT_LABELS[item.report_type] ?? 'Medical report'}/>}
         <button className="button small secondary" onClick={() => setPreview(v => !v)}>{preview ? 'Hide original' : 'Preview original'}</button>
         <button className="button small secondary" disabled={actionPending} onClick={() => documentAction(async () => {
           const extension = ({'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'} as Record<string,string>)[item.media];
@@ -452,6 +538,8 @@ function DocumentReview({ doc, today, close, change }: any) {
       {item.status === 'failed' && <p className="muted">Retry extraction, or close this dialog and use {isLab ? 'Add lab result' : 'Add prescription'} to record the details yourself.</p>}
       {item.error && <Alert danger>{item.error}</Alert>}
       {item.warnings?.map((warning: string) => <Alert key={warning}>{warning}</Alert>)}
+      {isLab && !narrative && !['queued','running','failed'].includes(item.status) && <LabBatchReview key={item.id} item={item} today={today}
+        onSaved={() => { setRevision(n => n + 1); change(); }}/>}
       {!!item.eye_findings?.length && <div className="document-candidates">
         <h3>Eye measurements to check</h3>
         <p className="muted">These are values read from the scan, not verified results. Check the eye, measurement and unit yourself. These don’t become lab results or a diagnosis.</p>
@@ -468,27 +556,35 @@ function DocumentReview({ doc, today, close, change }: any) {
         </details>)}
       </section>}
       {!['queued','running'].includes(item.status) && <details className="extracted" open={!item.candidates?.length || undefined}>
-        <summary>Private reviewed document note</summary>
-        <p className="muted">Copy and correct any findings you verified against the original. This note stays with your document and does not create a lab result, prescription or reminder.</p>
-        <Form label="Save reviewed note" onSave={async (v: any) => {
+        <summary>{narrative ? 'Review findings and impression' : 'Private reviewed document note'}</summary>
+        <p className="muted">Compare the draft with the original and correct any OCR mistakes. This stays with your private report. It doesn’t add a lab result, diagnose a condition, or create a reminder.</p>
+        <Form label={narrative ? 'Confirm and save private note' : 'Save reviewed note'} onSave={async (v: any) => {
           await api('/health/documents/' + item.id + '/review-note', 'PATCH', {note: v.note});
           setNoteSaved(true);
+          setRevision(n => n + 1);
         }}>
-          {item.eye_findings?.length > 0 && <button type="button" className="button secondary small" onClick={() => {
+          {narrative && preparedNote && Boolean(item.review_note || noteDraft) && <button type="button" className="button secondary small" onClick={() => {
+            const current = visibleNote.trim();
+            if (current.includes(preparedNote)) return;
+            const next = [current, preparedNote].filter(Boolean).join('\n\n');
+            if (next.length <= 4000) { setNoteDraft(next); setNoteSaved(false); }
+            else setActionError('The full draft won’t fit. Shorten your note or copy the relevant text from the original.');
+          }}>Append scanned findings to note</button>}
+          {!narrative && item.eye_findings?.length > 0 && <button type="button" className="button secondary small" onClick={() => {
             const findings = item.eye_findings.map((f: any) => [f.laterality + ':', f.label, f.value, f.unit].filter(Boolean).join(' ')).join('\n');
             const current = noteDraft ?? item.review_note ?? '';
             const newDraft = [current.trim(), ...findings.split('\n').filter((line: string) => !current.split('\n').includes(line))].filter(Boolean).join('\n');
             if (newDraft.length <= 4000) { setNoteDraft(newDraft); setNoteSaved(false); }
           }}>Copy extracted eye measurements into draft</button>}
-          <Field label="Verified notes" name="note" area rows={5} value={noteDraft ?? item.review_note ?? ''} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
+          <Field label={narrative ? 'Findings / Impression (editable)' : 'Verified notes'} name="note" area rows={narrative ? 9 : 5} maxLength={4000} value={visibleNote} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
             setNoteDraft(event.target.value); setNoteSaved(false);
           }}/>
           {noteSaved && <p role="status">Reviewed note saved.</p>}
         </Form>
       </details>}
-      {!['queued','running','failed'].includes(item.status) && <div className="document-candidates">
+      {!narrative && !['queued','running','failed'].includes(item.status) && <div className="document-candidates">
         <h3>{isLab ? 'Lab results' : 'Prescription medicines'}</h3>
-        {[...(item.candidates || []), {}].map((candidate, i) => {
+        {[...(!isLab ? item.candidates || [] : []), {}].map((candidate, i) => {
         const saved = added[i] || (candidate.status === 'confirmed' ? {outcome: 'confirmed', linked_record_id: candidate.linked_record_id} : null);
         return <details key={candidate.candidate_id || i} open={i === 0 && !!candidate.candidate_id || undefined}>
           <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : (isLab ? 'Enter a lab result manually' : 'Enter a prescription manually')}{saved ? ' · Saved' : ''}</summary>
@@ -569,7 +665,10 @@ export function Records({ info, change, version, withDocumentAccess }: any) {
     </Card>}
     {tab === 'timeline' && <Card title="Health timeline" action={<Field label="Filter events" options={['all','lab','vital','condition','document','medicine','mood','food','fitness','appointment','prescription','reminder','note']} value={filter} onChange={(e: any) => setFilter(e.target.value)}/>}>
       {timeline.length ? timeline.map(item => <Row key={item.id} Icon={Clock3} title={item.name || item.title || item.metric && title(item.metric) || item.food || item.doctor_name || item.external || title(item.kind)}
-        note={title(item.kind) + ' · ' + (item.day ? day(item.day) : when(item.sort,info.profile.timezone))}/>) : <Empty Icon={Clock3}>There are no events for this selection.</Empty>}
+        note={title(item.kind) + ' · ' + (item.day ? day(item.day) : when(item.sort,info.profile.timezone))}>
+          {item.kind === 'document' && <button type="button" className="button small secondary"
+            onClick={() => { setTarget(item); setModal('review'); }}>{item.type === 'report' ? 'Review report' : 'Review prescription'}</button>}
+        </Row>) : <Empty Icon={Clock3}>There are no events for this selection.</Empty>}
     </Card>}
     {tab === 'conditions' && <Card title="Medical conditions" note="Track active, resolved, or remission conditions.">
       {conditions.length ? conditions.map((item: any) => <Row key={item.id} Icon={ClipboardList} title={item.name}

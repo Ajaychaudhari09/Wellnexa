@@ -29,3 +29,11 @@ export function measuredAmount(amount, factor) {
   const base = Math.round((amount * factor + Number.EPSILON) * 1000) / 1000;
   return base >= 0.1 && base <= 5000 ? base : null;
 }
+
+// Prefill only an explicit serving printed by the catalog, not a guessed amount eaten.
+export function suggestedBarcodePortion(portions) {
+  const basis = portions?.basis;
+  if (!['g', 'ml'].includes(basis) || measuredAmount(1, portions?.units?.serving) === null)
+    return { unit: '', portionUnit: '', amount: '' };
+  return { unit: basis, portionUnit: 'serving', amount: '1' };
+}

@@ -1,9 +1,11 @@
 import os
+import secrets
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pyotp
 
+from . import demo_booking
 from .auth import create_user, validate_password
 from .health import FOODS, MACROS
 from .store import PRODUCTION, connect, initialize, now, put, seal, uid
@@ -48,18 +50,34 @@ def bootstrap(demo=False):
         if not PRODUCTION and email and password and not db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
             validate_password(password)
             create_user(db, name="WellNexa Administrator", email=email, password=password, role="admin", verified=True)
-        if PRODUCTION or not demo or db.execute("SELECT 1 FROM users WHERE email='patient@wellnexa.example'").fetchone():
+        if PRODUCTION or not demo:
             return
-        import secrets
 
-        def synthetic(role, name):
-            ident = create_user(db, name=name, email=f"{role}@wellnexa.example", password=secrets.token_urlsafe(24),
-                                role=role, verified=role == "doctor", registration="SYNTHETIC-CLINIC-01" if role == "doctor" else None)
+        def synthetic(role, name, email_address=None, registration=None):
+            ident = create_user(
+                db, name=name, email=email_address or f"{role}@wellnexa.example", password=secrets.token_urlsafe(24),
+                role=role, verified=role == "doctor",
+                registration=(registration or "SYNTHETIC-CLINIC-01") if role == "doctor" else None,
+            )
             if role != "patient":
                 db.execute("UPDATE users SET totp=? WHERE id=?", (seal(pyotp.random_base32(), f"totp:{ident}"), ident))
             return ident
 
+        # Add booking fixtures to existing demo volumes without reseeding clinical records.
+        local_booking = demo_booking.isolated_demo()
+        if local_booking:
+            for number, (address, name) in enumerate(demo_booking.AUTO_DOCTORS.items(), start=2):
+                if not db.execute("SELECT 1 FROM users WHERE email=?", (address,)).fetchone():
+                    synthetic("doctor", name, address, f"SYNTHETIC-CLINIC-{number:02d}")
+
+        existing_patient = db.execute("SELECT id FROM users WHERE role='patient' AND email='patient@wellnexa.example'").fetchone()
+        if existing_patient:
+            if local_booking:
+                db.execute("UPDATE users SET email_verified=1 WHERE id=? AND email_verified=0", (existing_patient["id"],))
+            return
         patient = synthetic("patient", "Ananya Sharma")
+        if local_booking:
+            db.execute("UPDATE users SET email_verified=1 WHERE id=?", (patient,))
         doctor = synthetic("doctor", "Dr. Arjun Mehta")
         synthetic("admin", "WellNexa Admin")
         tz = ZoneInfo("Asia/Kolkata")

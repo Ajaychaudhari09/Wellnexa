@@ -58,6 +58,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
   const [outside, setOutside] = useState(false);
+  const [selectedDoctor, setSelectedDoctor] = useState('');
   const section = reminderOnly ? 'reminders' : tab;
   const clock = useClock(modal === 'book' || modal === 'reminder' || modal === 'reschedule', 15000);
   const [directoryVersion, retryDirectory] = useState(0);
@@ -68,21 +69,28 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const reminderPreferences = useLoad(section === 'reminders' ? '/health/reminder-preferences' : null, version + preferencesRetry, true, true);
   const tz = info.profile.timezone;
   const close = () => setModal('');
-  const hasDoctors = !doctors.error && Boolean(doctors.data?.length);
-  const opts = [placeholder, ...(doctors.data || []).map((d: any) => [d.id, d.name])];
-  const book = () => { setOutside(!hasDoctors); setModal('book'); };
+  const directory = doctors.error ? [] : (doctors.data || []);
+  const shareDirectory = directory.filter((d: any) => d.demo_booking !== 'automatic');
+  const hasDoctors = directory.length > 0;
+  const showsDemo = directory.some((d: any) => d.demo_booking);
+  const doctorLabel = (d: any) => d.demo_booking === 'automatic' ? d.name + ' (auto-confirm)' :
+    d.demo_booking === 'manual' ? d.name + ' (demo, manual)' : d.name;
+  const opts = [showsDemo ? ['', 'Select a doctor'] : placeholder, ...directory.map((d: any) => [d.id, doctorLabel(d)])];
+  const shareOpts = [placeholder, ...shareDirectory.map((d: any) => [d.id, doctorLabel(d)])];
+  const book = () => { setSelectedDoctor(''); setOutside(!hasDoctors); setModal('book'); };
   const externalBooking = outside || !hasDoctors;
   const appointmentAction = hasDoctors ? 'Request appointment' : 'Log external appointment';
   return <>
     <PageHead title={reminderOnly ? 'Reminders' : 'Doctors & visits'} description={reminderOnly ? 'Manage reminders for the things you want to stay on top of.' : 'Book appointments, connect with doctors and manage what you share.'}>
       {section === 'appointments' && <Add onClick={book}>{appointmentAction}</Add>}
-      {section === 'sharing' && hasDoctors && <Add onClick={() => setModal('share')}>Share records</Add>}
+      {section === 'sharing' && shareDirectory.length > 0 && <Add onClick={() => setModal('share')}>Share records</Add>}
       {section === 'reminders' && <Add onClick={() => setModal('reminder')}>New reminder</Add>}
     </PageHead>
     {!reminderOnly && <div className="tabs" aria-label="Care sections">{[['appointments','Appointments'], ['sharing','Record sharing']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)} aria-pressed={tab === key}>{label}</button>)}</div>}
     {section === 'appointments' && <div className="grid columns">
-      <Card title="Your appointments" note="WellNexa doctors confirm requests. External visits are personal logs, not bookings.">
+      <Card title="Your appointments" note="Clinicians confirm requests before appointment reminders start. External visits are personal logs, not bookings.">
         {info.appointments.length ? info.appointments.map((item: any) => <AppointmentRow key={item.id} item={item} tz={tz}>
+          {item.demo_booking && <Pill value="Demo only"/>}
           {['requested','approved','scheduled'].includes(item.status) && <>
             {item.when * 1000 > clock && <button className="button small secondary" onClick={() => { setTarget(item); setModal('reschedule'); }}>Reschedule</button>}
             <button className="button small secondary" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button>
@@ -90,9 +98,12 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
           {item.status === 'scheduled' && item.when * 1000 < Date.now() && <button className="button small secondary" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Mark complete</button>}
         </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={book}>{appointmentAction}</button>}>You don’t have any appointments yet.</Empty>}
       </Card>
-      <Card title="Verified doctors" note="Available for appointment requests and record sharing.">
+      <Card title={showsDemo ? "Booking directory" : "Verified doctors"} note={showsDemo ? "Demo doctors are simulated and cannot provide care." : "Available for appointment requests and record sharing."}>
         {doctors.error && <button type="button" className="button secondary small" onClick={() => retryDirectory(n => n + 1)}>Retry doctor list</button>}
-        <State state={doctors}>{(rows: any[]) => rows.length ? rows.map(d => <Row key={d.id} Icon={Stethoscope} title={d.name} note="Registered clinician"><Pill value="verified"/></Row>) : <Empty Icon={Stethoscope}>No verified doctors yet. You can still log an external appointment.</Empty>}</State>
+        <State state={doctors}>{(rows: any[]) => rows.length ? rows.map(d => <Row key={d.id} Icon={Stethoscope} title={d.name}
+          note={d.demo_booking === 'automatic' ? "Demo only · automatically confirms test bookings" :
+            d.demo_booking === 'manual' ? "Demo only · use Doctor demo to confirm" : "Registered clinician"}>
+          <Pill value={d.demo_booking ? "Demo only" : "Verified"}/></Row>) : <Empty Icon={Stethoscope}>No verified doctors yet. You can still log an external appointment.</Empty>}</State>
       </Card>
     </div>}
     {section === 'sharing' && <div className="grid columns">
@@ -102,8 +113,8 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
           return <Row key={item.id} Icon={HeartHandshake} title={item.name} note={title(item.category) + ' · Until ' + when(item.expires, tz)}>
             <Pill value={status}/>{status === 'active' && <button className="button small secondary" onClick={() => { setTarget(item); setModal('revoke'); }}>Revoke</button>}
           </Row>;
-        }) : <Empty Icon={LockKeyhole} action={hasDoctors ? <button className="button secondary" onClick={() => setModal('share')}>Grant access</button> : undefined}>Your records are private. No sharing permissions have been granted.</Empty>}</State>
-        {!hasDoctors && (doctors.pending ? <p role="status">Loading verified doctors…</p> :
+        }) : <Empty Icon={LockKeyhole} action={shareDirectory.length ? <button className="button secondary" onClick={() => setModal('share')}>Grant access</button> : undefined}>Your records are private. No sharing permissions have been granted.</Empty>}</State>
+        {!shareDirectory.length && (doctors.pending ? <p role="status">Loading verified doctors…</p> :
           doctors.error ? <Alert danger>Could not load verified doctors. Try again before sharing.</Alert> :
           <p className="muted">You can grant access when a verified doctor is available.</p>)}
       </Card>
@@ -127,9 +138,11 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
           </Row>
         </>}</State>
       </Card>
-      <Card title="Your reminders" note="High: due or within one hour. Medium: within 24 hours. Low: more than 24 hours.">
-      {info.reminders.length ? info.reminders.map((item: any) => <Row key={item.id} Icon={Bell} title={item.title} note={title(item.category) + ' · ' + when(item.when, tz)}>
-        <Pill value={title(item.priority || 'low') + ' priority'}/>
+      <Card title="Your reminders" note="Timing only, not a medical severity rating. High: due or within 1 hour. Moderate: within 24 hours. Low: more than 24 hours.">
+      {info.reminders.length ? info.reminders.map((item: any) => <Row key={item.id} Icon={Bell} title={item.title}
+        note={item.appointment_at ? 'Visit: ' + when(item.appointment_at, tz) + ' · Reminder: ' + when(item.when, tz) :
+          title(item.category) + ' · ' + when(item.when, tz)}>
+        <Pill value={(item.priority === 'medium' ? 'Moderate' : title(item.priority || 'low')) + ' priority'}/>
         <Pill value={item.due ? 'Due' : item.snoozed ? 'Snoozed' : 'Upcoming'}/>
         {(item.can_snooze ?? (item.due && !item.snoozed)) && <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'snooze'}, 'Snoozed for 15 minutes')}>Snooze 15 min</button>}
         <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'dismiss'}, 'Reminder dismissed')}>Dismiss</button>
@@ -137,10 +150,13 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     </Card></>}
     {modal === 'book' && <DialogForm title={externalBooking ? "Log an external appointment" : "Request an appointment"} close={close} label={externalBooking ? 'Save appointment' : 'Request appointment'} onDone={change}
       onSave={(values: any) => api('/appointments', 'POST', {doctor: externalBooking ? null : values.doctor, external: externalBooking ? values.external : null, when: dateTime(values.when), reason: values.reason})}>
-      {hasDoctors ? <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform','Verified WellNexa doctor'],['outside','External appointment']]}/> :
+      {hasDoctors ? <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform',showsDemo ? 'WellNexa booking (including demo)' : 'Verified WellNexa doctor'],['outside','External appointment']]}/> :
         <p className="muted">You can log an external visit. {doctors.pending ? 'Verified doctors are loading.' : doctors.error ? 'The verified doctor list is unavailable.' : 'No verified doctors are available yet.'}</p>}
       {externalBooking && <p className="muted">This is a personal log. It does not contact or book the clinic.</p>}
-      {externalBooking ? <Field label="Clinician or clinic name" name="external" required maxLength={200}/> : <Field label="Doctor" name="doctor" options={opts} required/>}
+      {externalBooking ? <Field label="Clinician or clinic name" name="external" required maxLength={200}/> : <Field label="Doctor" name="doctor" options={opts} value={selectedDoctor}
+        onChange={(e: any) => setSelectedDoctor(e.target.value)} required/>}
+      {!externalBooking && directory.find((d: any) => d.id === selectedDoctor)?.demo_booking === 'automatic' &&
+        <p className="muted">This is a simulation, not medical care. It confirms automatically so you can test reminders.</p>}
       <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Choose a future time in your device time zone."/>
       <Field label="Reason for visit" name="reason" area/>
     </DialogForm>}
@@ -150,7 +166,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         if (selected.length === 0) throw new Error('Choose at least one record category to share.');
         return api('/grants', 'POST', {doctor: form.get('doctor'), categories: selected, days: Number(form.get('days'))});
       }}>
-      <Field label="Verified doctor" name="doctor" options={opts} required/>
+      <Field label="Verified doctor" name="doctor" options={shareOpts} required/>
       <fieldset><legend>Allow access to</legend><div className="check-grid">{categories.map(([key,label]) => <label className="check" key={key}><input type="checkbox" name="category" value={key}/>{label}</label>)}</div></fieldset>
       <Field label="Access duration (days)" type="number" name="days" defaultValue="14" min="1" max="90" required/>
     </DialogForm>}
@@ -162,7 +178,9 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     </DialogForm>}
     {modal === 'reschedule' && <DialogForm title="Reschedule appointment" close={close} label="Save new time" onDone={change}
       onSave={(values: any) => api('/appointments/' + target.id + '/time', 'PATCH', {when: dateTime(values.when)})}>
-      {target.doctor && <p className="muted">Your doctor must confirm the new time before appointment reminders resume.</p>}
+      {target.doctor && <p className="muted">{target.demo_booking === 'automatic' ?
+        'This test visit automatically confirms the new time.' :
+        'Your doctor must confirm the new time before appointment reminders resume.'}</p>}
       <Field label="New date and time" name="when" type="datetime-local" min={nextMinute(clock)}
         defaultValue={nextMinute(target.when * 1000 - 60000)} required/>
     </DialogForm>}
@@ -185,16 +203,36 @@ function sharedSummary(item: any) {
 }
 
 export function DoctorPortal({ page, go, user, change, run, version }: any) {
-  const clock = useClock(page === 'appointments', 15000);
+  const clock = useClock(Boolean(user.verified), 15000);
+  const notices = useLoad(user.verified ? '/doctor/appointment-notices' : null, clock + version, true, true);
+  const pendingCount = notices.error ? null : (notices.data?.pending ?? null);
+  const queueStamp = notices.error ? null : notices.data?.queue_revision;
+  const [queueRevision, setQueueRevision] = useState(0);
+  useEffect(() => {
+    if (queueStamp) setQueueRevision(n => n + 1);
+  }, [queueStamp]);
   const professional = useLoad(page === 'profile' ? '/doctor/profile' : null, version);
-  const visits = useLoad(user.verified && (page === 'overview' || page === 'appointments') ? '/appointments' : null, version);
+  const visits = useLoad(user.verified && (page === 'overview' || page === 'appointments') ? '/appointments' : null,
+    version + queueRevision, true, true);
   const shared = useLoad(user.verified && (page === 'patients' || page === 'overview') ? '/doctor/patients' : null, version);
   const prescriptions = useLoad(user.verified && page === 'prescriptions' ? '/doctor/prescriptions' : null, version);
   const [active, setActive] = useState<string | null>(null);
   const records = useLoad(user.verified && active && page === 'patients' ? '/doctor/patients/' + active : null, version);
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
-  if (page === 'profile') return <><PageHead title="Professional profile" description="Your clinician account and verification status."/><Card title={user.name}>
+  const notice = pendingCount > 0 && <Alert><strong>{pendingCount} appointment {pendingCount === 1 ? 'request' : 'requests'} awaiting your decision</strong>
+    {page !== 'appointments' && <p><button type="button" className="button secondary small" onClick={() => go('appointments')}>Review requests</button></p>}
+  </Alert>;
+  const decideButtons = (item: any) => item.status === 'requested' && <>
+    <button type="button" className="button primary small" disabled={item.when * 1000 <= clock}
+      title={item.when * 1000 <= clock ? 'This appointment time has passed. Decline it and request a new booking.' : undefined}
+      onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'approved'}, 'Appointment approved')}>
+      {item.when * 1000 <= clock ? 'Time passed' : 'Approve'}
+    </button>
+    <button type="button" className="button secondary small"
+      onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'declined'}, 'Appointment declined')}>Decline</button>
+  </>;
+  if (page === 'profile') return <><PageHead title="Professional profile" description="Your clinician account and verification status."/>{notice}<Card title={user.name}>
     <Row Icon={UserRound} title={user.email} note="Account email"/><Row Icon={ShieldCheck} title="Clinical verification"><Pill value={user.verified ? 'verified' : 'pending'}/></Row>
     <State state={professional}>{(data: any) => <Row Icon={ClipboardPlus} title="Professional registration" note={data.registration || "No number on file"}/>}</State>
     <Row Icon={LockKeyhole} title="Authenticator" note="Two-factor authentication is enabled."/>
@@ -204,18 +242,21 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
     <Card title="Application reference" note="Share this reference only with WellNexa’s reviewer."><code>{user.id}</code>
       <div className="top-gap"><button className="button secondary" onClick={change}>Refresh status</button></div></Card></>;
   return <>
+    {notice}
     {page === 'overview' && <><PageHead title={'Welcome, ' + user.name} description="Review appointment requests and manage patient care."/>
       <div className="grid columns"><Card title="Appointment requests" action={<button className="button secondary small" onClick={() => go('appointments')}>See appointments</button>}>
         <State state={visits}>{(items: any[]) => {
-          const requests = items.filter(i => i.status === 'requested');
-          return requests.length ? requests.map(item => <AppointmentRow item={item} role="doctor" key={item.id}/>) : <Empty Icon={CalendarDays}>No appointments awaiting review.</Empty>;
+          const requests = items.filter(i => i.status === 'requested' && i.when * 1000 > clock);
+          return requests.length ? requests.map(item => <AppointmentRow item={item} role="doctor" key={item.id}>{decideButtons(item)}</AppointmentRow>) : <Empty Icon={CalendarDays}>No appointments awaiting review.</Empty>;
         }}</State></Card><Card title="Patients sharing records" action={<button className="button secondary small" onClick={() => go('patients')}>Open patients</button>}>
         <State state={shared}>{(items: any[]) => items.length ? items.map(item => <Row key={item.id} Icon={UserRound} title={item.name} note={item.categories.map(title).join(', ')}/>) :
           <Empty Icon={UserRound}>Patients appear here when they grant access.</Empty>}</State></Card></div></>}
     {page === 'appointments' && <><PageHead title="Appointments" description="Approve requests, complete visits and issue prescriptions."/>
-      <Card title="Appointment queue"><State state={visits}>{(items: any[]) => items.length ? items.map(item => <AppointmentRow item={item} role="doctor" key={item.id}>
-        {item.status === 'requested' && <><button className="button primary small" disabled={item.when * 1000 <= clock} title={item.when * 1000 <= clock ? 'This appointment time has passed. Decline it and request a new booking.' : undefined} onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'approved'}, 'Appointment approved')}>{item.when * 1000 <= clock ? 'Time passed' : 'Approve'}</button>
-          <button className="button secondary small" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'declined'}, 'Appointment declined')}>Decline</button></>}
+      <Card title="Appointment queue"><State state={visits}>{(items: any[]) => items.length ?
+        [...items].sort((a, b) => Number(b.status === 'requested' && b.when * 1000 > clock) -
+          Number(a.status === 'requested' && a.when * 1000 > clock) || a.when - b.when)
+          .map(item => <AppointmentRow item={item} role="doctor" key={item.id}>
+        {decideButtons(item)}
         {['approved','completed'].includes(item.status) && <button className="button primary small" onClick={() => { setTarget(item); setModal('prescribe'); }}>Issue prescription</button>}
         {item.status === 'approved' && <>{item.when * 1000 <= Date.now() && <button className="button secondary small" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Complete</button>}<button className="button secondary small" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button></>}
       </AppointmentRow>) : <Empty Icon={CalendarDays}>You don’t have any appointments yet.</Empty>}</State></Card></>}

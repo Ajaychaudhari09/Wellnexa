@@ -3,9 +3,9 @@ from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
-from . import food_barcode, nlp, schemas as S, storage
+from . import food_barcode, food_label, nlp, schemas as S, storage
 from .auth import attempt, authenticate, digest, transaction
 from .care import appointments, patient, timestamp
 from .fitness_sync import HISTORY_KIND, fingerprint, history_id, remember_key
@@ -451,12 +451,62 @@ def log_barcode(data: S.FoodBarcodeEntry, db=Depends(transaction, scope="functio
     if data.portion_unit:
         payload.update(entered_amount=data.amount, entered_unit=data.portion_unit)
     ident = digest("food-barcode-entry:" + data.preview_token)[:32]
+    return _save_scanned_food(db, user, ident, payload)
+
+
+@router.post("/health/foods/label")
+def preview_food_label(request: Request, file: UploadFile = File()):
+    # Reuse the sandboxed, size-limited OCR subprocess, without storing the photo.
+    from .files import detect_media, worker
+    with connect(write=False) as db:
+        user = patient(user=authenticate(request, db))
+    if file.size is not None and file.size > food_label.IMAGE_LIMIT:
+        raise HTTPException(413, "Choose a nutrition-label photo of 5 MB or less.")
+    raw = file.file.read(food_label.IMAGE_LIMIT + 1)
+    if len(raw) > food_label.IMAGE_LIMIT:
+        raise HTTPException(413, "Choose a nutrition-label photo of 5 MB or less.")
+    media = detect_media(raw)
+    if media not in ("image/jpeg", "image/png", "image/webp"):
+        raise HTTPException(415, "Choose a JPEG, PNG or WebP photo of the printed nutrition label.")
+    with connect() as db:
+        if not attempt(db, digest("food-label:" + user["id"]), 6, 3600):
+            raise HTTPException(429, "Too many nutrition-label scans. Try another hour or use the food catalog.")
+    if not food_label.SCAN_SLOT.acquire(blocking=False):
+        raise HTTPException(503, "A nutrition label is already being read. Try again shortly.")
+    try:
+        # The shared worker bounds image size and runtime. We read text only.
+        result = worker(raw, media, "food_label", "extract")
+    finally:
+        food_label.SCAN_SLOT.release()
+    pages = result.get("pages") or []
+    if not pages or float(pages[0].get("confidence") or 0) < 60:
+        raise HTTPException(422, "The label wasn’t clear enough. Crop one well-lit nutrition column and try again.")
+    draft = food_label.parse_label(pages[0]["text"])
+    return {**draft, "preview_token": food_label.issue_preview(user["id"], draft["basis"])}
+
+
+@router.post("/health/foods/label/log", status_code=201)
+def log_food_label(data: food_label.LabelEntry, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    if data.day > local_day(get_profile(db, user["id"])):
+        raise HTTPException(422, "Choose today or an earlier date.")
+    if food_label.verify_preview(data.preview_token, user["id"]) != data.unit or data.amount < 0.1:
+        raise HTTPException(422, "Use the printed unit and enter a portion between 0.1 and 5000.")
+    reference = dict.fromkeys(food_barcode.NUTRIENTS)
+    reference.update(data.nutrients.model_dump())
+    payload = {"food": data.food, "source": food_label.SOURCE, "amount": data.amount, "unit": data.unit,
+               "meal": data.meal, "day": data.day.isoformat(),
+               "nutrients": food_barcode.portion_nutrients(reference, data.amount)}
+    ident = digest("food-label-entry:" + data.preview_token)[:32]
+    return _save_scanned_food(db, user, ident, payload)
+
+
+def _save_scanned_food(db, user, ident, payload):
     existing = db.execute("SELECT * FROM entries WHERE id=? AND owner=? AND kind='food'",
                           (ident, user["id"])).fetchone()
     if existing:
         prev = unpack(existing)
-        if any(prev.get(key) != payload.get(key) for key in ("amount", "unit", "meal", "day", "entered_amount", "entered_unit")):
-            raise HTTPException(409, "This scan was already logged. Scan again to log a different portion.")
+        if any(prev.get(key) != payload.get(key) for key in ("food", "nutrients", "amount", "unit", "meal", "day", "entered_amount", "entered_unit")):
+            raise HTTPException(409, "This scan was already logged. Start a new scan to log a different entry.")
         return {"id": ident}
     put(db, user["id"], "food", payload, ident)
     audit(db, user["id"], "created", "food")

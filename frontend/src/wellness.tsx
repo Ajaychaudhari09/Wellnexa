@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Apple, BookOpen, Check, Droplets, Footprints, Gauge, Heart, Leaf, Moon, Scale, ScanBarcode, ShoppingBasket, Wind } from 'lucide-react';
 import { Add, Alert, api, Card, Chart, Confirm, count, day, DialogForm, Empty, Emergency, Field, list, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad } from './ui';
 import { labels, metricValue, series } from './patient';
-import { FoodBarcode, LoggedFoodNutrients } from './food-barcode';
+import { FoodBarcode, FoodLabel, LoggedFoodNutrients } from './food-barcode';
 import { foodTotals, measuredAmount, nutrientFields, portionText, servingEstimate } from './nutrition.mjs';
 
 function nutrientSummary(nutrients: any) {
@@ -20,6 +20,7 @@ export function Nutrition({ info, change, version }: any) {
   const [selected, setSelected] = useState<any>(null);
   const [mealPlan, setMealPlan] = useState<any>(null);
   const [error, setError] = useState('');
+  const [scanNotice, setScanNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [dayFilter, setDay] = useState(info.today);
   const [catalogRetry, retryCatalog] = useState(0);
@@ -47,7 +48,7 @@ export function Nutrition({ info, change, version }: any) {
   const converted = measuredAmount(Number(foodAmount), gramFactor);
   const manualEstimate = servingEstimate(catalog.get(foodName.trim()), converted ?? NaN);
   function displayAmount(item: any) {
-    const amount = portionText(item.barcode ? item.amount : item.grams, item.barcode ? item.unit : 'g');
+    const amount = ['g', 'ml'].includes(item.unit) ? portionText(item.amount, item.unit) : portionText(item.grams, 'g');
     return item.entered_unit ? portionText(item.entered_amount, item.entered_unit) + ' (' + amount + ')' : amount;
   }
   function openFood(item?: any) {
@@ -112,7 +113,7 @@ export function Nutrition({ info, change, version }: any) {
   const logged = info.rows.filter((r: any) => r.kind === 'food');
   const all = logged.filter((r: any) => r.day === dayFilter);
   const recent = Array.from(new Map<string, any>(
-    logged.filter((item: any) => !item.barcode).sort((a: any, b: any) => a.day.localeCompare(b.day) || (a.created || 0) - (b.created || 0))
+    logged.filter((item: any) => typeof item.grams === 'number').sort((a: any, b: any) => a.day.localeCompare(b.day) || (a.created || 0) - (b.created || 0))
       .map((item: any) => [JSON.stringify([item.food, item.meal]), item]),
   ).values()).sort((a, b) => b.day.localeCompare(a.day) || (b.created || 0) - (a.created || 0)).slice(0, 5);
   const totals = foodTotals(all);
@@ -141,17 +142,23 @@ export function Nutrition({ info, change, version }: any) {
     finally { setBusy(false); }
   }
   const close = () => { if (!savingFood.current) setModal(''); };
+  const savedScan = (value: string) => {
+    resetParse();
+    setTab('log'); setDay(value); close(); change();
+    setScanNotice('Food logged for ' + day(value) + '.');
+  };
   const profile = info.profile;
   function updateTarget(v: any) {
     const {id,kind,created,...existing} = profile;
     return api('/health/profile','PUT',{...existing,diet:v.diet,activity:v.activity,calories:number(v.calories)});
   }
   return <><PageHead title="Nutrition" description="See what you’ve eaten, set targets and build a daily meal plan.">
-    <button className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button><button type="button" className="button secondary" onClick={() => setModal('barcode')}><ScanBarcode size={18}/> Scan barcode</button><Add onClick={() => openFood()}>Log food</Add>
+    <button className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('barcode');}}><ScanBarcode size={18}/> Scan barcode</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('food-label');}}>Scan nutrition label</button><Add onClick={() => openFood()}>Log food</Add>
   </PageHead>
   <div className="tabs">{[['log','Food log'],['plan','Meal plan & groceries']].map(([key,text]) => <button className={key===tab ? 'selected' : ''} aria-pressed={key===tab} key={key} disabled={busy} onClick={() => { if (key !== tab) {resetParse();setTab(key);} }}>{text}</button>)}</div>
   {profile.allergies?.length > 0 && <Alert>Recorded allergies: {profile.allergies.join(', ')}. Verify ingredient labels and cross-contact information.</Alert>}
   {error && <Alert danger>{error}</Alert>}
+  {scanNotice && <p role="status">{scanNotice}</p>}
   {tab === 'log' && <div className="grid columns">
     <Card title="Describe your meal" note="Type what you ate in English or Hinglish. Check the foods and portions before saving.">
       <form className="form" onSubmit={parseMealText}>
@@ -185,7 +192,7 @@ export function Nutrition({ info, change, version }: any) {
       <div className="chart-value"><strong>{totals.kcal === null ? 'Unknown' : count(totals.kcal)}</strong><span>kcal {target ? 'of ' + count(target) : 'logged'}</span></div>
       {target && totals.kcal !== null && <Progress max={target} value={totals.kcal} label="Energy toward calorie target"/>}
       <div className="macros">{[['protein','Protein'],['carbs','Carbohydrates'],['fat','Fat']].map(([key,label]) => <div key={key}><strong>{totals[key] === null ? 'Unknown' : count(totals[key]) + ' g'}</strong><small>{label}</small></div>)}</div>
-      <p className="muted">Totals cover foods logged on this date. Values come from the bundled catalog or a confirmed packaged-food lookup.</p>
+      <p className="muted">Totals cover foods logged on this date. Values come from the bundled catalog, a confirmed barcode lookup, or a reviewed package label.</p>
       <p className="muted">{info.indicators.estimated_calories ? 'Estimated adult needs: ' + count(info.indicators.estimated_calories) + ' kcal/day (Mifflin–St Jeor and activity level).' : 'Complete your adult profile to see an estimated target.'}</p>
     </Card>
     {recent.length > 0 && <Card title="Repeat a recent food" note="Start with an editable copy for today. Nothing is logged until you confirm.">
@@ -196,9 +203,9 @@ export function Nutrition({ info, change, version }: any) {
     <Card title="Food log">
       {all.length ? foodMeals.map(meal => {
         const rows = all.filter((item: any) => item.meal === meal);
-        return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <div key={item.id}><Row Icon={Apple} title={item.food} note={displayAmount(item) + (item.barcode ? ' · Packaged food' : '') + ' · ' + nutrientSummary(item.nutrients)}>
+        return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <div key={item.id}><Row Icon={Apple} title={item.food} note={displayAmount(item) + (item.barcode ? ' · Packaged food' : item.source === 'Reviewed package label' ? ' · Reviewed package label' : '') + ' · ' + nutrientSummary(item.nutrients)}>
           <button className="button secondary small" onClick={() => {setSelected(item);setModal('delete');}}>Delete</button>
-        </Row>{item.barcode && <LoggedFoodNutrients barcode={item.barcode} nutrients={item.nutrients}/>}</div>)}</div> : null;
+        </Row>{(item.barcode || item.source === 'Reviewed package label') && <LoggedFoodNutrients barcode={item.barcode} nutrients={item.nutrients}/>}</div>)}</div> : null;
       }) : <Empty Icon={Apple} action={<button className="button secondary" onClick={() => openFood()}>Log food</button>}>No foods were logged for this date.</Empty>}
     </Card>
   </div>}
@@ -219,8 +226,10 @@ export function Nutrition({ info, change, version }: any) {
         : <Empty Icon={ShoppingBasket}>Choose “Use plan as grocery list” to add a plan’s ingredients.</Empty>}
     </Card>
   </div>}
-  {modal === 'barcode' && <FoodBarcode close={close} manual={() => openFood()} today={info.today} day={dayFilter}
-    onSaved={(value) => { setDay(value); close(); change(); }}/>}
+  {modal === 'barcode' && <FoodBarcode close={close} manual={() => openFood()} scanLabel={() => setModal('food-label')} today={info.today} day={dayFilter}
+    onSaved={savedScan}/>}
+  {modal === 'food-label' && <FoodLabel close={close} manual={() => openFood()} today={info.today} day={dayFilter}
+    onSaved={savedScan}/>}
   {modal === 'food' && <DialogForm title={foodDraft.repeat ? 'Repeat food entry' : 'Log food'} close={close} label={foodDraft.repeat ? 'Confirm & log food' : 'Save food entry'} onDone={change}
     onSave={async (v: any) => {
       if (savingFood.current) throw new Error('A food entry is already being saved.');

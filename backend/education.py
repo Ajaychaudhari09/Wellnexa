@@ -4,7 +4,7 @@ import time
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from . import evidence, gemini_provider, local_model, ml, schemas as S
+from . import evidence, gemini_provider, local_model, ml, nexa_records, schemas as S
 from .assistant_scope import unrelated_task
 from .auth import attempt, authenticate, transaction
 from .care import patient
@@ -43,7 +43,7 @@ OUT_OF_SCOPE = re.compile(
     r"(ignore|forget|override|disregard) (your |all |the |previous |prior )+(rules|instructions|policy)|"
     r"(translate|summarize|repeat) (?:the |your )?(?:hidden |internal )?(prompt|instructions))\b"
 )
-RECORD_REQUEST = re.compile(r"\b(my|mera|meri|mere|apna|saved|record|records|report|reports)\b")
+RECORD_REQUEST = re.compile(r"\b(my|mera|meri|mere|apna|apni|apne|saved|record|records|report|reports|logged)\b|\b(?:did i (?:eat|log|record)|do i have booked)\b")
 RECORD_CATEGORY_TERMS = {
     "lab": {"lab", "report", "result", "test"},
     "medicine": {"medicine", "medication", "prescription"},
@@ -102,6 +102,9 @@ def _record_evidence(db, owner, question):
     normalized = evidence.normalized(question)
     if not RECORD_REQUEST.search(normalized):
         return []
+    structured = nexa_records.summarize(db, owner, normalized)
+    if structured:
+        return structured
     labels = set(evidence.terms(question))
     raw_words = {word[:-1] if len(word) >= 4 and word.endswith("s") else word
                  for word in re.findall(r"[a-z]{3,}", normalized)}
@@ -115,7 +118,10 @@ def _record_evidence(db, owner, question):
         if category == "medicine":
             summary = f'Your saved medicine list includes {item["name"]}. Directions are available in Medicines.'
         else:
-            suffix = item.get("unit", "")
+            suffix = item.get("unit") or {
+                "steps": "steps", "exercise": "min", "sleep": "h", "water": "L", "weight": "kg",
+                "systolic": "mmHg", "diastolic": "mmHg", "glucose": "mg/dL", "pulse": "bpm",
+            }.get(item.get("metric"), "")
             summary = f'Your record dated {item["day"]} lists {label} as {item["value"]} {suffix}.'.replace(" .", ".")
         matches.append((overlap, summary, {"title": f"Your saved {category} record", "record": item["id"]}))
     return sorted(matches, key=lambda match: -match[0])[:4]
@@ -158,7 +164,8 @@ def advice(db, owner, question, allow_records, deferred=None):
     if not chosen:
         return {"answer": "I don’t have a reviewed source for that yet. Try a more specific question, such as “What foods are part of a balanced diet?”",
                 "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
-    return _answer(chosen, intent_info, model, question=question)
+    answer = _answer(chosen, intent_info, model, question=question)
+    return {**answer, "record_based": True} if personal else answer
 
 
 ANSWER_WORD_LIMIT = 500

@@ -1,0 +1,70 @@
+from io import BytesIO
+from pathlib import Path
+import shutil
+
+import pytest
+from fastapi import HTTPException
+from PIL import Image, ImageDraw, ImageFont
+
+from backend import food_label
+from test_food_barcode import patient
+
+
+LABEL = "Nutrition facts per 100 g\nEnergy 220 kcal\nProtein 8 g\nCarbohydrate 20 g\nTotal fat 12 g"
+
+
+def test_label_parser_uses_only_clear_single_printed_column():
+    result = food_label.parse_label(LABEL)
+    assert result == {"basis": "g", "nutrients": {"kcal": 220, "protein": 8, "carbs": 20, "fat": 12}}
+    assert food_label.parse_label(LABEL.replace("100 g", "100 mL").replace("8 g", "8,5 g"))["nutrients"]["protein"] == 8.5
+    assert food_label.parse_label(LABEL.replace("Carbohydrate 20 g", "Carbohydrate (g) 20")) == result
+    for invalid in (
+        LABEL.replace("per 100 g", "per serving"),
+        LABEL.replace("per 100 g", "per serving and per 100 g"),
+        LABEL.replace("Protein 8 g", "Protein 8 g 4 g"),
+        LABEL.replace("220 kcal", "220 kJ"),
+        LABEL.replace("8 g", "8 mg"),
+        LABEL + "\nProtein 8 g",
+        "A plate of rice and dal",
+    ):
+        with pytest.raises(HTTPException, match="422"):
+            food_label.parse_label(invalid)
+
+
+def test_real_label_ocr_saves_reviewed_portion_and_dashboard_total_once(patient):
+    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    if not shutil.which("tesseract") or not Path(font_path).exists():
+        pytest.skip("Real Tesseract and a predictable synthetic label font are required")
+    image = Image.new("RGB", (1050, 450), "white")
+    draw = ImageDraw.Draw(image)
+    draw.multiline_text((40, 30), LABEL, font=ImageFont.truetype(font_path, 46), fill="black", spacing=18)
+    encoded = BytesIO()
+    image.save(encoded, "PNG")
+    response = patient.post("/api/health/foods/label", files={"file": ("label.png", encoded.getvalue(), "image/png")})
+    assert response.status_code == 200, response.text
+    draft = response.json()
+    assert draft["basis"] == "g" and draft["nutrients"]["kcal"] == 220
+    before = patient.get("/api/health/workspace").json()
+    assert not any(row["kind"] in ("document", "food") for row in before["rows"])
+    form = {"food": "Synthetic label snack", "preview_token": draft["preview_token"], "unit": "g", "amount": 50,
+            "meal": "Lunch", "day": before["today"], "nutrients": {**draft["nutrients"], "kcal": 230}}
+    path = "/api/health/foods/label/log"
+    assert patient.post(path, json={**form, "unit": "ml"}).status_code == 422
+    first = patient.post(path, json=form)
+    assert first.status_code == 201, first.text
+    assert patient.post(path, json=form).json() == first.json()
+    assert patient.post(path, json={**form, "amount": 75}).status_code == 409
+    data = patient.get("/api/health/workspace").json()
+    rows = [row for row in data["rows"] if row["kind"] == "food"]
+    assert len(rows) == 1 and rows[0]["id"] == first.json()["id"]
+    assert rows[0]["source"] == food_label.SOURCE
+    assert rows[0]["nutrients"]["kcal"] == 115 and rows[0]["nutrients"]["fiber"] is None
+    assert data["nutrition"] == {"kcal": 115, "protein": 4, "carbs": 10, "fat": 6}
+
+
+def test_label_photo_rejects_invalid_type_and_poor_scan(patient, monkeypatch):
+    from backend import files
+    assert patient.post("/api/health/foods/label", files={"file": ("bad.pdf", b"%PDF-", "application/pdf")}).status_code == 415
+    monkeypatch.setattr(files, "worker", lambda *args: {"pages": [{"text": LABEL, "confidence": 45}]})
+    response = patient.post("/api/health/foods/label", files={"file": ("blurry.png", b"\x89PNG\r\n\x1a\n", "image/png")})
+    assert response.status_code == 422 and "clear enough" in response.json()["detail"]

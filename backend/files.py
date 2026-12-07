@@ -166,7 +166,7 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
 @router.get("")
 def list_documents(db=Depends(transaction, scope="function"), user=Depends(patient)):
     audit(db, user["id"], "viewed", "documents")
-    return [{key: value for key, value in item.items() if key not in ("pages", "candidates", "eye_findings", "review_note", "retry_count", "idempotency_keys")}
+    return [{key: value for key, value in item.items() if key not in ("pages", "candidates", "eye_findings", "report_sections", "review_note", "retry_count", "idempotency_keys")}
             for item in entries(db, user["id"], ["document"])]
 
 
@@ -244,6 +244,8 @@ def confirm_document(ident: str, data: ConfirmRequest, db=Depends(transaction, s
             raise HTTPException(409, "Idempotency key reused with a different payload.")
         return idemp[data.idempotency_key]["response"]
 
+    if doc.get("report_review_mode") == "narrative":
+        raise HTTPException(422, "Save narrative findings as a private document review note, not a lab result.")
     expected_kind = {"report": "lab", "prescription": "prescription"}.get(doc.get("type"))
     if not expected_kind or any(
         ("lab" if item.lab is not None else "prescription") != expected_kind for item in data.items
@@ -276,7 +278,10 @@ def confirm_document(ident: str, data: ConfirmRequest, db=Depends(transaction, s
             detected = cand.get("detected") or {}
             if item.lab:
                 confirmed_data = item.lab.model_dump(mode="json")
-                user_corrected = any(confirmed_data.get(k) != detected.get(k) for k in ("name", "value", "unit", "low", "high"))
+                user_corrected = (
+                    any(confirmed_data.get(k) != detected.get(k) for k in ("name", "value", "unit", "low", "high"))
+                    or bool(detected.get("day") and confirmed_data["day"] != detected["day"])
+                )
                 rec_id = put(db, user["id"], "lab", {**confirmed_data, "document": ident, "candidate_id": item.candidate_id})
             else:
                 confirmed_data = item.prescription.model_dump(mode="json")
@@ -375,7 +380,7 @@ def run_one():
     with connect() as db:
         changed = db.execute("UPDATE documents SET state='done',lease=0 WHERE id=? AND lease=?", (row["id"], lease))
         if changed.rowcount:
-            put(db, row["owner"], "document", {**{k: v for k, v in payload(item).items() if k not in ("error", "pages", "candidates", "eye_findings", "report_type", "warnings")}, **info, "status": "failed" if "error" in info else "needs_review"}, row["id"])
+            put(db, row["owner"], "document", {**{k: v for k, v in payload(item).items() if k not in ("error", "pages", "candidates", "eye_findings", "report_type", "report_review_mode", "report_sections", "warnings")}, **info, "status": "failed" if "error" in info else "needs_review"}, row["id"])
             audit(db, row["owner"], "extraction_complete", "document")
     return True
 

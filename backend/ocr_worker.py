@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
+from datetime import date
 
 import fitz
 from PIL import Image, ImageOps
@@ -20,15 +22,82 @@ LAB_NAMES = {
     "hdl": "HDL", "ldl": "LDL", "triglycerides": "Triglycerides", "tsh": "TSH",
     "wbc": "White blood cell count", "white blood cell count": "White blood cell count",
 }
-TEST = "|".join(sorted(map(re.escape, LAB_NAMES), key=len, reverse=True))
-LAB_LINE = re.compile(rf"^\s*({TEST})\s*[:|]?\s+(-?\d+(?:\.\d+)?)\s*([%µμA-Za-z0-9/\^·]+)(?:\s+\(?(-?\d+(?:\.\d+)?)\s*[-–]\s*(-?\d+(?:\.\d+)?)\)?)?", re.I)
+# Correct O only inside a decimal-shaped value containing at least one actual digit.
+# Never repair integer-looking tokens, labels, units, OD/OS, or missing decimal punctuation.
+NUMBER = (r"[+\-−]?(?:(?:\d{1,3}(?:,\d{3})+|\d{1,12})(?:\.\d{1,8})?"
+          r"|(?=[0-9O.]*[0-9])[0-9O]{1,7}\.[0-9O]{1,7})")
+# Require an actual recognized unit after the numeric result; a number or reference range is not a unit.
+UNITS = re.compile(
+    r"(?:%|(?:mg|mcg|[µμu]g|ng|pg|g|mmol|[µμu]mol|mol|mIU|IU|mU|U|meq|cells)\s*/\s*(?:d[lL]|m[lL]|[lL]|[µμu][lL]|mm[³3])"
+    r"|(?:x\s*)?10\s*\^\s*(?:3|6|9|12)\s*/\s*(?:[µμu][lL]|[lL])"
+    r"|(?:cells|RBCs?|WBCs?)?\s*/\s*(?:HPF|LPF)|mm\s*/\s*h(?:r|our)?|f[lL]|pg|seconds?|sec)", re.I)
+LAB_LINE = re.compile(
+    rf"^\s*(?P<label>[A-Za-z][A-Za-z0-9 ()%/+.&_-]{{0,75}}?)\s*(?:[:|]\s*|\s+)"
+    rf"(?P<value>{NUMBER})\s*\|?\s*(?P<flag>[HL]\b)?\s*(?P<unit>{UNITS.pattern})"
+    rf"(?:\s*[HL]\b)?(?:\s*\|?\s*\(?(?P<low>{NUMBER})\s*[-–—]\s*(?P<high>{NUMBER})\)?)?\s*$", re.I)
+COLLECTION_DATE = re.compile(
+    r"^\s*(?:sample collection date|specimen collection date|collection date|sample collected(?: on)?|specimen collected(?: on)?|collected(?: on)?)"
+    r"\s*(?:[:|]\s*|\s+)(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4})\b", re.I)
+
+
+def collected_day(text):
+    values = set()
+    for line in text.splitlines():
+        if not (match := COLLECTION_DATE.match(line)):
+            continue
+        parts = re.split("[-/]", match[1])
+        first, second, third = map(int, parts)
+        if len(parts[0]) == 4:
+            y, m, d = first, second, third
+        elif first > 12 and second <= 12:
+            y, m, d = third, second, first
+        elif second > 12 and first <= 12:
+            y, m, d = third, first, second
+        else:
+            return None  # Do not guess a regional date order.
+        try:
+            values.add(date(y, m, d).isoformat())
+        except ValueError:
+            return None
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def lab_candidate(line, day):
+    literal_power = re.sub(r"10([³⁶⁹¹²]+)", lambda m: "10^" + unicodedata.normalize("NFKC", m[1]), line)
+    clean = unicodedata.normalize("NFKC", literal_power).replace("−", "-").replace("∕", "/").replace("×", "x")
+    match = LAB_LINE.fullmatch(clean)
+    if not match:
+        return None
+    label = " ".join(match["label"].split())
+    # Exclude common administrative and reference-only rows, even if they contain a unit.
+    if re.search(r"\b(?:reference|normal range|patient|sample|specimen|collection|age|address|doctor|page|method|control|calibrator|threshold|target|dose|medication|refill|instruction|weight|height|visual acuity|intraocular pressure|iop|od|os|ou|right eye|left eye|both eyes)\b", label, re.I):
+        return None
+    def parsed(key):
+        return float(match[key].upper().replace("O", "0").replace(",", "")) if match[key] else None
+
+    value, low, high = parsed("value"), parsed("low"), parsed("high")
+    if abs(value) > 1e7 or (low is not None and low >= high):
+        return None
+    unit = re.sub(r"\s*/\s*", "/", match["unit"])
+    unit = re.sub(r"\s+", " ", unit).replace("μ", "µ")
+    if exponent := re.fullmatch(r"(?:x\s*)?10\s*\^\s*(3|6|9|12)/([µu]l|l)", unit, re.I):
+        base = "L" if exponent[2].casefold() == "l" else "µL"
+        unit = f"10^{exponent[1]}/{base}"
+    unit = {"g/dl":"g/dL", "mg/dl":"mg/dL", "mg/l":"mg/L", "mmol/l":"mmol/L", "µmol/l":"µmol/L",
+            "miu/l":"mIU/L", "uiu/ml":"µIU/mL", "u/l":"U/L", "iu/l":"IU/L", "fl":"fL"}.get(unit.casefold(), unit)
+    result = {"name": LAB_NAMES.get(label.casefold(), label), "value": value, "unit": unit, "low": low, "high": high}
+    if day:
+        result["day"] = day
+    repaired = any("O" in (match[key] or "").upper() for key in ("value", "low", "high"))
+    return result, repaired
+
+
 FREQUENCY = re.compile(r"\b(?:once daily|twice daily|three times daily|four times daily|once a day|every \d+ hours?|[01]-[01]-[01]|at bedtime|as needed)\b", re.I)
 DURATION = re.compile(r"\b(?:for\s+)?(\d+\s+(?:days?|weeks?|months?))\b", re.I)
 STRENGTH = re.compile(r"\b\d+(?:\.\d+)?\s*(?:mg\s*/\s*m[lL]|mcg|[µμ]g|mg|g|mL|IU|%)" r"(?![\w.])", re.I)
 FORM = re.compile(r"\b(?:eye drops?|ear drops?|nasal (?:spray|drops?)|tablets?|capsules?|ointment|cream|gel|syrup|solution|suspension|injection)\b", re.I)
 FORM_PREFIX = re.compile(r"^(Tab\.|Cap\.)\s+", re.I)
 DOSE = re.compile(r"\b(?:\d+(?:\.\d+)?\s*(?:drops?|tablets?|capsules?|puffs?|sprays?)\b|(?:apply|instill|take)\s+(?:a thin layer|\d+(?:\.\d+)?\s*(?:mg|mcg|g|mL)\b))(?:\s+(?:in(?:to)?|to|on)\s+(?:the\s+)?(?:right eye|left eye|both eyes|affected area))?", re.I)
-EYE_HEADER = re.compile(r"\b(?:ophthalmology|optometry|eye\s+(?:report|exam(?:ination)?)|spectacle\s+prescription|refraction|tonometry|visual\s+acuity)\b", re.I)
 EYE_SIDE = r"(?P<side>OD|OS|OU|right eye|left eye|both eyes)"
 EYE_LABEL = r"(?P<label>visual acuity|VA|IOP|intraocular pressure|sphere|sph|cylinder|cyl|axis|add)"
 EYE_VALUE = r"(?P<value>\d{1,3}/\d{1,3}|[+\-−]?\d{1,3}(?:\.\d{1,3})?)"
@@ -38,6 +107,72 @@ EYE_PATTERNS = (
     re.compile(rf"^\s*{EYE_LABEL}\b\s+{EYE_SIDE}\b\s*[:=|]?\s*{EYE_VALUE}\s*{EYE_UNIT}?\s*$", re.I),
 )
 EYE_SIDES = {"od": "Right eye (OD)", "os": "Left eye (OS)", "ou": "Both eyes (OU)", "right eye": "Right eye", "left eye": "Left eye", "both eyes": "Both eyes"}
+
+
+# An explicit title in the page header determines the format. Words mentioned
+# in findings or prose never override it.
+REPORT_HEADINGS = [
+    ("DEXA", r"(?:DEXA|DXA|BONE DENSITY|BONE DENSITOMETRY)(?: (?:BONE DENSITY|SCAN|STUDY|REPORT|RESULTS)){0,3}"),
+    ("BONE_XRAY", r"(?:BONE|SKELETAL) X[- ]?RAY(?: (?:REPORT|EXAMINATION|RESULTS))?"),
+    ("EYE_EXAM", r"(?:OPHTHALMOLOGY|OPTOMETRY|EYE EXAM(?:INATION)?|EYE REPORT|SPECTACLE PRESCRIPTION|REFRACTION|TONOMETRY)(?: (?:EXAM|REPORT|RESULTS|STUDY))?"),
+    ("MRI", r"(?:MRI|MR IMAGING|MAGNETIC RESONANCE IMAGING)(?: (?:OF (?:THE )?)?(?:SCAN|STUDY|REPORT|RESULTS|BRAIN|HEAD|SPINE|CERVICAL|LUMBAR|THORACIC|KNEE|SHOULDER|HIP|PELVIS|ABDOMEN|BREAST|WRIST|ANKLE|FOOT)(?: [A-Z0-9()/-]+){0,5})?"),
+    ("CT", r"(?:CT (?:SCAN|STUDY|REPORT|HEAD|CHEST|ABDOMEN|PELVIS|BRAIN|SPINE)|COMPUTED TOMOGRAPHY)(?: [A-Z0-9()/-]+){0,7}"),
+    ("ULTRASOUND", r"(?:ULTRASOUND|ULTRASONOGRAPHY|SONOGRAPHY|USG)(?: (?:OF (?:THE )?)?(?:SCAN|STUDY|REPORT|RESULTS|ABDOMEN|PELVIS|ABDOMINOPELVIC|OBSTETRIC|RENAL|THYROID|BREAST|LIVER|DOPPLER|WHOLE)(?: [A-Z0-9()/-]+){0,5})?"),
+    ("XRAY", r"(?:X[- ]?RAY|RADIOGRAPHY|RADIOGRAPH)(?: (?:OF (?:THE )?)?(?:(?:LEFT|RIGHT|BILATERAL) )?(?:REPORT|EXAMINATION|RESULTS|CHEST|HAND|WRIST|ELBOW|SHOULDER|ARM|FOOT|ANKLE|KNEE|FEMUR|TIBIA|HIP|PELVIS|BONE|SPINE|SKELETAL)(?: [A-Z0-9()/-]+){0,5})?"),
+    ("IMAGING", r"(?:RADIOLOGY|DIAGNOSTIC IMAGING) (?:REPORT|RESULTS)"),
+    ("URINALYSIS", r"(?:URINALYSIS|URINE(?: ROUTINE| ANALYSIS| EXAMINATION| MICROSCOPY| TEST)?)(?: (?:REPORT|RESULTS|R/M|R/E)){0,3}"),
+    ("BLOOD_LAB", r"(?:BLOOD (?:TEST|REPORT|RESULTS|PANEL|CHEMISTRY|WORK)|LAB(?:ORATORY)? (?:REPORT|TEST RESULTS|RESULTS)|COMPLETE BLOOD COUNT|CBC|FULL BLOOD COUNT|LIPID PROFILE|THYROID PROFILE|KIDNEY FUNCTION TEST|LIVER FUNCTION TEST)(?: (?:REPORT|RESULTS|PANEL))?"),
+]
+REPORT_HEADINGS = [(kind, re.compile(r"^(?:SYNTHETIC )?(?:" + title + r")[ :.-]*$", re.I)) for kind, title in REPORT_HEADINGS]
+SECTION_HEADER = re.compile(r"^(?P<label>findings?|impression|conclusion|interpretation|observations?)(?:\s*[:–—-]\s*(?P<body>.*)|\s*)$", re.I)
+SECTION_END = re.compile(
+    r"^(?:clinical (?:history|information|indication)|history|indication|technique|comparison|recommendation(?:s)?|"
+    r"patient(?: name| id)?|date of birth|collection date|accession(?: no)?|report date|signed(?: by)?|verified by|radiologist|doctor(?: name)?|"
+    r"referring physician|report prepared by|electronically signed|end of report|page \d+)(?:\b|\s*:)", re.I)
+NARRATIVE_TYPES = frozenset({"EYE_EXAM","DEXA","BONE_XRAY","MRI","CT","ULTRASOUND","XRAY","IMAGING","UNKNOWN","MIXED_REPORT"})
+
+
+def report_heading(text):
+    fallback = None
+    for line in [part.strip() for part in text.splitlines() if part.strip()][:12]:
+        if SECTION_HEADER.fullmatch(line) or re.match(r"^(?:clinical history|clinical indication|indication|technique|comparison)\b", line, re.I):
+            break
+        for kind, pattern in REPORT_HEADINGS:
+            if pattern.fullmatch(re.sub(r"\s+", " ", line)):
+                if kind == "IMAGING":
+                    fallback = kind
+                    continue
+                if kind == "XRAY" and re.search(r"\b(?:hand|wrist|elbow|shoulder|arm|foot|ankle|knee|femur|tibia|hip|pelvis|bone|spine|skeletal)\b", line, re.I):
+                    return "BONE_XRAY"
+                return kind
+    return fallback
+
+
+def narrative_sections(text, page_num):
+    """Copy only labeled source text, preserving lines and provenance."""
+    result, label, lines = [], None, []
+    def flush():
+        body = "\n".join(lines).strip()
+        if label and body:
+            result.append({"label": label, "text": body[:650].strip(), "source_page": page_num})
+
+    for original in text.splitlines():
+        line = " ".join(original.split())
+        if not line:
+            continue
+        heading = SECTION_HEADER.fullmatch(line)
+        if heading:
+            flush()
+            tag = heading["label"].casefold()
+            label = "Impression" if tag in {"impression", "conclusion", "interpretation"} else "Findings"
+            lines = [heading["body"]] if heading["body"] else []
+        elif SECTION_END.match(line) or report_heading(line):
+            flush()
+            label, lines = None, []
+        elif label is not None and len(lines) < 10:
+            lines.append(line)
+    flush()
+    return result[:4]
 
 
 def eye_findings(text, page_num):
@@ -150,27 +285,24 @@ def infer_report_type(candidates):
         return "BLOOD_GLUCOSE"
     if "tsh" in names:
         return "THYROID"
+    if names & {name.casefold() for name in LAB_NAMES.values()}:
+        return "BLOOD_LAB"
     return "UNKNOWN"
 
 
 def parse(text, kind, page_num=1):
     result = []
+    day = collected_day(text) if kind == "report" else None
     for idx, line in enumerate(text.splitlines()):
-        if kind == "report" and (match := LAB_LINE.match(line)):
-            label, value, unit, low, high = match.groups()
-            detected = {
-                "name": LAB_NAMES[label.casefold()],
-                "value": float(value),
-                "unit": unit,
-                "low": float(low) if low else None,
-                "high": float(high) if high else None,
-            }
+        if kind == "report" and (parsed_lab := lab_candidate(line, day)):
+            detected, repaired = parsed_lab
             result.append({
                 **detected,
                 "candidate_id": make_candidate_id(page_num, idx, "lab", detected),
                 "source_page": page_num,
                 "source_text": line.strip()[:240],
                 "kind": "lab",
+                "possible_ocr_character_correction": repaired,
                 "detected": detected,
                 "confirmed": None,
                 "user_corrected": False,
@@ -227,22 +359,45 @@ def extract(raw, media, kind):
                 raise ValueError("Image is too large to process.")
             text, confidence = scan(ImageOps.exif_transpose(image), stop)
             pages.append({"text": text[:20000], "confidence": confidence, "mode": "OCR"})
-    candidates = [candidate for page_num, page in enumerate(pages, 1)
-                  if page["confidence"] is None or page["confidence"] >= 60
-                  for candidate in parse(page["text"], kind, page_num)][:100]
+    readable = [(page_num, page["text"]) for page_num, page in enumerate(pages, 1)
+                if page["confidence"] is None or page["confidence"] >= 60]
     warnings = [f"Page {i + 1} needs manual review." for i, page in enumerate(pages)
                 if not page["text"].strip() or (page["confidence"] is not None and page["confidence"] < 60)]
-    eye_report = kind == "report" and any(EYE_HEADER.search(page["text"]) for page in pages)
-    eyes = [finding for page_num, page in enumerate(pages, 1)
-            if page["confidence"] is None or page["confidence"] >= 60
-            for finding in eye_findings(page["text"], page_num)][:50] if eye_report else []
-    if not candidates and not eyes:
-        warnings.append("No structured fields were recognized. Compare the extracted text with the original or enter the details yourself.")
-    out = {"pages": pages, "candidates": candidates, "warnings": warnings}
-    if kind == "report":
-        out["report_type"] = "EYE_EXAM" if eye_report else infer_report_type(candidates)
+    if kind != "report":
+        candidates = [candidate for page_num, text in readable for candidate in parse(text, kind, page_num)][:100]
+        if not candidates:
+            warnings.append("No structured fields were recognized. Compare the extracted text with the original or enter the details yourself.")
+        return {"pages": pages, "candidates": candidates, "warnings": warnings}
+
+    headings = {heading for _, text in readable if (heading := report_heading(text))}
+    if len(headings) > 1:
+        report_type = "MIXED_LAB" if headings <= {"BLOOD_LAB", "URINALYSIS"} else "MIXED_REPORT"
+    else:
+        report_type = next(iter(headings), None)
+    sections = [section for page_num, text in readable for section in narrative_sections(text, page_num)][:5]
+    if report_type not in NARRATIVE_TYPES and (report_type is not None or not sections):
+        numeric = [candidate for page_num, text in readable for candidate in parse(text, kind, page_num)][:100]
+    else:
+        numeric = []
+    inferred = infer_report_type(numeric)
+    if report_type is None:
+        report_type = inferred
+    elif report_type == "BLOOD_LAB" and inferred != "UNKNOWN":
+        report_type = inferred
+    candidates = numeric if report_type not in NARRATIVE_TYPES else []
+    out = {"pages": pages, "candidates": candidates, "warnings": warnings, "report_type": report_type,
+           "report_review_mode": "narrative" if report_type in NARRATIVE_TYPES else "lab"}
+    if report_type == "EYE_EXAM":
+        eyes = [finding for page_num, text in readable for finding in eye_findings(text, page_num)][:50]
         if eyes:
             out["eye_findings"] = eyes
+    if out["report_review_mode"] == "narrative":
+        out["report_sections"] = sections
+        if not sections and not out.get("eye_findings"):
+            warnings.append("No labeled findings or impression were recognized. Compare the original and enter a private note; nothing is inferred.")
+    elif not candidates:
+        warnings.append("No clear numeric result and unit were recognized. Compare the extracted text with the original before entering values.")
+
     return out
 
 

@@ -281,10 +281,12 @@ def test_verified_signup_can_ocr_a_scanned_report_and_save_only_after_confirmati
     monkeypatch.setattr(email_service, "send_account_mail", capture)
     client, account = register_patient()
     outsider, _ = register_patient()
-    image = Image.new("RGB", (1100, 300), "white")
+    image = Image.new("RGB", (1300, 360), "white")
     draw = ImageDraw.Draw(image)
     draw.text((42, 38), "LAB RESULTS", font=font, fill="black")
-    draw.text((42, 120), "Hemoglobin 13.2 g/dL (12.0-15.0)", font=font, fill="black")
+    draw.text((42, 109), "Collection date: 2026-10-27", font=font, fill="black")
+    draw.text((42, 181), "Hemoglobin 13.2 g/dL (12.0-15.0)", font=font, fill="black")
+    draw.text((42, 253), "Alanine aminotransferase 35 U/L (7-56)", font=font, fill="black")
     buf = io.BytesIO()
     image.save(buf, format="PNG", dpi=(300, 300))
     def upload():
@@ -304,17 +306,25 @@ def test_verified_signup_can_ocr_a_scanned_report_and_save_only_after_confirmati
     assert review["status"] == "needs_review", review
     candidate = next(item for item in review["candidates"] if item["name"].casefold() == "hemoglobin")
     assert candidate["value"] == 13.2
+    assert candidate["day"] == "2026-10-27"
+    assert {item["name"] for item in review["candidates"]} == {"Hemoglobin", "Alanine aminotransferase"}
     assert outsider.get(path).status_code == 404
     workspace = client.get("/api/health/workspace").json()
     assert not any(row["kind"] == "lab" for row in workspace["rows"])
-    payload = {"idempotency_key": "verified-scan-test", "items": [{
-        "candidate_id": candidate["candidate_id"], "lab": {
-            "name": candidate["name"], "value": 13.2, "unit": "g/dL", "day": workspace["today"],
-        },
-    }]}
+    payload = {
+        "idempotency_key": "verified-scan-batch",
+        "items": [{"candidate_id": item["candidate_id"], "lab": item["detected"]}
+                  for item in review["candidates"]],
+    }
+    confirmation = client.post(f"{path}/confirm", json=payload)
+    assert confirmation.status_code == 200, confirmation.text
+    assert confirmation.json()["document_status"] == "confirmed"
     assert client.post(f"{path}/confirm", json=payload).status_code == 200
-    rows = client.get("/api/health/workspace").json()["rows"]
-    assert len([row for row in rows if row["kind"] == "lab"]) == 1
+    rows = [row for row in client.get("/api/health/workspace").json()["rows"] if row["kind"] == "lab"]
+    assert {(row["name"], row["value"], row["unit"], row["day"], row["document"]) for row in rows} == {
+        ("Hemoglobin", 13.2, "g/dL", "2026-10-27", up.json()["id"]),
+        ("Alanine aminotransferase", 35.0, "U/L", "2026-10-27", up.json()["id"]),
+    }
 
 
 @pytest.mark.parametrize("category, text, expected_kind", [
@@ -469,3 +479,72 @@ def test_document_upload_rechecks_session_after_file_validation(monkeypatch):
         count = db.execute("SELECT count(*) FROM entries WHERE owner=? AND kind='document'",
                            (info["id"],)).fetchone()[0]
     assert count == 0
+
+
+
+def test_report_ocr_never_invents_unit_or_ambiguous_date():
+    from backend.ocr_worker import parse
+
+    parsed = parse("""Collection date: 06/07/2025
+Alanine aminotransferase 35 U / L 7–56
+Glucose 95 70–99
+Glucose <95 mg/dL
+Reference range 95 mg/dL
+WBC 7.2 109/L
+Platelets 250,000 cells/mm³
+WBC 7.2 × 10⁹/L (4–11)
+""", "report")
+    assert [(item["name"], item["value"], item["unit"]) for item in parsed] == [
+        ("Alanine aminotransferase", 35.0, "U/L"), ("Platelets", 250000.0, "cells/mm3"),
+        ("White blood cell count", 7.2, "10^9/L"),
+    ]
+    assert all("day" not in item for item in parsed)
+
+
+@pytest.mark.parametrize(("title", "expected"), [
+    ("Radiology Report\nX-ray left wrist", "BONE_XRAY"),
+    ("DEXA Bone Density Scan", "DEXA"),
+    ("MRI brain", "MRI"),
+    ("CT chest with contrast", "CT"),
+    ("Ultrasound abdomen", "ULTRASOUND"),
+    ("Unspecified clinical report", "UNKNOWN"),
+])
+def test_narrative_report_sections_are_private_and_cannot_be_saved_as_labs(title, expected):
+    patient, _ = register_patient()
+    other, _ = register_patient()
+    raw = make_pdf(title + "\nFindings: Synthetic finding.\nSoft tissue reviewed.\n"
+                   "Impression: Printed synthetic impression.\nDoctor: do not copy.\nHemoglobin 13.2 g/dL")
+    up = patient.post("/api/health/documents", data={"category": "report"},
+                      files={"file": ("report.pdf", raw, "application/pdf")})
+    assert up.status_code == 202, up.text
+    path = "/api/health/documents/" + up.json()["id"]
+    assert files.run_one()
+    review = patient.get(path).json()
+    assert review["report_type"] == expected and review["report_review_mode"] == "narrative"
+    assert review["report_sections"] == [
+        {"label": "Findings", "text": "Synthetic finding.\nSoft tissue reviewed.", "source_page": 1},
+        {"label": "Impression", "text": "Printed synthetic impression.", "source_page": 1},
+    ]
+    assert not review["candidates"] and "review_note" not in review
+    assert "report_sections" not in patient.get("/api/health/documents").json()[0]
+    assert other.get(path).status_code == 404
+    lab = {"name":"Hemoglobin", "value":13.2, "unit":"g/dL", "day":"2026-10-27"}
+    assert patient.post(path + "/confirm", json={"idempotency_key": "not-a-lab", "items": [{"lab": lab}]}).status_code == 422
+    note = "Findings (page 1)\nSynthetic finding checked."
+    assert patient.patch(path + "/review-note", json={"note": note}).status_code == 200
+    assert patient.get(path).json()["review_note"] == note
+    assert not [row for row in patient.get("/api/health/workspace").json()["rows"] if row["kind"] in {"lab", "note"}]
+
+
+def test_urine_numeric_rows_preserve_units_and_do_not_route_on_incidental_mri():
+    from backend.ocr_worker import extract
+
+    result = extract(make_pdf("Urinalysis report\nRBC 2 /HPF\nProtein | 9O.O | mg/dL | 7O.O - 99.O\n"
+                              "Protein 1OO mg/dL\nOD 1O.O mg/dL\n"
+                              "Finding: Prior MRI report was reviewed."), "application/pdf", "report")
+    assert result["report_type"] == "URINALYSIS" and result["report_review_mode"] == "lab"
+    assert [(row["name"], row["value"], row["unit"]) for row in result["candidates"]] == [
+        ("RBC", 2, "/HPF"), ("Protein", 90, "mg/dL"),
+    ]
+    assert result["candidates"][1]["possible_ocr_character_correction"] is True
+    assert "9O.O" in result["candidates"][1]["source_text"]

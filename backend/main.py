@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 
-from . import auth, care, education, email_service, files, health, reminders, schemas as S, storage
+from . import auth, care, education, email_service, files, food_label, health, reminders, schemas as S, storage
 from pydantic import Field
 
 from .store import ON_RENDER, PRODUCTION, ROOT, audit, connect, entries, initialize, now, put, uid
@@ -90,7 +90,10 @@ class Security:
         is_api = request.url.path.startswith("/api/")
         unsafe = request.method in ("POST", "PUT", "PATCH", "DELETE")
         mime = request.headers.get("content-type", "").split(";")[0]
-        maximum = files.LIMIT + 65536 if request.url.path == "/api/health/documents" and mime == "multipart/form-data" else 65536
+        maximum = 65536
+        if mime == "multipart/form-data":
+            upload_limits = {"/api/health/documents": files.LIMIT, "/api/health/foods/label": food_label.IMAGE_LIMIT}
+            maximum += upload_limits.get(request.url.path, 0)
         started = False
 
         async def protected_send(message):

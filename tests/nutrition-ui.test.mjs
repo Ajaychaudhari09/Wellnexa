@@ -36,3 +36,10 @@ test('formats nutrition units distinctly and validates converted portions', asyn
   assert.equal(portionText(.5, 'cup'), '0.5 cups');
   assert.equal(portionText(125, 'ml'), '125 mL');
 });
+
+test('barcode draft uses only an explicitly known serving without claiming it was eaten', async () => {
+  const { suggestedBarcodePortion } = await import('../frontend/src/nutrition.mjs');
+  assert.deepEqual(suggestedBarcodePortion({ basis: 'ml', units: { serving: 250 } }), { unit: 'ml', portionUnit: 'serving', amount: '1' });
+  assert.deepEqual(suggestedBarcodePortion({ basis: 'g', units: { slice: 15 } }), { unit: '', portionUnit: '', amount: '' });
+  assert.deepEqual(suggestedBarcodePortion(null), { unit: '', portionUnit: '', amount: '' });
+});

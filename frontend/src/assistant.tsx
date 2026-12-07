@@ -201,7 +201,7 @@ export function Assistant({ version, change }: any) {
             </div>
           </form>
           <GeminiOptions eligible={eligible} control={gemini} />
-          {mlStatus.data?.model_name && <details className="nexa-method"><summary><Cpu size={13}/> How Nexa answers</summary><p>Nexa searches reviewed sources for each new question. It does not complete unrelated tasks or provide diagnosis. Its routing tests are not clinical accuracy measurements.</p></details>}
+          {mlStatus.data?.model_name && <details className="nexa-method"><summary><Cpu size={13}/> How Nexa answers</summary><p>Nexa uses reviewed sources for general questions. With your permission it can summarize your saved measurements, meals, profile, visits and reminders without sending them to a model. It cannot diagnose or complete unrelated tasks. Its routing tests are not clinical accuracy measurements.</p></details>}
         </div>
       </div>
       {clear && (
@@ -227,7 +227,7 @@ function NexaAnswer({ item }: { item: any }) {
       <div className="answer">
         <span className="ai-badge">
           <Sparkles size={14} />
-          {answerLabels.get(item.provider_mode) || 'Reviewed-source answer'}
+          {item.record_based ? 'From your saved records' : answerLabels.get(item.provider_mode) || 'Reviewed-source answer'}
         </span>
         <p>{item.answer}</p>
         {(item.flag === 'crisis' || item.flag === 'emergency') && <Emergency crisis={item.flag === 'crisis'} />}

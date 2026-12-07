@@ -1,7 +1,7 @@
 'use client';
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera } from 'lucide-react';
-import { measuredAmount, portionText } from './nutrition.mjs';
+import { measuredAmount, portionText, suggestedBarcodePortion } from './nutrition.mjs';
 import { Alert, api, Field, Form, Modal } from './ui';
 
 const meals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
@@ -27,12 +27,12 @@ function FoodNutrients({ values, portion }: { values: Record<string, number | nu
 }
 
 export function LoggedFoodNutrients({ barcode, nutrients }: {
-  barcode: string; nutrients: Record<string, number | null>;
+  barcode?: string; nutrients: Record<string, number | null>;
 }) {
   return <details className="subsection">
     <summary>Nutrients for this portion</summary>
     <FoodNutrients values={nutrients}/>
-    {/^[0-9]{8,14}$/.test(barcode) &&
+    {barcode && /^[0-9]{8,14}$/.test(barcode) &&
       <small><a href={'https://world.openfoodfacts.org/product/' + barcode} target="_blank" rel="noreferrer">Source: Open Food Facts</a></small>}
   </details>;
 }
@@ -82,8 +82,8 @@ async function decodeBarcode(file: File) {
   }
 }
 
-export function FoodBarcode({ close, onSaved, today, day, manual }: {
-  close: () => void; onSaved: (day: string) => void; today: string; day: string; manual: () => void;
+export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
+  close: () => void; onSaved: (day: string) => void; today: string; day: string; manual: () => void; scanLabel: () => void;
 }) {
   const [code, setCode] = useState('');
   const [pending, setPending] = useState('');
@@ -92,24 +92,22 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
   const [amount, setAmount] = useState('');
   const [unit, setUnit] = useState('');
   const [portionUnit, setPortionUnit] = useState('');
-  const [phoneCamera, setPhoneCamera] = useState(false);
+  const phoneCamera = usePhoneCamera();
   const cameraFile = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const revision = useRef(0);
-  useEffect(() => {
-    const touch = window.matchMedia('(max-width: 1100px) and (pointer: coarse)');
-    const refresh = () => setPhoneCamera(touch.matches &&
-      !/Windows NT|CrOS|Linux x86_64/i.test(navigator.userAgent));
-    refresh();
-    touch.addEventListener('change', refresh);
-    return () => { revision.current++; touch.removeEventListener('change', refresh); };
-  }, []);
+  useEffect(() => () => { revision.current++; }, []);
 
   async function lookup(raw: string, id: number) {
     setPending('Looking up food…');
     const next = await api('/health/foods/barcode', 'POST', { barcode: raw.trim() });
-    if (id === revision.current) setProduct(next);
+    if (id !== revision.current) return;
+    setProduct(next);
+    const suggested = suggestedBarcodePortion(next.portions);
+    setUnit(suggested.unit);
+    setPortionUnit(suggested.portionUnit);
+    setAmount(suggested.amount);
   }
   function reset() {
     setError(''); setProduct(null); setAmount(''); setUnit(''); setPortionUnit('');
@@ -169,8 +167,10 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
         <FoodNutrients values={product.nutrients}/>
       </details>
       <p className="muted">*Use the same unit as the nutrition panel on your package. Do not substitute milliliters for grams.</p>
+      {product.portions?.units?.serving && <p className="muted">Started with one listed serving. Change it to match how much you actually ate before saving.</p>}
       {product.preview_token ? <Form label="Confirm & log packaged food" onSave={async (data: Record<string,string>) => {
         if (!canScale) throw new Error('Check the package unit and enter an amount from 0.1 to 5000.');
+        if (savingRef.current) return;
         savingRef.current = true; setSaving(true);
         try {
           await api('/health/foods/barcode/log', 'POST', {
@@ -194,8 +194,90 @@ export function FoodBarcode({ close, onSaved, today, day, manual }: {
         {canScale && <details><summary>Your portion: {portionText(baseAmount, unit)} · {labelValue(product.nutrients, 'kcal', 'kcal', baseAmount / 100)}</summary>
           <FoodNutrients values={product.nutrients} portion={baseAmount / 100}/>
         </details>}
-      </Form> : <Alert>This match is missing one or more core nutrition values. It can’t be logged from this result.</Alert>}
+      </Form> : <Alert>This match is missing one or more core nutrition values. Scan the printed nutrition label instead to fill the missing values.</Alert>}
     </div>}
-    <button type="button" className="text-button" disabled={saving} onClick={manual}>Use the regular food log instead</button>
+    <div className="action-row"><button type="button" className="text-button" disabled={saving} onClick={scanLabel}>Scan the printed nutrition label instead</button>
+    <button type="button" className="text-button" disabled={saving} onClick={manual}>Use the regular food log instead</button></div>
+  </Modal>;
+}
+
+function usePhoneCamera() {
+  const [available, setAvailable] = useState(false);
+  useEffect(() => {
+    const touch = window.matchMedia('(max-width: 1100px) and (pointer: coarse)');
+    const refresh = () => setAvailable(touch.matches && !/Windows NT|CrOS|Linux x86_64/i.test(navigator.userAgent));
+    refresh();
+    touch.addEventListener('change', refresh);
+    return () => touch.removeEventListener('change', refresh);
+  }, []);
+  return available;
+}
+
+type LabelDraft = { basis: 'g' | 'ml'; nutrients: Record<'kcal' | 'protein' | 'carbs' | 'fat', number>; preview_token: string };
+const labelCore = facts.slice(0, 4) as readonly (readonly ['kcal' | 'protein' | 'carbs' | 'fat', string, string])[];
+
+export function FoodLabel({ close, onSaved, today, day, manual }: {
+  close: () => void; onSaved: (day: string) => void; today: string; day: string; manual: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [draft, setDraft] = useState<LabelDraft | null>(null);
+  const [error, setError] = useState('');
+  const saving = useRef(false);
+  const revision = useRef(0);
+  const camera = useRef<HTMLInputElement>(null);
+  const phoneCamera = usePhoneCamera();
+  useEffect(() => () => { revision.current++; }, []);
+
+  async function onImage(event: React.ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = '';
+    if (!file || saving.current) return;
+    const request = ++revision.current;
+    setDraft(null); setError('');
+    if (file.size > 5 * 1024 * 1024) { setError('Choose a JPEG, PNG or WebP photo up to 5 MB.'); return; }
+    setBusy(true);
+    const body = new FormData();
+    body.append('file', file);
+    try {
+      const next = await api('/health/foods/label', 'POST', body);
+      if (request === revision.current) setDraft(next);
+    } catch (err) {
+      if (request === revision.current) setError(err instanceof Error ? err.message : 'Could not read the label.');
+    } finally { if (request === revision.current) setBusy(false); }
+  }
+
+  const unit = draft?.basis === 'ml' ? 'mL' : 'g';
+  return <Modal title="Scan a nutrition label" close={() => { if (!saving.current) close(); }}>
+    <p>Photograph one printed <strong>per 100 g or per 100 mL</strong> column, with nutrient names and units visible. WellNexa reads it on its server and does not store the photo. This won’t estimate a meal from a plate photo.</p>
+    {phoneCamera && <>
+      <input ref={camera} type="file" aria-label="Take a nutrition-label photo" accept="image/jpeg,image/png,image/webp" capture="environment" hidden onChange={onImage}/>
+      <button type="button" className="button primary" disabled={busy || saving.current} onClick={() => camera.current?.click()}><Camera size={18} aria-hidden="true"/> Open phone camera</button>
+    </>}
+    <Field label="Upload nutrition-label photo" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || saving.current} onChange={onImage}/>
+    {busy && <p role="status">Reading the printed label…</p>}
+    {error && <Alert danger>{error}</Alert>}
+    {draft && <Form key={draft.preview_token} label="Confirm & log label values" onSave={async (values: Record<string,string>) => {
+      if (saving.current) return;
+      saving.current = true;
+      try {
+        await api('/health/foods/label/log', 'POST', {
+          food: values.food.trim(), preview_token: draft.preview_token, unit: draft.basis,
+          amount: Number(values.amount), meal: values.meal, day: values.day,
+          nutrients: Object.fromEntries(labelCore.map(([key]) => [key, Number(values[key])]))
+        });
+        onSaved(values.day);
+      } finally { saving.current = false; }
+    }}>
+      <p role="status">Compare these editable values per 100 {unit} with the original. Enter the amount you actually ate.</p>
+      <Field label="Packaged food name" name="food" maxLength={200} required/>
+      <div className="form-grid">
+        {labelCore.map(([key, label, measure]) => <Field key={key} label={label + ' (' + measure + ')'} name={key} type="number"
+          min={0} max={key === 'kcal' ? 1000 : 100} step="any" required defaultValue={String(draft.nutrients[key])}/>)}
+        <Field label={`Amount eaten (${unit})`} name="amount" type="number" min="0.1" max="5000" step="any" required/>
+        <Field label="Meal" name="meal" options={meals} defaultValue="Lunch"/>
+        <Field label="Date" name="day" type="date" defaultValue={day} max={today} required/>
+      </div>
+    </Form>}
+    <button type="button" className="text-button" onClick={() => { if (!saving.current) manual(); }}>Use the regular food log instead</button>
   </Modal>;
 }

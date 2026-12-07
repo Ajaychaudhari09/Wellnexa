@@ -40,6 +40,15 @@ npm run dev:demo
 
 Use **Patient demo**, **Doctor demo**, or **Admin demo** on the sign-in screen. The demo database contains only synthetic records; local mail is captured without external delivery. The bundled demo-only database password should never be used elsewhere.
 
+
+### Appointment and reminder rehearsal
+
+1. Open **Patient demo → Doctors & visits → Request appointment**. Pick **Dr. Arjun Mehta (demo, manual)** and a future time.
+2. From the account menu choose **Open doctor demo**. The portal displays an in-app pending-request notice (refreshes every 15 seconds while visible). **Approve** starts the patient's appointment reminder; **Decline** does not. Switch back to Patient demo to check **Reminders**.
+3. To test without switching roles, pick one of **Demo Doctor 02–06 (auto-confirm)**. These five simulated doctors confirm newly requested and rescheduled test visits automatically; they cannot receive shared records. They are seeded only in the launcher’s dedicated loopback demo database.
+4. In-app urgency is based on the scheduled visit time: **Low** over 24 hours, **Moderate** up to 24 hours, **High** within one hour or due. Cancelled or declined bookings do not produce further appointment reminders.
+5. To rehearse email, set `WELLNEXA_LOCAL_REMINDER_EMAIL_ENABLED=1` before starting demo mode. In **Reminders** choose **Turn on email**, then book for within 24 hours and check the local test inbox (8025). The demo patient's synthetic email is preverified. An eligible visit sends one generic email to the local inbox, not a second email when its priority becomes High.
+
 ## Normal local mode
 
 Set a unique password in your shell before starting the container. Save it in your private password manager and reuse it for this existing local database volume; changing the variable does not change the database password. Bash:
