@@ -117,7 +117,7 @@ export function Nutrition({ info, change, version }: any) {
     logged.filter((item: any) => typeof item.grams === 'number').sort((a: any, b: any) => a.day.localeCompare(b.day) || (a.created || 0) - (b.created || 0))
       .map((item: any) => [JSON.stringify([item.food, item.meal]), item]),
   ).values()).sort((a, b) => b.day.localeCompare(a.day) || (b.created || 0) - (a.created || 0)).slice(0, 5);
-  const totals = foodTotals(all);
+  const totals = (dayFilter === info.today ? info.nutrition : info.nutrition_by_day?.[dayFilter]) ?? foodTotals(all);
   async function generate() {
     setBusy(true);setError('');
     try {

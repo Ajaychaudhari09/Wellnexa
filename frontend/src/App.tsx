@@ -16,9 +16,9 @@ const hosted = process.env.NEXT_PUBLIC_WELLNEXA_HOSTED === '1';
 
 const navigation: any = {
   patient: [
-    ['CARE', [['overview','Overview',House],['records','Health records',FileText],['medicines','Medicines',Pill],['care','Doctors & visits',Stethoscope],['reminders','Reminders',Bell]]],
-    ['DAILY WELLNESS', [['nutrition','Food & nutrition',Utensils],['fitness','Fitness & lifestyle',Footprints],['wellness','Mental wellness',Heart],['preventive','Health trends',Activity]]],
-    ['ACCOUNT', [['assistant','Nexa assistant',Sparkles],['settings','Profile & settings',Settings]]]
+    ['Care', [['overview','Overview',House],['records','Health records',FileText],['medicines','Medicines',Pill],['care','Doctors & visits',Stethoscope],['reminders','Reminders',Bell]]],
+    ['Daily wellness', [['nutrition','Food & nutrition',Utensils],['fitness','Fitness & lifestyle',Footprints],['wellness','Mental wellness',Heart],['preventive','Health trends',Activity]]],
+    ['Account', [['assistant','Nexa assistant',Sparkles],['settings','Profile & settings',Settings]]]
   ],
   doctor: [['', [['overview','Overview',House],['appointments','Appointments',CalendarDays],['patients','Shared patients',UsersRound],
     ['prescriptions','Prescriptions',ClipboardList],['profile','Professional profile',UserRound]]]],
@@ -43,6 +43,26 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const [menu, setMenu] = useState(false);
   const mobileNavigation = useRef<HTMLDialogElement>(null);
   const [profileMenu, setProfileMenu] = useState(false);
+  const accountDisclosure = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!profileMenu) return;
+    function dismissOutside(event: PointerEvent | FocusEvent) {
+      if (event.target instanceof Node && !accountDisclosure.current?.contains(event.target)) setProfileMenu(false);
+    }
+    function dismissEscape(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      setProfileMenu(false);
+      accountDisclosure.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    }
+    document.addEventListener('pointerdown', dismissOutside);
+    document.addEventListener('focusin', dismissOutside);
+    document.addEventListener('keydown', dismissEscape);
+    return () => {
+      document.removeEventListener('pointerdown', dismissOutside);
+      document.removeEventListener('focusin', dismissOutside);
+      document.removeEventListener('keydown', dismissEscape);
+    };
+  }, [profileMenu]);
   const [careInitial, setCareInitial] = useState('');
   const [verifyEmail, setVerifyEmail] = useState<'signup' | 'upload' | null>(null);
   const afterVerification = useRef<(() => void) | null>(null);
@@ -144,7 +164,8 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     const interval = setInterval(wake, 30000);
     document.addEventListener('visibilitychange', wake);
     return () => {alive=false;clearInterval(interval);document.removeEventListener('visibilitychange', wake);};
-  }, [user?.id, user?.role, version, emailBlocked]);
+  // Route entry refreshes cross-role changes as well as timed background polling.
+  }, [user?.id, user?.role, page, version, emailBlocked]);
 
   const go = (key: string, initial = '') => {
     setCareInitial(initial);setPage(key);setMenu(false);setProfileMenu(false);
@@ -222,11 +243,11 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     ));
   }
   const mobileLabels: Record<string, string> = {overview:'Home',records:'Records',medicines:'Medicines',care:'Visits',patients:'Patients',prescriptions:'Prescriptions'};
-  return <div className="layout">
+  return <div className="layout" data-workspace-role={role}>
     <a className="skip" href="#main-content" onClick={e => {e.preventDefault();document.getElementById('main-content')?.focus();}}>Skip to content</a>
     <aside className="sidebar" aria-label="Workspace navigation">
       <div className="side-brand"><Brand/></div>
-      <div className="portal-label"><span><ShieldCheck size={16}/></span>{roleName}</div>
+      <div className="portal-label"><span><ShieldCheck size={16} aria-hidden="true"/></span>{roleName}</div>
       <nav aria-label="Workspace sections">{sectionLinks()}</nav>
     </aside>
     <dialog id="workspace-drawer" className="workspace-menu" ref={mobileNavigation} aria-labelledby="workspace-menu-title" onClose={() => setMenu(false)}
@@ -243,19 +264,19 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     </dialog>
     <div className="main-layout">
       <header className="topbar">
-        <div className="topbar-left"><button className="icon-btn top-menu" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-drawer" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22}/></button><span>{roleName}</span><span className="crumb-divider">/</span><strong>{currentLabel}</strong></div>
+        <div className="topbar-left"><button className="icon-btn top-menu" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-drawer" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22}/></button><span>{roleName}</span><span className="crumb-divider" aria-hidden="true">/</span><strong>{currentLabel}</strong></div>
         <div className="top-actions">
           {synthetic && !collegeDemo && <Feedback key={user.id} page={activePage} role={role}/>}
           {synthetic && <span className="demo-tag" aria-label="Demo workspace">Demo<span className="demo-tag-detail"> workspace</span></span>}
-          {role==='patient' && <button className="icon-btn top-bell" aria-label={dueCount ? dueCount + ' due reminders' : 'Reminders'} onClick={() => go('reminders')}><Bell size={20}/>{dueCount>0 && <i/>}</button>}
-          <div className="account-wrap">
-            <button className="account-button" onClick={() => setProfileMenu(!profileMenu)} aria-label="Account menu" aria-expanded={profileMenu}><span className="avatar">{initials}</span><span className="account-name"><strong>{user.name}</strong><small>{roleName}</small></span><ChevronDown size={16}/></button>
-            {profileMenu && <div className="account-menu">
+          {role==='patient' && <button className="icon-btn top-bell" aria-label={dueCount ? dueCount + ' due reminders' : 'Reminders'} onClick={() => go('reminders')}><Bell size={20} aria-hidden="true"/>{dueCount>0 && <span className="reminder-count" aria-hidden="true">{dueCount > 99 ? '99+' : dueCount}</span>}</button>}
+          <div className="account-wrap" ref={accountDisclosure}>
+            <button className="account-button" onClick={() => setProfileMenu(!profileMenu)} aria-expanded={profileMenu} aria-controls="workspace-account-actions"><span className="avatar" aria-hidden="true">{initials}</span><span className="account-name"><strong>{user.name}</strong>{' '}<small>{roleName}</small></span><span className="sr-only">Account menu</span><ChevronDown size={16} aria-hidden="true"/></button>
+            <div id="workspace-account-actions" className="account-menu" hidden={!profileMenu}>
               <button onClick={() => go(role==='patient'?'settings':role==='doctor'?'profile':'users')}><Settings size={17}/>Account settings</button>
               {synthetic && Object.keys(navigation).filter(r => r!==role && (!collegeDemo || r!=='admin')).map(r => <button key={r} onClick={() => switchDemo(r)}><UsersRound size={17}/>Open {r} demo</button>)}
               {source && <a href="/api/demo/source" download><Download size={17}/>Download project ZIP</a>}
               <button onClick={logout}><LogOut size={17}/>Sign out</button>
-            </div>}
+            </div>
           </div>
         </div>
       </header>

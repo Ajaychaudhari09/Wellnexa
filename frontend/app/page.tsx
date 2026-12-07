@@ -1,24 +1,24 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import {
-  Activity, ArrowRight, Bell, CalendarDays, Check, FileText, Footprints,
-  HeartPulse, LockKeyhole, Pill, ShieldCheck, Sparkles, Stethoscope, Utensils,
+  ArrowRight, CalendarDays, FileText, Footprints,
+  HeartPulse, LockKeyhole, MessagesSquare, Pill, ShieldCheck, Utensils,
 } from "lucide-react";
 import LegacyFragment from "./legacy-fragment";
 import s from "./landing.module.css";
 
 export const metadata: Metadata = {
-  title: "WellNexa | Your health, in one place",
+  title: "WellNexa | Health records, medicines, and visits",
   description: "Organize health records, keep track of medicines, and share selected information with your doctor in WellNexa.",
 };
 
 const features = [
   { icon: FileText, title: "Health records", copy: "Upload a report and review the values we extract before adding them to your timeline." },
   { icon: Pill, title: "Medicines & reminders", copy: "Track your medicines, record doses, and see upcoming reminders in your workspace." },
-  { icon: CalendarDays, title: "Doctor portal & appointments", copy: "Book available appointments and choose which records to share with a clinician." },
+  { icon: CalendarDays, title: "Doctor portal & appointments", copy: "Request a visit and choose which records to share with a clinician." },
   { icon: Utensils, title: "Nutrition", copy: "Log foods and portions to see estimated calories and nutrients." },
   { icon: Footprints, title: "Fitness & wellness", copy: "Track activity and mood, and follow your own wellness routine." },
-  { icon: Sparkles, title: "Nexa health assistant", copy: "Ask health and wellness questions. Nexa does not diagnose conditions or replace a clinician." },
+  { icon: MessagesSquare, title: "Nexa health assistant", copy: "Ask health and wellness questions. Nexa does not diagnose conditions or replace a clinician." },
 ];
 
 export default function Page() {
@@ -40,32 +40,32 @@ export default function Page() {
         <section className={s.hero}>
           <div className={`${s.wrap} ${s.heroGrid}`}>
             <div className={s.intro}>
-              <p className={s.kicker}><span /> A PERSONAL HEALTH WORKSPACE</p>
-              <h1>Your health,<br /> <em>in one place.</em></h1>
-              <p className={s.lede}>Keep reports, medicines, and daily health habits organized. Share the records you choose with your doctor when you need to.</p>
+              <p className={s.kicker}><span /> Personal health workspace</p>
+              <h1>Keep the details of your care together.</h1>
+              <p className={s.lede}>Review lab reports, keep up with medicines, and get ready for your next appointment. You decide what to share with a clinician.</p>
               <div className={s.actions}>
                 <Link href="/workspace?mode=register" className={s.primary}>Create account <ArrowRight size={19} aria-hidden="true" /></Link>
                 <a href="#landing-tools" className={s.secondary}>Explore features</a>
               </div>
             </div>
-            <figure className={s.preview}>
-              <div className={s.previewCard} aria-hidden="true">
+            <figure className={s.preview} aria-label="Example of reviewing an extracted lab result">
+              <div className={s.previewCard}>
                 <div className={s.previewHead}>
-                  <span className={s.previewIcon}><Activity size={23} /></span>
-                  <div><strong>Health overview</strong><small>Here’s what’s in your workspace</small></div>
+                  <span className={s.previewIcon}><FileText size={21} aria-hidden="true" /></span>
+                  <div><strong>Review a lab report</strong><small>Illustrative example</small></div>
                 </div>
-                <div className={s.previewRows}>
-                  <div><span><FileText size={17} /></span><p><strong>Lab report</strong><small>Review extracted values</small></p><i>To review</i></div>
-                  <div><span><Bell size={17} /></span><p><strong>Medicine reminder</strong><small>Track your next dose</small></p><Check size={17} /></div>
-                  <div><span><Stethoscope size={17} /></span><p><strong>Doctor appointment</strong><small>See upcoming visits</small></p><Check size={17} /></div>
-                </div>
+                <dl className={s.previewRows}>
+                  <div><dt>Measurement</dt><dd>Hemoglobin</dd></div>
+                  <div><dt>Extracted value</dt><dd>13.2 g/dL</dd></div>
+                  <div><dt>Record status</dt><dd>Not saved yet</dd></div>
+                </dl>
               </div>
-              <figcaption>Workspace illustration · No patient data</figcaption>
+              <figcaption>Check the value and unit against your report before you save.</figcaption>
             </figure>
           </div>
         </section>
         <section id="landing-tools" className={`${s.wrap} ${s.tools}`} aria-labelledby="tools-heading">
-          <p className={s.kicker}><span /> EXPLORE WELLNEXA</p>
+          <p className={s.kicker}><span /> The workspace</p>
           <h2 id="tools-heading">Tools for everyday health</h2>
           <ul className={s.featureGrid}>
             {features.map(({ icon: Icon, title, copy }) => (

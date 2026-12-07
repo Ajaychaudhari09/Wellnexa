@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from io import BytesIO
 from pathlib import Path
 import shutil
@@ -68,3 +69,29 @@ def test_label_photo_rejects_invalid_type_and_poor_scan(patient, monkeypatch):
     monkeypatch.setattr(files, "worker", lambda *args: {"pages": [{"text": LABEL, "confidence": 45}]})
     response = patient.post("/api/health/foods/label", files={"file": ("blurry.png", b"\x89PNG\r\n\x1a\n", "image/png")})
     assert response.status_code == 422 and "clear enough" in response.json()["detail"]
+
+
+def test_decimal_meal_totals_are_order_independent_and_shared_by_log_overview_and_nexa(patient):
+    from backend import health
+
+    snapshot = patient.get("/api/health/workspace").json()
+    today = snapshot["today"]
+    yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+    def nutrients(kcal):
+        return {"kcal": kcal, "protein": 0, "carbs": 0, "fat": 0}
+    food = [{"day": today, "food": name, "nutrients": nutrients(kcal)} for name, kcal in
+            (("Fixture A", 10.03), ("Fixture B", 20.02))]
+    assert health.food_totals(food)["kcal"] == health.food_totals(food[::-1])["kcal"] == 30.1
+    # Stored rows reproduce the rounding boundary; this is not a stubbed API response.
+    user = patient.get("/api/auth/me").json()
+    with health.connect() as db:
+        for item in [*food, {"day": yesterday, "food": "Yesterday only", "nutrients": nutrients(2.05)}]:
+            health.save(db, user, "food", item)
+    actual = patient.get("/api/health/workspace").json()
+    assert actual["nutrition"] == actual["nutrition_by_day"][today]
+    assert actual["energy_balance"]["food_calories_consumed"] == actual["nutrition"]["kcal"] == 30.1
+    assert actual["nutrition_by_day"][yesterday]["kcal"] == 2.1
+    assert patient.put("/api/health/consent", json={"allow_ai_analysis": True, "allow_doctor_sharing": False}).status_code == 200
+    answer = patient.post("/api/education/chat",json={"question":"How many calories did I log today?","use_records": True})
+    assert answer.status_code == 200
+    assert "30.1 kcal" in answer.text

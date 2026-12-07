@@ -59,3 +59,9 @@ dialog{border:1px solid #e4dded;border-radius:17px;width:min(650px,calc(100vw - 
   .app-modal .form-grid { grid-template-columns: minmax(0, 1fr); }
   .app-modal .form-submit { width: 100%; min-height: 44px; }
 }
+
+/* Shared form accessibility: hints are descriptions, not part of input names. */
+.field > label { min-width:0; }
+.form .alert:focus { scroll-margin-block:1rem; }
+
+.sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }

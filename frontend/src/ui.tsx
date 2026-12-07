@@ -177,13 +177,21 @@ export function Add({ children, onClick }: any) {
 }
 
 export function Field({ label, options, area, hint, ...props }: any) {
-  return <label className="field"><span>{label}{props.required && <span className="req"> *</span>}</span>
-    {options ? <select {...props}>{options.map((option: any) => {
+  const uid = useId();
+  const inputId = props.id || uid;
+  const hintId = uid + '-hint';
+  const labelId = uid + '-label';
+  const described = [props['aria-describedby'], hint && hintId].filter(Boolean).join(' ') || undefined;
+  const control = {...props, id:inputId, 'aria-describedby':described,
+    'aria-labelledby': props['aria-labelledby'] || (props['aria-label'] ? undefined : labelId)};
+  return <div className="field">
+    <label htmlFor={inputId}><span id={labelId}>{label}</span>{props.required && <span className="req" aria-hidden="true"> *</span>}</label>
+    {options ? <select {...control}>{options.map((option: any) => {
       const [value, label] = Array.isArray(option) ? option : [option, title(String(option))];
       return <option value={value} key={value}>{label}</option>;
-    })}</select> : area ? <textarea rows={3} maxLength={4000} {...props}/> : <input {...props}/>}
-    {hint && <small>{hint}</small>}
-  </label>;
+    })}</select> : area ? <textarea rows={3} maxLength={4000} {...control}/> : <input {...control}/>}
+    {hint && <small id={hintId}>{hint}</small>}
+  </div>;
 }
 
 type ModalSize = 'compact' | 'standard' | 'wide';
@@ -198,8 +206,17 @@ export function Modal({ title: text, close, children, size = 'standard' }: {
   const titleId = useId();
   useEffect(() => {
     const dialog = ref.current;
+    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialog?.showModal();
-    return () => { dialog?.close(); };
+    return () => {
+      dialog?.close();
+      // React may remove the dialog before the browser restores focus.
+      requestAnimationFrame(() => {
+        if (document.activeElement === document.body && returnFocus?.isConnected && returnFocus.getClientRects().length) {
+          returnFocus.focus({preventScroll: true});
+        }
+      });
+    };
   }, []);
   return <dialog className="app-modal" data-size={size} ref={ref}
     onCancel={(event) => { event.preventDefault(); close(); }} aria-labelledby={titleId}>
@@ -212,6 +229,10 @@ export function Form({ onSave, children, label = 'Save changes', className = '',
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
+  const errorMessage = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (error) errorMessage.current?.focus();
+  }, [error]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitting.current) return;
@@ -225,9 +246,9 @@ export function Form({ onSave, children, label = 'Save changes', className = '',
     } catch (err) { setError((err as Error).message); }
     finally { submitting.current = false; setBusy(false); }
   }
-  return <form onSubmit={submit} className={'form ' + className}>
+  return <form onSubmit={submit} className={'form ' + className} aria-busy={busy}>
     {children}
-    {error && <p className="alert danger" role="alert">{error}</p>}
+    {error && <p className="alert danger" role="alert" ref={errorMessage} tabIndex={-1}>{error}</p>}
     <button type="submit" disabled={busy} className="button primary form-submit">{busy ? 'Saving…' : label}</button>
   </form>;
 }
@@ -248,43 +269,58 @@ export function Chart({ points, labels, legend, height = 155, style = 'bars' }: 
     function draw() {
       const node = target!;
       const width = node.clientWidth;
+      if (width < 16) return;
       const ratio = window.devicePixelRatio || 1;
       node.width = width * ratio;
       node.height = height * ratio;
       const ctx = node.getContext('2d')!;
       ctx.scale(ratio, ratio);
       const bottom = height - 27, top = 9;
-      const observed = points.filter((v): v is number => v !== null);
-      const minimum = style === 'line' ? Math.min(...observed, Infinity) : Math.min(...observed, 0);
+      const observed = points.filter((v): v is number => v !== null && Number.isFinite(v));
+      const minimum = style === 'line' && observed.length ? Math.min(...observed) : Math.min(...observed, 0);
+      const theme = getComputedStyle(node);
+      const accent = theme.getPropertyValue('--chart-accent').trim() || '#20615f';
+      const softAccent = theme.getPropertyValue('--chart-muted').trim() || '#a7c6c4';
       const maximum = Math.max(...observed, minimum + 1);
       const spread = (maximum - minimum) * 1.13 || 1;
       const step = (width - 14) / Math.max(1, points.length);
-      ctx.strokeStyle = '#ece9f1';
+      ctx.strokeStyle = theme.getPropertyValue('--line').trim() || '#e0e8e6';
       for (let row = 0; row < 4; row++) {
         const y = top + (bottom - top) * row / 3;
         ctx.beginPath(); ctx.moveTo(5, y); ctx.lineTo(width - 5, y); ctx.stroke();
       }
-      const coords: [number, number][] = [];
+      const coords: ([number, number] | null)[] = [];
+      const labelStride = Math.max(1, Math.ceil(45 / step));
       points.forEach((point, i) => {
         const x = 7 + (i + .5) * step;
-        if (point !== null) {
+        if (point !== null && Number.isFinite(point)) {
           const y = (bottom - 2) - (bottom - top - 5) * (point - minimum) / spread;
           if (style === 'line') coords.push([x, y - 4]);
           else {
             const w = Math.min(step * .55, 40);
-            ctx.fillStyle = i === points.length - 1 ? '#5b43a7' : '#d4c8f4';
+            ctx.fillStyle = i === points.length - 1 ? accent : softAccent;
             ctx.beginPath(); ctx.roundRect(x - w / 2, y, w, Math.max(2, bottom - y), [5, 5, 0, 0]); ctx.fill();
           }
-        }
-        if (labels && (points.length <= 10 || i % 5 === 0 || i === points.length - 1)) {
-          ctx.textAlign = 'center'; ctx.font = '11px system-ui'; ctx.fillStyle = '#665f73'; ctx.fillText(labels[i] || '', x, height - 6);
+        } else if (style === 'line') coords.push(null);
+        if (labels && (i % labelStride === 0 || i === points.length - 1)
+            && (i === points.length - 1 || i === 0 || points.length - 1 - i >= labelStride)) {
+          ctx.textAlign = 'center'; ctx.font = '11px system-ui';
+          ctx.fillStyle = theme.getPropertyValue('--muted').trim() || '#475f5c';
+          ctx.fillText(labels[i] || '', x, height - 6, Math.max(6, Math.min(step * labelStride - 4, (x - 2) * 2, (width - x - 2) * 2)));
         }
       });
       if (coords.length) {
-        ctx.strokeStyle = '#5b43a7'; ctx.lineWidth = 2.5; ctx.beginPath();
-        coords.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)); ctx.stroke();
-        ctx.fillStyle = '#5b43a7';
-        coords.forEach(([x, y]) => { ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); });
+        ctx.strokeStyle = accent; ctx.lineWidth = 2.5; ctx.beginPath();
+        let connected = false;
+        coords.forEach((point) => {
+          if (!point) { connected = false; return; }
+          const [x, y] = point;
+          if (connected) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+          connected = true;
+        });
+        ctx.stroke();
+        ctx.fillStyle = accent;
+        coords.forEach((point) => { if (point) { ctx.beginPath(); ctx.arc(point[0], point[1], 3, 0, Math.PI * 2); ctx.fill(); }});
       }
     }
     const observer = new ResizeObserver(draw);

@@ -1,7 +1,8 @@
 'use client';
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ClipboardList, Download, HeartPulse, LockKeyhole, MailCheck, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
+import { ArrowLeft, ClipboardList, Download, LockKeyhole, MailCheck, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Alert, api, Brand, Card, DialogForm, downloadAccountExport, Field, Form, list, Modal, number, PageHead, Row, State, title, useLoad } from './ui';
+import './public-auth.css';
 
 function trimInput(event: React.FormEvent<HTMLInputElement>) {
   const field = event.currentTarget;
@@ -153,16 +154,23 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
   const token = window.location.hash.startsWith('#reset=') ? window.location.hash.slice(7) : '';
   const view = token ? 'reset' : mode;
   const specs: any = {
-    login: ['Welcome back', 'Sign in to your WellNexa workspace.', 'Sign in'],
-    register: ['Create your account', 'Choose your role. You may need to verify your email before using health features.', 'Create account'],
+    login: ['Sign in', 'Use your WellNexa email address and password.', 'Sign in'],
+    register: ['Create your account', 'Choose Patient or Doctor. Some features require email verification.', 'Create account'],
     forgot: ['Reset your password', 'Enter your email to receive a 6-digit verification code.', 'Send OTP'],
     verify_otp: ['Verify code', 'Enter the 6-digit code sent to your email.', 'Verify code'],
     reset: ['Choose a new password', 'Use a new password of at least 10 characters.', 'Reset password'],
   };
   const [heading, description, label] = specs[view];
+  function clearRegisterEntry() {
+    const current = new URL(window.location.href);
+    if (current.searchParams.get('mode') === 'register') {
+      current.searchParams.delete('mode');
+      history.replaceState(null, '', current.pathname + current.search + current.hash);
+    }
+  }
   function go(next: string) {
     setMessage(''); setNeedsCode(false); setMode(next);
-    if (next === 'login') { setResetEmail(''); setOtpResetToken(''); }
+    if (next === 'login') { setResetEmail(''); setOtpResetToken(''); clearRegisterEntry(); }
     if (window.location.hash.startsWith('#reset=')) history.replaceState(null, '', window.location.pathname);
   }
   async function submit(v: any) {
@@ -193,9 +201,11 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
     }
     if (view === 'register') {
       const {council, registration, ...account} = v;
-      setUser(await api('/auth/register', 'POST', {
+      const user = await api('/auth/register', 'POST', {
         ...account, email, role, registration: role === 'doctor' ? council.trim() + ' · ' + registration.trim() : null,
-      }), true);
+      });
+      clearRegisterEntry();
+      setUser(user, true);
       return;
     }
     try { setUser(await api('/auth/login', 'POST', {...v, email})); }
@@ -205,24 +215,32 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
     setMessage('');setBusy(true);
     try {setUser(await api('/demo/' + r,'POST'));} catch (e) {setMessage((e as Error).message);} finally {setBusy(false);}
   }
-  if (process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1') return <main className="enrollment">
-    <Brand/><Card title="WellNexa college demo" note="Use synthetic records only. This workspace is separate from WellNexa's real patient service and does not book medical care.">
+  if (process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1') return <main className="enrollment public-demo">
+    <div className="public-demo-inner">
+      <Brand/>
+      <h1>WellNexa college demo</h1>
+      <p className="muted">Use sample records only. This workspace is separate from the patient service and does not book real appointments.</p>
       {message && <Alert danger>{message}</Alert>}
-      <div className="action-row top-gap">
-        <button type="button" disabled={busy || !demo} className="button primary" onClick={() => demoLogin('patient')}>Patient demo</button>
-        <button type="button" disabled={busy || !demo} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button>
+      <div className="demo-role-list">
+        <div><UserRound size={20} aria-hidden="true"/><p>Review reports and request a sample appointment.</p><button type="button" disabled={busy || !demo} className="button primary" onClick={() => demoLogin('patient')}>Patient demo</button></div>
+        <div><Stethoscope size={20} aria-hidden="true"/><p>Open appointment requests and approve or decline them.</p><button type="button" disabled={busy || !demo} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button></div>
       </div>
-      <p className="muted top-gap">To demonstrate an approval, request a visit with <strong>Dr. Arjun Mehta (demo, manual)</strong> as a patient, then open Doctor demo and choose Review requests.</p>
-    </Card>
+      <p className="public-demo-note">For an approval demo, request a visit with <strong>Dr. Arjun Mehta (demo, manual)</strong> before opening Doctor demo.</p>
+    </div>
   </main>;
-  return <main className="auth-page">
-    <section className="auth-visual"><Brand/><div className="auth-hero">
-      <span className="hero-icon"><HeartPulse size={24}/></span><h1>Your health, in one place.</h1>
-      <p>Keep appointments, prescriptions and everyday wellness connected.</p>
-      <div className="auth-art" aria-hidden="true"><div className="orbit o1"/><div className="orbit o2"/><div className="orbit o3"/><span className="orb"><HeartPulse size={74} strokeWidth={1.5}/></span><span className="orbit-dot dot1"/><span className="orbit-dot dot2"/><span className="orbit-plus a">+</span></div>
-    </div><p className="auth-foot"><ShieldCheck size={17}/>A private workspace for your health records.</p></section>
-    <section className="auth-main"><div className="auth-inner"><div className="auth-mobile-brand"><Brand/></div>
-      <h2>{heading}</h2><p className="muted">{description}</p>
+  return <main className="auth-page public-auth">
+    <aside className="auth-visual" aria-label="About WellNexa">
+      <a className="public-auth-home" href="/" aria-label="WellNexa home"><Brand/></a>
+      <div className="public-auth-note">
+        <ClipboardList size={28} aria-hidden="true"/>
+        <h2>Keep a record of your care.</h2>
+        <p>Review your reports and medicine schedules in one workspace. You choose which records to share with your clinician.</p>
+      </div>
+      <p className="auth-foot"><ShieldCheck size={17} aria-hidden="true"/>Use WellNexa for tracking and education, not emergencies.</p>
+    </aside>
+    <section className="auth-main"><div className="auth-inner">
+      <a className="auth-mobile-brand public-auth-home" href="/" aria-label="WellNexa home"><Brand/></a>
+      <h1>{heading}</h1><p className="muted">{description}</p>
       {message && <Alert>{message}</Alert>}
       <Form key={view} onSave={submit} label={label}>
         {view === 'register' && <><div className="role-select" aria-label="Account role">{[['patient','Patient',UserRound],['doctor','Doctor',Stethoscope]].map(([key,text,Icon]: any) => <button type="button" key={key}

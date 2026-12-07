@@ -1,0 +1,32 @@
+import {randomUUID} from 'node:crypto';
+import {expect, test} from '@playwright/test';
+
+test('landing signup saves a synthetic account and sign-out returns to password sign-in', async ({page}) => {
+  await page.goto('/');
+  await page.getByRole('link',{name:'Create account',exact:true}).first().click();
+  await expect(page.getByRole('heading',{name:'Create your account',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Doctor',exact:true}).click();
+  await expect(page.getByLabel('Issuing State Medical Council')).toBeVisible();
+  await page.getByRole('button',{name:'Patient',exact:true}).click();
+  await expect(page.getByLabel('Issuing State Medical Council')).toHaveCount(0);
+  const email = 'browser-qa-' + randomUUID() + '@example.invalid';
+  const password = 'Synthetic-test-phrase-17785!';
+  await page.getByLabel('Full name').fill('Synthetic Account Check');
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password',{exact:true}).fill(password);
+  const registration = page.waitForResponse(r => new URL(r.url()).pathname==='/api/auth/register' && r.request().method()==='POST');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  expect((await registration).status()).toBe(201);
+  await expect(page).not.toHaveURL(/mode=register/);
+  await expect(page.getByRole('heading',{name:/Hello, Synthetic/})).toBeVisible();
+  await page.getByRole('dialog').getByRole('button',{name:'Close dialog',exact:true}).click();
+  await page.getByRole('button',{name:/Account menu/}).click();
+  await page.getByRole('button',{name:'Sign out',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toBeVisible();
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password',{exact:true}).fill(password);
+  const signin = page.waitForResponse(r => new URL(r.url()).pathname==='/api/auth/login' && r.request().method()==='POST');
+  await page.getByRole('button',{name:'Sign in',exact:true}).click();
+  expect((await signin).status()).toBe(200);
+  await expect(page.getByRole('heading',{name:/Hello, Synthetic/})).toBeVisible();
+});

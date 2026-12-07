@@ -1,6 +1,8 @@
 import csv
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal, ROUND_HALF_UP
+from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
@@ -169,8 +171,17 @@ def adherence(rows, day, days, tz):
     return {"taken": taken, "scheduled": expected, "percent": round(100 * taken / expected) if expected else None}
 
 
-def food_total(rows, day):
-    return {key: round(sum(item["nutrients"][key] for item in rows if item["kind"] == "food" and item["day"] == day), 1) for key in MACROS}
+def food_totals(rows):
+    """One decimal total from saved values; independent of order or binary float ties."""
+    result = {}
+    for key in MACROS:
+        amounts = [(item.get("nutrients") or {}).get(key) for item in rows]
+        if not all(type(amount) in (int, float) and isfinite(amount) for amount in amounts):
+            result[key] = None
+        else:
+            total = sum((Decimal(str(amount)) for amount in amounts), Decimal(0))
+            result[key] = float(total.quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+    return result
 
 
 def recurring_reminders(item, states, stamp):
@@ -264,7 +275,12 @@ def workspace(db=Depends(transaction, scope="function"), user=Depends(patient)):
     for dose in doses:
         at = datetime.combine(day, time.fromisoformat(dose["time"]), tz)
         dose["recordable"] = at <= current_time
-    nutrition = food_total(rows, day.isoformat())
+    food_by_day = defaultdict(list)
+    for row in rows:
+        if row["kind"] == "food":
+            food_by_day[row["day"]].append(row)
+    nutrition_by_day = {date: food_totals(foods) for date, foods in food_by_day.items()}
+    nutrition = nutrition_by_day.get(day.isoformat(), food_totals([]))
     profile_indicators = indicators(profile)
     audit(db, user["id"], "viewed", "patient_workspace")
     return {"profile": profile, "today": day.isoformat(), "appointments": visits,
@@ -273,7 +289,7 @@ def workspace(db=Depends(transaction, scope="function"), user=Depends(patient)):
             "adherence": {days: adherence(rows, day, days, tz) for days in (7, 30)},
             "reminders": schedule(db, user, rows, visits, profile),
             "indicators": profile_indicators, "preventive": preventive(rows, profile, day),
-            "nutrition": nutrition,
+            "nutrition": nutrition, "nutrition_by_day": nutrition_by_day,
             "energy_balance": {
                 "food_calories_consumed": nutrition["kcal"],
                 "estimated_bmr": profile_indicators["estimated_bmr"],

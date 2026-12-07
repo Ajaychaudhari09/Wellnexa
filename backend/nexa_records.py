@@ -4,7 +4,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from .care import appointments
-from .health import get_profile, local_day, schedule, zone
+from .health import food_totals, get_profile, local_day, schedule, zone
 from .store import entries, now
 
 
@@ -199,12 +199,15 @@ def _food_summary(db, owner, wording, today):
             food_list = " Recent saved entries: " + ", ".join(names[:6]) + (" (see Food log for more)." if len(names) > 6 else ".")
     keys = [k for k in NUTRIENTS if NUTRIENT_TERMS[k].search(wording)] or ["kcal", "protein", "carbs", "fat"]
     parts = []
+    canonical = food_totals(rows)
     for key in keys:
         label, unit = NUTRIENTS[key]
         stored_key = "sugars" if key == "sugar" else key
         values = [v for r in rows if isinstance((v := (r.get("nutrients") or {}).get(stored_key)), (int, float))]
         # Barcode nutrition persists sodium in grams; display the same unit as Food Log.
-        total = sum(values) * (1000 if key == "sodium" else 1)
+        total = canonical.get(key)
+        if total is None:
+            total = sum(values) * (1000 if key == "sodium" else 1)
         amount = f"{total:.2f}".rstrip("0").rstrip(".") + " " + unit
         if not values:
             parts.append(f"{label}: not listed")

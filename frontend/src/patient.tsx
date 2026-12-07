@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Bell, CalendarDays, Check, ChevronRight, ClipboardList, Clock3, Droplets, FileText, Footprints, Heart, HeartPulse, Moon, Pill as PillIcon, ScanLine, Sparkles, Stethoscope, UploadCloud, Utensils, X } from 'lucide-react';
+import { Activity, Bell, CalendarDays, Check, ChevronRight, ClipboardList, Clock3, Droplets, FileText, Footprints, Heart, Moon, Pill as PillIcon, ScanLine, Sparkles, Stethoscope, UploadCloud, Utensils, X } from 'lucide-react';
 import { Add, after, Alert, api, AppointmentRow, Card, Chart, Confirm, count, day, DialogForm, downloadBlob, Empty, Field, Form, LinkButton, Modal, number, PageHead, Pill, Progress, readOriginalDocument, Row, State, title, units, useLoad, when } from './ui';
 import { prescriptionInput, PrescriptionFields } from './care';
 import { writtenDurationEnd, writtenStockUnits } from './prescription-draft.mjs';
@@ -59,25 +59,16 @@ export function Dashboard({ info, user, go, run }: any) {
   const macros = info.nutrition;
   const calTarget = info.indicators.calorie_target;
   const stats = [
-    {label:'Medicine doses', value:taken + '/' + info.doses.length, detail:'Taken today', icon:PillIcon, color:'violet', destination:'medicines'},
-    {label:'Steps today', value:steps === null ? '—' : count(steps), detail: goals.steps ? 'of ' + count(goals.steps) + ' step goal' : 'Daily movement', icon:Footprints, color:'mint', destination:'fitness'},
-    {label:'Water intake', value:water === null ? '—' : count(water) + ' L', detail:goals.water ? 'of ' + goals.water + ' L goal' : 'Logged today', icon:Droplets, color:'blue', destination:'fitness'},
-    {label:'Sleep logged', value:sleep === null ? '—' : count(sleep) + ' hr', detail:goals.sleep ? 'of ' + goals.sleep + ' hr goal' : 'Logged today', icon:Moon, color:'rose', destination:'fitness'}
+    {label:'Medicine doses', value:taken + '/' + info.doses.length, detail:'Taken today', icon:PillIcon, destination:'medicines'},
+    {label:'Steps today', value:steps === null ? '—' : count(steps), detail: goals.steps ? 'of ' + count(goals.steps) + ' step goal' : 'Daily movement', icon:Footprints, destination:'fitness'},
+    {label:'Water intake', value:water === null ? '—' : count(water) + ' L', detail:goals.water ? 'of ' + goals.water + ' L goal' : 'Logged today', icon:Droplets, destination:'fitness'},
+    {label:'Sleep logged', value:sleep === null ? '—' : count(sleep) + ' hr', detail:goals.sleep ? 'of ' + goals.sleep + ' hr goal' : 'Logged today', icon:Moon, destination:'fitness'}
   ];
   return <div className="dashboard">
-    <PageHead title={'Hello, ' + name + '.'} description="Here’s what’s happening with your health today.">
-      <span className="date-chip"><CalendarDays size={17}/>{day(today)}</span>
+    <PageHead title={'Hello, ' + name + '.'}>
+      <span className="date-chip"><CalendarDays size={17} aria-hidden="true"/>{day(today)}</span>
+      <button type="button" className="button primary" onClick={() => go('care')}><CalendarDays size={17} aria-hidden="true"/>Manage appointments</button>
     </PageHead>
-    <section className="hero">
-      <div className="hero-content">
-        <span className="hero-icon"><HeartPulse size={21}/></span>
-        <h2>Your health, in good hands.</h2>
-        <p>Stay on top of visits, medicines and daily habits, all from your personal health workspace.</p>
-        <div className="hero-actions"><button className="button primary" onClick={() => go('care')}><CalendarDays size={17}/>Manage appointments</button>
-          <button className="button hero-secondary" onClick={() => go('records')}><UploadCloud size={17}/>Medical records</button></div>
-      </div>
-      <div className="hero-art" aria-hidden="true"><div className="orbit o1"/><div className="orbit o2"/><div className="orbit o3"/><span className="orb"><HeartPulse size={71} strokeWidth={1.6}/></span><span className="orbit-dot dot1"/><span className="orbit-dot dot2"/><span className="orbit-dot dot3"/><span className="orbit-plus a">+</span><span className="orbit-plus b">+</span><span className="orbit-plus c">+</span></div>
-    </section>
     <section className="dashboard-shortcuts" aria-labelledby="dashboard-shortcuts-title">
       <h2 id="dashboard-shortcuts-title">Quick actions</h2>
       <div className="dashboard-shortcut-grid">
@@ -93,7 +84,7 @@ export function Dashboard({ info, user, go, run }: any) {
     </section>
     <div className="section-heading"><h2>Today at a glance</h2><button className="text-button muted" onClick={() => go('reminders')}><Bell size={16}/>{due.length ? due.length + ' due ' + (due.length === 1 ? 'reminder' : 'reminders') : 'Reminders'}<ChevronRight size={15}/></button></div>
     <div className="stats">{stats.map(item => <button key={item.label} className="stat" onClick={() => go(item.destination)}>
-      <span className={'stat-icon ' + item.color}><item.icon size={20}/></span><span className="stat-name">{item.label}</span>
+      <span className="stat-icon"><item.icon size={19} aria-hidden="true"/></span><span className="stat-name">{item.label}</span>
       <strong>{item.value}</strong><small>{item.detail}</small>
     </button>)}</div>
     <div className="grid dashboard-grid">
@@ -113,9 +104,9 @@ export function Dashboard({ info, user, go, run }: any) {
           <Empty Icon={PillIcon} action={<button className="button small secondary" onClick={() => go('medicines')}>Add medicine</button>}>There are no medicines scheduled today.</Empty>}
       </Card>
       <Card title="Nutrition today" action={<LinkButton onClick={() => go('nutrition')}>Food log</LinkButton>}>
-        <div className="chart-value"><strong>{count(macros.kcal)}</strong><span>kcal {calTarget ? 'of ' + count(calTarget) : 'logged'}</span></div>
-        {calTarget && <Progress value={macros.kcal} max={calTarget} label="Calories toward target"/>}
-        <div className="macros compact">{[['protein','Protein'],['carbs','Carbs'],['fat','Fat']].map(([key,label]) => <div key={key}><strong>{count(macros[key])} g</strong><small>{label}</small></div>)}</div>
+        <div className="chart-value"><strong>{macros.kcal === null ? 'Unknown' : count(macros.kcal)}</strong><span>kcal {calTarget ? 'of ' + count(calTarget) : 'logged'}</span></div>
+        {calTarget && macros.kcal !== null && <Progress value={macros.kcal} max={calTarget} label="Calories toward target"/>}
+        <div className="macros compact">{[['protein','Protein'],['carbs','Carbs'],['fat','Fat']].map(([key,label]) => <div key={key}><strong>{macros[key] === null ? 'Unknown' : count(macros[key]) + ' g'}</strong><small>{label}</small></div>)}</div>
       </Card>
       <Card title="Latest vital readings" action={<LinkButton onClick={() => go('records')}>Health records</LinkButton>}>
         {vitals.length ? vitals.map((item: any) => <Row key={item.id} title={title(item.metric)} note={day(item.day)}><strong>{item.value} {units[item.metric]}</strong></Row>) :
