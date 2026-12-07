@@ -374,3 +374,98 @@ def test_processing_document_exposes_running_stage(monkeypatch):
     monkeypatch.setattr(files, "worker", check_stage)
     assert files.run_one()
     assert client.get(path).json()["status"] == "needs_review"
+
+
+def test_eye_exam_scanned_image_reviews_exact_visible_fields_and_private_note():
+    if not shutil.which("tesseract"):
+        pytest.skip("Tesseract is required for scanned-image QA")
+    from PIL import ImageDraw, ImageFont
+
+    model = "DejaVuSans.ttf"
+    try:
+        font = ImageFont.truetype(model, 45)
+    except OSError:
+        pytest.skip(f"{model} not installed")
+    image = Image.new("RGB", (1250, 620), "white")
+    draw = ImageDraw.Draw(image)
+    for i, line in enumerate(("SYNTHETIC EYE REPORT", "OD Visual acuity: 6/12", "OS IOP: 16 mmHg", "OU Axis: unreadable")):
+        draw.text((70, 80 + 95 * i), line, fill="black", font=font)
+    blob = io.BytesIO()
+    image.save(blob, format="PNG")
+    patient, _ = register_patient()
+    other, _ = register_patient()
+    response = patient.post("/api/health/documents", data={"category": "report"},
+                            files={"file": ("synthetic-eye.png", blob.getvalue(), "image/png")})
+    assert response.status_code == 202, response.text
+    path = f"/api/health/documents/{response.json()['id']}"
+    assert files.run_one()
+    row = patient.get(path).json()
+    assert row["report_type"] == "EYE_EXAM" and not row["candidates"] and row["status"] == "needs_review"
+    assert [(f["laterality"], f["value"], f["unit"]) for f in row["eye_findings"]] == [
+        ("Right eye (OD)", "6/12", ""), ("Left eye (OS)", "16", "mmHg")]
+    assert all(f["source_page"] == 1 and f["source_text"] for f in row["eye_findings"])
+    body = {"note": "Compared with original: OD visual acuity 6/12."}
+    assert other.patch(path + "/review-note", json=body).status_code == 404
+    assert patient.patch(path + "/review-note", json=body).json()["review_note"] == body["note"]
+    assert patient.post(path + "/retry", json={}).status_code == 202
+    assert files.run_one()
+    assert patient.get(path).json()["review_note"] == body["note"]
+    assert "review_note" not in patient.get("/api/health/documents").json()[0]
+    assert not [r for r in patient.get("/api/health/workspace").json()["rows"] if r["kind"] == "lab"]
+
+
+@pytest.mark.parametrize("category, text", [
+    ("report", "Unrecognized report format\nSynthetic narrative with no structured readings."),
+    ("prescription", "SyntheticDrops 0.5% eye drops: 1 drop in left eye twice daily for 5 days\n"
+                     "SyntheticCream 1% cream: Apply a thin layer on affected area as needed\n"
+                     "Synthetic Product 10 mg once daily for 5 days\n"
+                     "Weight 70 kg\nInstructions: apply cream as needed"),
+])
+def test_document_unstructured_report_and_prescription_source_fields(category, text):
+    patient, _ = register_patient()
+    response = patient.post("/api/health/documents", data={"category": category},
+                            files={"file": ("synthetic.pdf", make_pdf(text), "application/pdf")})
+    assert response.status_code == 202, response.text
+    path = f"/api/health/documents/{response.json()['id']}"
+    assert files.run_one()
+    row = patient.get(path).json()
+    assert row["status"] == "needs_review"
+    if category == "report":
+        assert row["report_type"] == "UNKNOWN" and not row["candidates"]
+        assert text.splitlines()[1] in row["pages"][0]["text"]
+    else:
+        drops, topical, ambiguous = row["candidates"]
+        assert drops["name"] == "SyntheticDrops"
+        assert (drops["strength"], drops["form"], drops["dose"]) == ("0.5%", "eye drops", "1 drop in left eye")
+        assert drops["source_text"] in row["pages"][0]["text"]
+        assert (topical["strength"], topical["form"], topical["dose"], topical["duration"]) == (
+            "1%", "cream", "Apply a thin layer on affected area", "")
+        assert ambiguous["strength"] == "10 mg" and ambiguous["dose"] == ""
+    assert not [r for r in patient.get("/api/health/workspace").json()["rows"] if r["kind"] in ("lab", "prescription")]
+
+
+def test_eye_chart_preserves_column_order_without_inventing_units():
+    from backend.ocr_worker import eye_findings
+
+    rows = eye_findings("SPH CYL AXIS\nOD -1.00 -0.50 170\nOS -2.00 120", 2)
+    assert [(r["label"], r["value"], r["unit"], r["source_page"]) for r in rows] == [
+        ("SPH", "-1.00", "", 2), ("CYL", "-0.50", "", 2), ("AXIS", "170", "", 2)]
+
+
+def test_document_upload_rechecks_session_after_file_validation(monkeypatch):
+    patient, info = register_patient()
+
+    def validate_and_suspend(raw, media, category, action):
+        assert action == "validate"
+        with connect() as db:
+            db.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (info["id"],))
+        return {"ok": True}
+
+    monkeypatch.setattr(files, "worker", validate_and_suspend)
+    response = patient.post("/api/health/documents", data={"category": "report"},
+                            files={"file": ("synthetic.pdf", make_pdf("Synthetic report"), "application/pdf")})
+    assert response.status_code == 401, response.text
+    with connect() as db:
+        count = db.execute("SELECT count(*) FROM entries WHERE owner=? AND kind='document'",
+                           (info["id"],)).fetchone()[0]
+    assert count == 0

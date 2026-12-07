@@ -59,11 +59,12 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const [target, setTarget] = useState<any>(null);
   const [outside, setOutside] = useState(false);
   const section = reminderOnly ? 'reminders' : tab;
-  const clock = useClock(modal === 'book' || modal === 'reminder', 15000);
+  const clock = useClock(modal === 'book' || modal === 'reminder' || modal === 'reschedule', 15000);
   const [directoryVersion, retryDirectory] = useState(0);
   const doctors = useLoad(section !== 'reminders' ? '/doctors' : null, version + directoryVersion, true);
   const grants = useLoad(section === 'sharing' ? '/grants' : null, version, true);
   const access = useLoad(section === 'sharing' ? '/access' : null, version, true);
+  const reminderPreferences = useLoad(section === 'reminders' ? '/health/reminder-preferences' : null, version, true);
   const tz = info.profile.timezone;
   const close = () => setModal('');
   const hasDoctors = !doctors.error && Boolean(doctors.data?.length);
@@ -81,7 +82,10 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     {section === 'appointments' && <div className="grid columns">
       <Card title="Your appointments" note="WellNexa doctors confirm requests. External visits are personal logs, not bookings.">
         {info.appointments.length ? info.appointments.map((item: any) => <AppointmentRow key={item.id} item={item} tz={tz}>
-          {['requested','approved','scheduled'].includes(item.status) && <button className="button small secondary" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button>}
+          {['requested','approved','scheduled'].includes(item.status) && <>
+            {item.when * 1000 > clock && <button className="button small secondary" onClick={() => { setTarget(item); setModal('reschedule'); }}>Reschedule</button>}
+            <button className="button small secondary" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button>
+          </>}
           {item.status === 'scheduled' && item.when * 1000 < Date.now() && <button className="button small secondary" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Mark complete</button>}
         </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={book}>{appointmentAction}</button>}>You don’t have any appointments yet.</Empty>}
       </Card>
@@ -106,13 +110,29 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         <State state={access}>{(rows: any[]) => rows.length ? rows.map((item, i) => <Row key={i} Icon={ShieldCheck} title={item.name || 'Former user'} note={title(item.action) + ' · ' + title(item.category) + ' · ' + when(item.time, tz)}/>) : <Empty Icon={ShieldCheck}>No clinician access has been recorded.</Empty>}</State>
       </Card>
     </div>}
-    {section === 'reminders' && <Card title="Your reminders" note="Due reminders update automatically while the portal is open.">
+    {section === 'reminders' && <>
+      <Card title="Where you see reminders" note="In-app reminders are always available. Email is optional and contains no health details.">
+        <State state={reminderPreferences}>{(p: any) => <>
+          <Row Icon={Bell} title={p.email_enabled ? 'Email reminders on' : 'Email reminders off'}
+            note={!p.email_verified ? 'Verify your email in Settings → Security first.' :
+              !p.email_available ? 'Email scheduling is unavailable on this server.' :
+              'Optional appointment email within 24 hours; medicine, food and exercise email when due. Timing and inbox delivery are not guaranteed.'}>
+            <button type="button" className="button small secondary" disabled={!p.email_enabled && (!p.email_verified || !p.email_available)}
+              onClick={() => run('/health/reminder-preferences', 'PUT', {email_enabled: !p.email_enabled},
+                p.email_enabled ? 'Reminder emails turned off' : 'Reminder emails turned on')}>
+              {p.email_enabled ? 'Turn off email' : 'Turn on email'}
+            </button>
+          </Row>
+        </>}</State>
+      </Card>
+      <Card title="Your reminders" note="High: due or within one hour. Medium: within 24 hours. Low: more than 24 hours.">
       {info.reminders.length ? info.reminders.map((item: any) => <Row key={item.id} Icon={Bell} title={item.title} note={title(item.category) + ' · ' + when(item.when, tz)}>
+        <Pill value={title(item.priority || 'low') + ' priority'}/>
         <Pill value={item.due ? 'Due' : item.snoozed ? 'Snoozed' : 'Upcoming'}/>
         {(item.can_snooze ?? (item.due && !item.snoozed)) && <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'snooze'}, 'Snoozed for 15 minutes')}>Snooze 15 min</button>}
         <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'dismiss'}, 'Reminder dismissed')}>Dismiss</button>
       </Row>) : <Empty Icon={Bell} action={<button className="button secondary" onClick={() => setModal('reminder')}>Add a reminder</button>}>You’re all caught up.</Empty>}
-    </Card>}
+    </Card></>}
     {modal === 'book' && <DialogForm title={externalBooking ? "Log an external appointment" : "Request an appointment"} close={close} label={externalBooking ? 'Save appointment' : 'Request appointment'} onDone={change}
       onSave={(values: any) => api('/appointments', 'POST', {doctor: externalBooking ? null : values.doctor, external: externalBooking ? values.external : null, when: dateTime(values.when), reason: values.reason})}>
       {hasDoctors ? <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform','Verified WellNexa doctor'],['outside','External appointment']]}/> :
@@ -135,8 +155,14 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     {modal === 'reminder' && <DialogForm title="New reminder" close={close} label="Create reminder" onDone={change}
       onSave={(values: any) => api('/health/reminders', 'POST', {...values, when: dateTime(values.when)})}>
       <Field label="Title" name="title" maxLength={200} required/>
-      <Field label="Category" name="category" options={['checkup','lab','vaccination','wellness','appointment','refill','medicine']}/>
+      <Field label="Category" name="category" options={['checkup','lab','vaccination','wellness','appointment','refill','medicine','food','exercise']}/>
       <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Choose a future time in your device time zone."/>
+    </DialogForm>}
+    {modal === 'reschedule' && <DialogForm title="Reschedule appointment" close={close} label="Save new time" onDone={change}
+      onSave={(values: any) => api('/appointments/' + target.id + '/time', 'PATCH', {when: dateTime(values.when)})}>
+      {target.doctor && <p className="muted">Your doctor must confirm the new time before appointment reminders resume.</p>}
+      <Field label="New date and time" name="when" type="datetime-local" min={nextMinute(clock)}
+        defaultValue={nextMinute(target.when * 1000 - 60000)} required/>
     </DialogForm>}
     {modal === 'cancel' && <Confirm title="Cancel appointment?" close={close} onDone={change} label="Cancel appointment"
       onSave={() => api('/appointments/' + target.id, 'PATCH', {status:'cancelled'})}>This will mark the appointment as cancelled.</Confirm>}

@@ -160,6 +160,22 @@ if SIGNING_KEY in KEYS.values():
     raise RuntimeError("Use separate JWT signing and data encryption keys.")
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS reminder_preferences (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    enabled_since INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reminder_delivery (
+    fingerprint TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    due_at INTEGER NOT NULL,
+    changed INTEGER NOT NULL,
+    state TEXT NOT NULL CHECK(state IN ('attempting','accepted','unconfirmed','retry')),
+    attempts INTEGER NOT NULL,
+    channel TEXT NOT NULL CHECK(channel IN ('resend','gmail_vercel','mailpit'))
+);
+CREATE INDEX IF NOT EXISTS reminder_delivery_changed ON reminder_delivery(changed);
+CREATE INDEX IF NOT EXISTS reminder_delivery_owner_due ON reminder_delivery(user_id,due_at);
+
 CREATE TABLE IF NOT EXISTS users (
  id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
  role TEXT NOT NULL CHECK(role IN ('patient','doctor','admin')), password TEXT NOT NULL,
@@ -363,6 +379,14 @@ def connect(write=True):
         db.close()
 
 
+REMINDER_TABLES = {"reminder_preferences", "reminder_delivery"}
+
+
+def allow_reminder_transition():
+    """Production can stay on 0003 only while the new worker is disabled."""
+    return PRODUCTION and os.getenv("WELLNEXA_REMINDER_EMAIL_ENABLED") != "1"
+
+
 def verify_private_report_database():
     """Fail closed before serving reports if runtime or direct access is unsafe."""
     from migrations.preflight import database_issues, postgres_report_issues
@@ -370,7 +394,8 @@ def verify_private_report_database():
     with _pg_engine(DATABASE_URL, True).begin() as conn:
         conn.exec_driver_sql("SET TRANSACTION READ ONLY")
         conn.exec_driver_sql("SET LOCAL statement_timeout TO '10s'")
-        issues = database_issues(conn, allow_runtime_rls=True) + postgres_report_issues(conn)
+        issues = database_issues(conn, allow_runtime_rls=True,
+                                 allow_pending_reminder=allow_reminder_transition()) + postgres_report_issues(conn)
     if issues:
         raise RuntimeError("Private PostgreSQL report preflight: " + "; ".join(issues))
 
@@ -390,12 +415,17 @@ def initialize():
             if not inspector.has_table("alembic_version", schema="public"):
                 raise RuntimeError("PostgreSQL schema is not initialized. Run the reviewed Alembic workflow.")
             current_heads = set(conn.exec_driver_sql("SELECT version_num FROM public.alembic_version").scalars())
-            if current_heads != expected_heads:
+            pending_reminder = (allow_reminder_transition() and
+                                expected_heads == {"0004_reminder_delivery"} and
+                                current_heads == {"0003_postgres_audit_guard"})
+            if current_heads != expected_heads and not pending_reminder:
                 raise RuntimeError("PostgreSQL schema is not at the application Alembic revision.")
             for table in schema_models.metadata.tables.values():
                 if table.schema not in (None, "public"):
                     continue  # Private operator tables are not part of the runtime role's visibility.
                 name = table.name
+                if pending_reminder and name in REMINDER_TABLES:
+                    continue
                 if not inspector.has_table(name, schema="public"):
                     raise RuntimeError(f"PostgreSQL schema is missing table {name}.")
                 columns = {column["name"] for column in inspector.get_columns(name, schema="public")}

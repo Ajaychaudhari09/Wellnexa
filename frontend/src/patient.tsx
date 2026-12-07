@@ -377,6 +377,8 @@ function DocumentReview({ doc, today, close, change }: any) {
   const [previewError, setPreviewError] = useState('');
   const [actionError, setActionError] = useState('');
   const [actionPending, setActionPending] = useState(false);
+  const [noteSaved, setNoteSaved] = useState(false);
+  const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const manualDraft = useRef<{ payload: string; key: string } | null>(null);
   const state = useLoad('/health/documents/' + doc.id, revision, true);
   const media = state.data?.media;
@@ -410,17 +412,17 @@ function DocumentReview({ doc, today, close, change }: any) {
     <State state={{...state, error: ''}}>{(item: any) => item && <>
       <div className="action-row">
         <Pill value={documentStage(item.status)}/>
-        {item.report_type && <Pill value={item.report_type}/>}
+        {item.report_type && item.report_type !== 'UNKNOWN' && <Pill value={item.report_type === 'EYE_EXAM' ? 'Eye exam' : item.report_type}/>}
         <button className="button small secondary" onClick={() => setPreview(v => !v)}>{preview ? 'Hide original' : 'Preview original'}</button>
         <button className="button small secondary" disabled={actionPending} onClick={() => documentAction(async () => {
           const extension = ({'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'} as Record<string,string>)[item.media];
           downloadBlob(await readOriginalDocument(item.id, item.media), 'wellnexa-document.' + extension);
         })}>Download original</button>
-        {item.status === 'failed' && <button className="button small primary" disabled={actionPending} onClick={() => documentAction(async () => {
+        {['failed', 'needs_review'].includes(item.status) && <button className="button small secondary" disabled={actionPending} onClick={() => documentAction(async () => {
           await api('/health/documents/' + item.id + '/retry', 'POST', {});
           setRevision(n => n + 1);
           change();
-        })}>Retry extraction</button>}
+        })}>{item.status === 'failed' ? 'Retry extraction' : 'Re-scan original'}</button>}
       </div>
       {actionError && <Alert danger>{actionError}</Alert>}
       {preview && <div className="top-gap">
@@ -434,12 +436,47 @@ function DocumentReview({ doc, today, close, change }: any) {
       {item.status === 'failed' && <p className="muted">Retry extraction, or close this dialog and use {isLab ? 'Add lab result' : 'Add prescription'} to record the details yourself.</p>}
       {item.error && <Alert danger>{item.error}</Alert>}
       {item.warnings?.map((warning: string) => <Alert key={warning}>{warning}</Alert>)}
-      {item.pages?.map((p: any, i: number) => <details key={i} className="extracted"><summary>Page {i + 1} · {p.mode}{p.confidence !== null ? ' · ' + p.confidence + '% confidence' : ''}</summary><pre>{p.text}</pre></details>)}
-      {!['queued','running','failed'].includes(item.status) && <div className="document-candidates">{[...(item.candidates || []), {}].map((candidate, i) => {
+      {!!item.eye_findings?.length && <div className="document-candidates">
+        <h3>Eye measurements to check</h3>
+        <p className="muted">These are values read from the scan, not verified results. Check the eye, measurement and unit yourself. These don’t become lab results or a diagnosis.</p>
+        {item.eye_findings.map((finding: any, index: number) => <details key={index}>
+          <summary>{finding.laterality} · {finding.label}: {finding.value}{finding.unit ? ' ' + finding.unit : ' (unit not read)'}</summary>
+          <p>Page {finding.source_page}: {finding.source_header && <><q>{finding.source_header}</q><br/></>}<q>{finding.source_text}</q></p>
+        </details>)}
+      </div>}
+      {!!item.pages?.length && <section aria-label="Extracted text">
+        <h3>Extracted text by page</h3>
+        {item.pages.map((p: any, i: number) => <details key={i} className="extracted">
+          <summary>Page {i + 1} · {p.mode}{p.confidence != null ? ' · ' + p.confidence + '% page confidence' : ''}</summary>
+          <pre>{p.text || 'No readable text on this page.'}</pre>
+        </details>)}
+      </section>}
+      {!['queued','running'].includes(item.status) && <details className="extracted" open={!item.candidates?.length || undefined}>
+        <summary>Private reviewed document note</summary>
+        <p className="muted">Copy and correct any findings you verified against the original. This note stays with your document and does not create a lab result, prescription or reminder.</p>
+        <Form label="Save reviewed note" onSave={async (v: any) => {
+          await api('/health/documents/' + item.id + '/review-note', 'PATCH', {note: v.note});
+          setNoteSaved(true);
+        }}>
+          {item.eye_findings?.length > 0 && <button type="button" className="button secondary small" onClick={() => {
+            const findings = item.eye_findings.map((f: any) => [f.laterality + ':', f.label, f.value, f.unit].filter(Boolean).join(' ')).join('\n');
+            const current = noteDraft ?? item.review_note ?? '';
+            const newDraft = [current.trim(), ...findings.split('\n').filter((line: string) => !current.split('\n').includes(line))].filter(Boolean).join('\n');
+            if (newDraft.length <= 4000) { setNoteDraft(newDraft); setNoteSaved(false); }
+          }}>Copy extracted eye measurements into draft</button>}
+          <Field label="Verified notes" name="note" area rows={5} value={noteDraft ?? item.review_note ?? ''} onChange={(event: React.ChangeEvent<HTMLTextAreaElement>) => {
+            setNoteDraft(event.target.value); setNoteSaved(false);
+          }}/>
+          {noteSaved && <p role="status">Reviewed note saved.</p>}
+        </Form>
+      </details>}
+      {!['queued','running','failed'].includes(item.status) && <div className="document-candidates">
+        <h3>{isLab ? 'Lab results' : 'Prescription medicines'}</h3>
+        {[...(item.candidates || []), {}].map((candidate, i) => {
         const saved = added[i] || (candidate.status === 'confirmed' ? {outcome: 'confirmed', linked_record_id: candidate.linked_record_id} : null);
-        return <details key={candidate.candidate_id || i} open={i === 0 || undefined}>
-          <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : 'Enter details manually'}{saved ? ' · Saved' : ''}</summary>
-          {candidate.source_page > 0 && <p className="muted">Extracted from page {candidate.source_page}. Compare with the original document before confirming.</p>}
+        return <details key={candidate.candidate_id || i} open={i === 0 && !!candidate.candidate_id || undefined}>
+          <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : (isLab ? 'Enter a lab result manually' : 'Enter a prescription manually')}{saved ? ' · Saved' : ''}</summary>
+          {candidate.source_page > 0 && <p className="muted">Page {candidate.source_page}{candidate.source_text ? <>: <q>{candidate.source_text}</q></> : ''}. Compare with the original before confirming.</p>}
           {saved ? <p className="muted">Confirmed ({saved.outcome}){saved.linked_record_id ? ' · Record ' + saved.linked_record_id : ''}.</p> : <Form onSave={async (v: any) => {
             const payload = isLab
               ? {candidate_id: candidate.candidate_id || null, lab: labInput(v)}
@@ -456,8 +493,14 @@ function DocumentReview({ doc, today, close, change }: any) {
             change();
           }} label={isLab ? 'Confirm lab result' : 'Confirm prescription'}>
             {isLab ? <LabFields candidate={candidate} today={today} requireDate/> :
-              <div className="form-grid">{[['name','Medicine name'],['dose','Dose as written'],['frequency','Frequency'],['duration','Duration']].map(([key,label]) => <Field key={key} label={label} name={key + '0'} defaultValue={candidate[key] || ''} required maxLength={200}/>)}
-                <Field label="Prescription instructions" name="instructions" area/></div>}
+              <>
+                <p className="muted">The product strength and the dose taken are separate. Leave the medicine unconfirmed if the original doesn’t clearly specify the schedule; you can save a private note instead.</p>
+                <div className="form-grid">{[['name','Medicine name'],['dose','Dose to take'],['frequency','Frequency'],['duration','Duration']].map(([key,label]) => <Field key={key} label={label} name={key + '0'} defaultValue={key === 'dose' && !candidate.source_text ? '' : candidate[key] || ''} required maxLength={200}/>)}</div>
+                <Field label="Prescription instructions (including strength and form)" name="instructions" area defaultValue={[
+                  candidate.strength && 'Printed strength or pack size: ' + candidate.strength,
+                  candidate.form && 'Printed dosage form: ' + candidate.form,
+                ].filter(Boolean).join('\n')}/>
+              </>}
           </Form>}
         </details>;
       })}</div>}

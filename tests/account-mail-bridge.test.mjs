@@ -52,3 +52,14 @@ test('does not disclose provider rejection or report SMTP acceptance when delive
   assert.equal(r.status,502);
   assert.deepEqual(await r.json(),{ok:false});
 });
+test('allows only generic authenticated reminder mail with no health-detail payload', async () => {
+  const messages = [];
+  const cfg = fixture(async mail => Boolean(messages.push(mail)));
+  const result = await handleAccountMail(request({to,kind:'reminder',code:''}),cfg);
+  assert.equal(result.status,200);
+  assert.equal(messages[0].subject,'WellNexa reminder');
+  assert.match(messages[0].text,/workspace#reminders/);
+  assert.equal((await handleAccountMail(request({to,kind:'reminder',code:'appointment detail'}),cfg)).status,400);
+  assert.equal((await handleAccountMail(request({to,kind:'reminder',code:'',title:'private'}),cfg)).status,400);
+  assert.equal(messages.length,1);
+});

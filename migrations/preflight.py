@@ -29,6 +29,8 @@ REQUIRED = {
     "limits": ("SELECT", "INSERT", "UPDATE", "DELETE"),
     "password_reset_otps": ("SELECT", "INSERT", "UPDATE"),
     "refresh": ("SELECT", "INSERT", "UPDATE"),
+    "reminder_delivery": ("SELECT", "INSERT", "UPDATE", "DELETE"),
+    "reminder_preferences": ("SELECT", "INSERT", "DELETE"),
     "resets": ("SELECT", "INSERT", "DELETE"),
     "sessions": ("SELECT", "INSERT", "UPDATE", "DELETE"),
     "users": ("SELECT", "INSERT", "DELETE"),
@@ -67,7 +69,7 @@ def hosted_url(value, project):
     return url.set(drivername="postgresql+psycopg")
 
 
-def database_issues(conn, *, allow_runtime_rls=False):
+def database_issues(conn, *, allow_runtime_rls=False, allow_pending_reminder=False):
     """Inspect privilege and schema metadata using the exact runtime login."""
     issues = []
     if conn.execute(text("""
@@ -85,6 +87,19 @@ def database_issues(conn, *, allow_runtime_rls=False):
     inspector = inspect(conn)
     names = {table.name for table in metadata.tables.values() if table.schema in (None, "public")} | {"alembic_version"}
     tables = set(inspector.get_table_names(schema="public"))
+    expected = set(ScriptDirectory.from_config(Config(str(REVISION_PATH))).get_heads())
+    revision = None
+    can_read_revision = "alembic_version" in tables and conn.execute(
+        text("SELECT has_table_privilege('public.alembic_version','SELECT')")).scalar_one()
+    if can_read_revision:
+        revision = set(conn.scalars(text("SELECT version_num FROM public.alembic_version")))
+    pending = (allow_pending_reminder and expected == {"0004_reminder_delivery"}
+               and revision == {"0003_postgres_audit_guard"})
+    # A partial installation is not an allowed transition.
+    if pending and not (tables & {"reminder_preferences", "reminder_delivery"}):
+        names -= {"reminder_preferences", "reminder_delivery"}
+    else:
+        pending = False
     if names - tables:
         issues.append("Missing application tables: " + ", ".join(sorted(names - tables)) + ".")
     for table in metadata.tables.values():
@@ -145,11 +160,14 @@ def database_issues(conn, *, allow_runtime_rls=False):
         if not expected_triggers <= triggers:
             issues.append("Required PostgreSQL audit triggers are missing or disabled.")
     if "users" in tables:
+        user_columns = {c["name"] for c in inspector.get_columns("users", schema="public")}
         for column in USER_UPDATE:
             if not conn.execute(text("SELECT has_column_privilege('public.users',:col,'UPDATE')"),
                                 {"col": column}).scalar_one():
                 issues.append(f"Runtime login needs UPDATE on public.users.{column}.")
         for column in ("role", "verified"):
+            if column not in user_columns:
+                continue
             if conn.execute(text("SELECT has_column_privilege('public.users',:col,'UPDATE')"),
                             {"col": column}).scalar_one():
                 issues.append(f"Runtime login can change privileged public.users.{column}.")
@@ -160,11 +178,8 @@ def database_issues(conn, *, allow_runtime_rls=False):
             issues.append("Runtime login needs USAGE on the audit ID sequence.")
         if conn.execute(text("SELECT has_any_column_privilege('public.audit','UPDATE')")).scalar_one():
             issues.append("Runtime login can change existing audit events.")
-    if "alembic_version" in tables and "Runtime login needs SELECT on public.alembic_version." not in issues:
-        active = set(conn.scalars(text("SELECT version_num FROM public.alembic_version")))
-        required = set(ScriptDirectory.from_config(Config(str(REVISION_PATH))).get_heads())
-        if active != required:
-            issues.append("Database Alembic revision is not the release head.")
+    if revision is not None and revision != expected and not pending:
+        issues.append("Database Alembic revision is not the release head.")
     return issues
 
 

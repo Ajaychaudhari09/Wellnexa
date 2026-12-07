@@ -12,7 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 
-from . import auth, care, education, email_service, files, health, schemas as S, storage
+from . import auth, care, education, email_service, files, health, reminders, schemas as S, storage
 from pydantic import Field
 
 from .store import ON_RENDER, PRODUCTION, ROOT, audit, connect, entries, initialize, now, put, uid
@@ -60,13 +60,15 @@ async def lifespan(app):
     from .seed import bootstrap
     bootstrap(DEMO)
     stop = threading.Event()
-    thread = threading.Thread(target=files.work, args=(stop,), daemon=True)
+    threads = [threading.Thread(target=work, args=(stop,), daemon=True) for work in (files.work, reminders.work)]
     if not os.getenv("WELLNEXA_NO_WORKER"):
-        thread.start()
+        for thread in threads:
+            thread.start()
     yield
     stop.set()
-    if thread.is_alive():
-        thread.join(timeout=2)
+    for thread in threads:
+        if thread.is_alive():
+            thread.join(timeout=2)
 
 
 app = FastAPI(title="WellNexa API", version="1.0.0", docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
@@ -190,7 +192,7 @@ async def validation_errors(request, error):
     return JSONResponse({"detail": "Check your entries and try again.", "fields": errors}, 422)
 
 
-for router in (auth.router, care.router, health.router, files.router, education.router):
+for router in (auth.router, care.router, health.router, files.router, education.router, reminders.router):
     app.include_router(router)
 if not PRODUCTION:
     app.include_router(care.admin_router)

@@ -74,6 +74,7 @@ export function localConfiguration(mode, env = process.env) {
     EMAIL_PROVIDER: 'mailpit',
     MAILPIT_HOST: '127.0.0.1',
     MAILPIT_PORT: String(smtp),
+    WELLNEXA_REMINDER_EMAIL_ENABLED: env.WELLNEXA_LOCAL_REMINDER_EMAIL_ENABLED === '1' ? '1' : '0',
     WELLNEXA_OCR_LANG: env.WELLNEXA_LOCAL_OCR_LANG || 'eng',
   };
   if (mode === 'normal' && env.WELLNEXA_LOCAL_ADMIN_EMAIL && env.WELLNEXA_LOCAL_ADMIN_PASSWORD) {

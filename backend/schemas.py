@@ -283,7 +283,15 @@ class Prescription(Input):
 class Reminder(Input):
     title: Text
     when: datetime
-    category: Literal["checkup", "lab", "vaccination", "wellness", "appointment", "refill", "medicine"]
+    category: Literal["checkup", "lab", "vaccination", "wellness", "appointment", "refill", "medicine", "food", "exercise"]
+
+
+class AppointmentReschedule(Input):
+    when: datetime
+
+
+class ReminderPreferences(Input):
+    email_enabled: bool = Field(strict=True)
 
 
 class ReminderAction(Input):

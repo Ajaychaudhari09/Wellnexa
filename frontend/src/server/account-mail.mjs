@@ -47,6 +47,12 @@ export function mailTemplate(data, origin) {
       text: 'Your WellNexa password reset code is: ' + code + '\n\nIt expires in 10 minutes and can be used once. If you did not request this, ignore this email.',
       html: layout('Reset your password', 'Enter this code in the WellNexa password reset screen.', 'This single-use code expires in 10 minutes.', { code }) };
   }
+  if (kind === 'reminder' && keys === 'code,kind,to' && code === '') {
+    const url = origin + '/workspace#reminders';
+    return { to, subject: 'WellNexa reminder',
+      text: 'A reminder is now due. Sign in to WellNexa to view it: ' + url,
+      html: layout('Your WellNexa reminder', 'A reminder is now due. Sign in to view it.', '', { url, label: 'Open Reminders' }) };
+  }
   if (typeof code !== 'string' || !rawToken.test(code)) return null;
   if (kind === 'reset_link' && keys === 'code,kind,to') {
     const url = origin + '/workspace#reset=' + code;

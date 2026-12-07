@@ -96,7 +96,7 @@ def book(data: S.Appointment, db=Depends(transaction, scope="function"), user=De
     inserted = db.execute("""INSERT INTO appointments VALUES(?,?,?,?,?,?)
                              ON CONFLICT DO NOTHING""",
                           (ident, user["id"], data.doctor, slot, "requested" if data.doctor else "scheduled",
-                           seal({"external": data.external, "reason": data.reason}, f'appointment:{ident}:{user["id"]}')))
+                           seal({"external": data.external, "reason": data.reason, "reminder_ready_at": now()}, f'appointment:{ident}:{user["id"]}')))
     if inserted.rowcount != 1:
         raise HTTPException(409, "That time is already booked.")
     audit(db, user["id"], "booked", "appointments")
@@ -118,9 +118,45 @@ def decide(ident: str, data: S.Decision, db=Depends(transaction, scope="function
         raise HTTPException(409, "Complete the visit after its scheduled time.")
     if data.status == "approved" and row["slot"] <= now():
         raise HTTPException(409, "This appointment time has passed.")
-    db.execute("UPDATE appointments SET status=? WHERE id=?", (data.status, ident))
+    if data.status == "approved":
+        context = f'appointment:{ident}:{row["patient"]}'
+        details = {**reveal(row["payload"], context), "reminder_ready_at": now()}
+        db.execute("UPDATE appointments SET status=?,payload=? WHERE id=?", (data.status, seal(details, context), ident))
+    else:
+        db.execute("UPDATE appointments SET status=? WHERE id=?", (data.status, ident))
     audit(db, user["id"], data.status, "appointments", row["patient"])
     return {"status": data.status}
+
+
+@router.patch("/appointments/{ident}/time")
+def reschedule(ident: str, data: S.AppointmentReschedule, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    row = visit(db, ident, user["id"], "patient")
+    if row["status"] not in ("requested", "approved", "scheduled") or row["slot"] <= now():
+        raise HTTPException(409, "This appointment cannot be rescheduled.")
+    slot = timestamp(data.when) // 60 * 60
+    if not now() < slot <= now() + 366 * 86400:
+        raise HTTPException(422, "Choose a future time within the next year.")
+    if slot == row["slot"]:
+        return {"id": ident, "status": row["status"], "when": slot}
+    if row["doctor"]:
+        verified_doctor(db, row["doctor"])
+    lower, upper = slot - VISIT_SECONDS, slot + VISIT_SECONDS
+    if db.execute("""SELECT 1 FROM appointments WHERE id<>? AND patient=? AND slot>? AND slot<?
+                     AND status IN ('requested','approved','scheduled') LIMIT 1""",
+                  (ident, user["id"], lower, upper)).fetchone() or (row["doctor"] and db.execute(
+                    """SELECT 1 FROM appointments WHERE id<>? AND doctor=? AND slot>? AND slot<?
+                       AND status IN ('requested','approved') LIMIT 1""",
+                    (ident, row["doctor"], lower, upper)).fetchone()):
+        raise HTTPException(409, "That time overlaps another appointment.")
+    status = "requested" if row["doctor"] else "scheduled"
+    context = f'appointment:{ident}:{row["patient"]}'
+    details = {**reveal(row["payload"], context), "reminder_ready_at": now()}
+    db.execute("UPDATE appointments SET slot=?,status=?,payload=? WHERE id=?", (slot, status, seal(details, context), ident))
+    for prior in entries(db, user["id"], ["reminder_state"]):
+        if prior.get("source") == f"visit.{ident}":
+            db.execute("DELETE FROM entries WHERE id=? AND owner=?", (prior["id"], user["id"]))
+    audit(db, user["id"], "rescheduled", "appointments", user["id"])
+    return {"id": ident, "status": status, "when": slot}
 
 
 @router.post("/appointments/{ident}/prescriptions", status_code=201)
@@ -240,7 +276,6 @@ def add_note(ident: str, data: S.ClinicalNote, db=Depends(transaction, scope="fu
     note = put(db, ident, "note", {**data.model_dump(), "author": user["name"], "clinician": user["id"]})
     audit(db, user["id"], "added_note", data.category, ident)
     return {"id": note}
-
 
 @admin_router.get("/admin/account-activity")
 def account_activity(db=Depends(transaction, scope="function"), user=Depends(staff)):

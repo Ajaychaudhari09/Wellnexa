@@ -106,3 +106,18 @@ doctor_reviews = Table(
         AND registry IS NULL AND identity_method IS NULL AND revocation_reason IS NOT NULL)"""),
     schema="wellnexa_ops",
 )
+
+
+reminder_preferences = Table(
+    "reminder_preferences", metadata,
+    fk("user_id", "users", primary_key=True), required("enabled_since", BigInteger),
+)
+reminder_delivery = Table(
+    "reminder_delivery", metadata, text_id("fingerprint"), fk("user_id", "users"),
+    required("due_at", BigInteger), required("changed", BigInteger), required("state"),
+    required("attempts", Integer), required("channel"),
+    CheckConstraint("state IN ('attempting','accepted','unconfirmed','retry')"),
+    CheckConstraint("channel IN ('resend','gmail_vercel','mailpit')"),
+)
+Index("reminder_delivery_changed", reminder_delivery.c.changed)
+Index("reminder_delivery_owner_due", reminder_delivery.c.user_id, reminder_delivery.c.due_at)

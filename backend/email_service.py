@@ -86,7 +86,7 @@ def _gmail_alias(gmail_user: str) -> str:
     return f"{local}+wellnexa@{domain}"
 
 
-def send_email(to_email: str, subject: str, text_body: str, html_body: str | None = None) -> bool:
+def send_email(to_email: str, subject: str, text_body: str, html_body: str | None = None, *, idempotency_key: str | None = None) -> bool:
     """Send transactional email through a server-configured provider."""
     provider = os.getenv("EMAIL_PROVIDER", "").strip().lower()
     hosted = (os.getenv("WELLNEXA_ENV") == "production"
@@ -105,7 +105,8 @@ def send_email(to_email: str, subject: str, text_body: str, html_body: str | Non
             resp = httpx.post(
                 "https://api.resend.com/emails",
                 json=payload,
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json",
+                         **({"Idempotency-Key": idempotency_key} if idempotency_key else {})},
                 timeout=10.0,
             )
             resp.raise_for_status()
@@ -222,3 +223,16 @@ def send_password_reset_otp(to_email: str, otp: str) -> bool:
         "If you did not request this, ignore this message.</p></div>"
     )
     return send_email(to_email, subject, text_body, html_body)
+
+
+def send_reminder(email, *, idempotency_key):
+    """Send only a generic status alert; clinic, category, time and titles stay in-app."""
+    mode = os.getenv("EMAIL_PROVIDER", "").strip().lower()
+    if mode == "gmail_vercel":
+        return _bridge_account_mail(email, "reminder", "")
+    origin = os.getenv("FRONTEND_URL", "").rstrip("/")
+    if mode not in ("resend", "mailpit") or not origin:
+        return False
+    return send_email(email, "WellNexa reminder",
+                      "A reminder is now due. Sign in to WellNexa to view it: " + origin + "/workspace#reminders",
+                      idempotency_key=idempotency_key)

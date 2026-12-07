@@ -1,6 +1,6 @@
 import csv
 from collections import defaultdict
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -172,22 +172,27 @@ def food_total(rows, day):
     return {key: round(sum(item["nutrients"][key] for item in rows if item["kind"] == "food" and item["day"] == day), 1) for key in MACROS}
 
 
-def schedule(db, user, rows, visits, profile):
-    stamp, day = now(), local_day(profile)
+def schedule(db, user, rows, visits, profile, *, stamp=None):
+    stamp = now() if stamp is None else stamp
     tz = zone(profile)
+    day = datetime.fromtimestamp(stamp, tz).date()
     states = {item["source"]: item for item in rows if item["kind"] == "reminder_state"}
     reminders = [item for item in rows if item["kind"] == "reminder"]
     due = [{"id": r["id"], "title": r["title"], "category": r["category"], "when": r["when"]} for r in reminders]
     for item in visits:
         if item["status"] in ("approved", "scheduled") and item["when"] >= stamp - 1800:
             due.append({"id": f'visit.{item["id"]}', "title": f'Appointment with {item["doctor_name"] or item["external"]}',
-                        "category": "appointment", "when": item["when"] - 3600})
+                        "category": "appointment", "when": max(item["when"] - 3600, item.get("reminder_ready_at", 0)),
+                        "appointment_at": item["when"], "reminder_ready_at": item.get("reminder_ready_at", 0)})
     for day_offset in (-1, 0, 1):
         current = day + timedelta(days=day_offset)
         for dose in current_doses(rows, current, tz):
             if dose["status"]:
                 continue
-            at = datetime.combine(current, time.fromisoformat(dose["time"]), tz)
+            wall = datetime.combine(current, time.fromisoformat(dose["time"]))
+            at = wall.replace(tzinfo=tz, fold=0)
+            if at.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None) != wall:
+                continue  # nonexistent local wall time; do not silently invent a dosing time
             due.append({"id": f'dose.{dose["medicine"]}.{current}.{dose["time"]}', "title": f'{dose["name"]} · {dose["dose"]}',
                         "category": "medicine", "when": int(at.timestamp())})
     for medicine in [item for item in rows if item["kind"] == "medicine" and item.get("status") != "stopped" and slot_day(item, day)]:
@@ -201,7 +206,9 @@ def schedule(db, user, rows, visits, profile):
             continue
         snoozed_until = state.get("snoozed_until")
         at = snoozed_until or item["when"]
-        output.append({**item, "when": at, "due": at <= stamp,
+        remaining = item.get("appointment_at", at) - stamp
+        priority = "high" if at <= stamp or remaining <= 3600 else "medium" if remaining <= 86400 else "low"
+        output.append({**item, "when": at, "occurrence_at": item.get("appointment_at", item["when"]), "priority": priority, "due": at <= stamp,
                        "snoozed": bool(snoozed_until and at > stamp),
                        "can_snooze": not snoozed_until and at <= stamp})
     return sorted(output, key=lambda item: item["when"])

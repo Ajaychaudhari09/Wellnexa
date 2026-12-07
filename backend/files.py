@@ -43,6 +43,10 @@ class ConfirmLab(S.Input):
         return self
 
 
+class DocumentReviewNote(S.Input):
+    note: S.Note
+
+
 class ConfirmPrescription(S.Input):
     medicines: list[S.Drug] = Field(min_length=1, max_length=24)
     instructions: S.Note = ""
@@ -162,7 +166,7 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
 @router.get("")
 def list_documents(db=Depends(transaction, scope="function"), user=Depends(patient)):
     audit(db, user["id"], "viewed", "documents")
-    return [{key: value for key, value in item.items() if key not in ("pages", "candidates", "idempotency_keys")}
+    return [{key: value for key, value in item.items() if key not in ("pages", "candidates", "eye_findings", "review_note", "retry_count", "idempotency_keys")}
             for item in entries(db, user["id"], ["document"])]
 
 
@@ -170,7 +174,7 @@ def list_documents(db=Depends(transaction, scope="function"), user=Depends(patie
 def read_document(ident: str, db=Depends(transaction, scope="function"), user=Depends(patient)):
     item = owned(db, user["id"], ident, "document")
     audit(db, user["id"], "viewed", "document")
-    return {k: v for k, v in item.items() if k != "idempotency_keys"}
+    return {k: v for k, v in item.items() if k not in ("idempotency_keys", "retry_count")}
 
 
 @router.get("/{ident}/signed-url")
@@ -212,6 +216,20 @@ def download(ident: str, inline: bool = False, db=Depends(transaction, scope="fu
                                  "X-Content-Type-Options": "nosniff"})
     return Response(content, media_type="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="wellnexa-document.{extension}"'})
+
+
+@router.patch("/{ident}/review-note")
+def save_review_note(ident: str, data: DocumentReviewNote, db=Depends(transaction, scope="function"), user=Depends(patient)):
+    doc = owned(db, user["id"], ident, "document")
+    if doc.get("status") in ("queued", "running"):
+        raise HTTPException(409, "Wait for document processing before saving your note.")
+    if data.note:
+        doc["review_note"] = data.note
+    else:
+        doc.pop("review_note", None)
+    put(db, user["id"], "document", payload(doc), ident)
+    audit(db, user["id"], "review_note_updated", "document")
+    return {"review_note": data.note}
 
 
 @router.post("/{ident}/confirm")
@@ -314,10 +332,18 @@ def confirm_document(ident: str, data: ConfirmRequest, db=Depends(transaction, s
 @router.post("/{ident}/retry", status_code=202)
 def retry_document(ident: str, db=Depends(transaction, scope="function"), user=Depends(patient)):
     doc = owned(db, user["id"], ident, "document")
-    if doc.get("status") != "failed":
-        raise HTTPException(409, "Only failed documents can be retried.")
+    if doc.get("status") not in ("failed", "needs_review") or doc.get("idempotency_keys"):
+        raise HTTPException(409, "Retry is only available before structured records are confirmed.")
+    retries = doc.get("retry_count", 0)
+    if retries >= 3:
+        raise HTTPException(429, "This document has reached its re-scan limit. Review the extracted text or enter details manually.")
+    pending = db.execute("""SELECT count(*) FROM documents d JOIN entries e ON e.id=d.id
+                            WHERE e.owner=? AND d.state<>'done'""", (user["id"],)).fetchone()[0]
+    if pending >= 5:
+        raise HTTPException(429, "Wait for your queued documents to finish.")
     db.execute("UPDATE documents SET state='queued', lease=0 WHERE id=?", (ident,))
     doc["status"] = "queued"
+    doc["retry_count"] = retries + 1
     doc.pop("error", None)
     doc.pop("warnings", None)
     put(db, user["id"], "document", payload(doc), ident)
@@ -349,7 +375,7 @@ def run_one():
     with connect() as db:
         changed = db.execute("UPDATE documents SET state='done',lease=0 WHERE id=? AND lease=?", (row["id"], lease))
         if changed.rowcount:
-            put(db, row["owner"], "document", {**payload(item), **info, "status": "failed" if "error" in info else "needs_review"}, row["id"])
+            put(db, row["owner"], "document", {**{k: v for k, v in payload(item).items() if k not in ("error", "pages", "candidates", "eye_findings", "report_type", "warnings")}, **info, "status": "failed" if "error" in info else "needs_review"}, row["id"])
             audit(db, row["owner"], "extraction_complete", "document")
     return True
 
