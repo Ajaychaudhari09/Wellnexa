@@ -321,7 +321,7 @@ def test_external_care_and_data_read_controls(guest):
     assert guest.get("/api/health/foods").status_code == 200
     assert guest.get("/api/demo/source").status_code == 404
     assert guest.post("/api/demo/patient").status_code == 404
-    assert guest.get("/api/status").json() == {"ok":True,"demo":False,"source":False}
+    assert guest.get("/api/status").json() == {"ok":True,"demo":False,"source":False,"local_admin":True}
     assert guest.post("/api/auth/logout").status_code == 200
     assert guest.get("/api/appointments").status_code == 401
 

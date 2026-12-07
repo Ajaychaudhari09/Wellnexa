@@ -1,14 +1,24 @@
+import os
 from datetime import datetime
 from hashlib import sha256
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import Field
 
 from . import demo_booking, schemas as S
 from .auth import authorization, transaction
-from .store import audit, entries, now, put, reveal, seal, uid
+from .store import (OPERATOR_POLICY, account_active, audit, entries, local_admin_request,
+                    now, operator_policy, put, reveal, seal, set_operator_policy, uid)
 
 router = APIRouter(prefix="/api", tags=["Care"])
-admin_router = APIRouter(prefix="/api", tags=["Local administrator"])
+
+
+def require_local_admin(request: Request):
+    if not local_admin_request(request):
+        raise HTTPException(404, "API route unavailable.")
+
+
+admin_router = APIRouter(prefix="/api", tags=["Local administrator"], dependencies=[Depends(require_local_admin)])
 patient = authorization("patient")
 doctor = authorization("doctor", verified=True)
 staff = authorization("admin")
@@ -22,7 +32,7 @@ CATEGORY = {"profile": ("profile",), "labs": ("lab",), "medicines": ("medicine",
 def verified_doctor(db, ident):
     row = db.execute("SELECT id,name,email FROM users WHERE id=? AND role='doctor' AND verified=1 AND totp IS NOT NULL",
                      (ident,)).fetchone()
-    if not row or not demo_booking.fixture_allowed(row["email"]):
+    if not row or not demo_booking.fixture_allowed(row["email"]) or not account_active(db, ident):
         raise HTTPException(404, "Verified doctor unavailable.")
     return row
 
@@ -59,10 +69,15 @@ def visit(db, ident, owner, column):
 def doctors(db=Depends(transaction, scope="function"), user=Depends(patient)):
     result = []
     for row in db.execute("SELECT id,name,email FROM users WHERE role='doctor' AND verified=1 AND totp IS NOT NULL ORDER BY name"):
-        if not demo_booking.fixture_allowed(row["email"]):
+        if not demo_booking.fixture_allowed(row["email"]) or not account_active(db, row["id"]):
             continue
         mode = demo_booking.mode_for(row["email"])
-        result.append({"id": row["id"], "name": row["name"], **({"demo_booking": mode} if mode else {})})
+        entry = {"id": row["id"], "name": row["name"]}
+        if mode:
+            entry["demo_booking"] = mode
+            if row["email"] in demo_booking.SPECIALTIES:
+                entry["specialty"] = demo_booking.SPECIALTIES[row["email"]]
+        result.append(entry)
     return result
 
 
@@ -307,6 +322,115 @@ def add_note(ident: str, data: S.ClinicalNote, db=Depends(transaction, scope="fu
     audit(db, user["id"], "added_note", data.category, ident)
     return {"id": note}
 
+class AdminAccess(S.Input):
+    active: bool = Field(strict=True)
+
+
+class AdminLimits(S.Input):
+    nexa_limit: int | None = Field(ge=1, le=20, strict=True)
+
+
+class AdminDelete(S.Input):
+    confirmation: str = Field(max_length=40)
+
+
+def admin_target(db, actor, ident):
+    if actor == ident:
+        raise HTTPException(409, "You cannot use this operation on your own account.")
+    row = db.execute("SELECT id,role,email,totp FROM users WHERE id=?", (ident,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Account unavailable.")
+    return row
+
+
+def preserve_admin(db, ident):
+    other = db.execute("SELECT id FROM users WHERE role='admin' AND id<>? AND totp IS NOT NULL", (ident,))
+    if not any(account_active(db, row["id"]) for row in other):
+        raise HTTPException(409, "Keep at least one other active administrator with MFA.")
+
+
+def admin_revoke(db, ident):
+    return db.execute("UPDATE sessions SET revoked=1 WHERE user_id=? AND revoked=0", (ident,)).rowcount
+
+
+@admin_router.patch("/admin/users/{ident}/access")
+def change_access(ident: str, data: AdminAccess, db=Depends(transaction, scope="function"), user=Depends(staff)):
+    target = admin_target(db, user["id"], ident)
+    if target["role"] == "admin" and not data.active:
+        preserve_admin(db, ident)
+    set_operator_policy(db, ident, deactivated=not data.active)
+    if not data.active:
+        admin_revoke(db, ident)
+        for table in ("resets", "password_reset_otps", "email_verifications"):
+            db.execute(f"DELETE FROM {table} WHERE user_id=?", (ident,))
+    audit(db, user["id"], "account_reenabled" if data.active else "account_deactivated", "account", ident)
+    return {"ok": True}
+
+
+@admin_router.post("/admin/users/{ident}/revoke-sessions")
+def revoke_sessions(ident: str, db=Depends(transaction, scope="function"), user=Depends(staff)):
+    admin_target(db, user["id"], ident)
+    revoked = admin_revoke(db, ident)
+    audit(db, user["id"], "revoked_sessions", "account", ident)
+    return {"ok": True, "revoked": revoked}
+
+
+@admin_router.patch("/admin/users/{ident}/limits")
+def change_limits(ident: str, data: AdminLimits, db=Depends(transaction, scope="function"), user=Depends(staff)):
+    target = admin_target(db, user["id"], ident)
+    if target["role"] != "patient":
+        raise HTTPException(409, "Set Nexa limits on patient accounts only.")
+    set_operator_policy(db, ident, nexa_limit=data.nexa_limit)
+    audit(db, user["id"], "updated_nexa_limit", "account", ident)
+    return {"ok": True}
+
+
+def protected_local_account(email):
+    seeded = {demo_booking.MANUAL_DOCTOR, "patient@wellnexa.example", "admin@wellnexa.example",
+              os.getenv("WELLNEXA_ADMIN_EMAIL", "").strip().lower()}
+    return email in seeded or email in demo_booking.AUTO_DOCTORS or email in demo_booking.EXTRA_MANUAL
+
+
+@admin_router.delete("/admin/users/{ident}")
+def delete_local_account(ident: str, data: AdminDelete, db=Depends(transaction, scope="function"), user=Depends(staff)):
+    account = admin_target(db, user["id"], ident)
+    if data.confirmation != "DELETE ACCOUNT" or account_active(db, ident):
+        raise HTTPException(409, "Deactivate the account first, then type DELETE ACCOUNT to confirm.")
+    if account["role"] == "admin":
+        preserve_admin(db, ident)
+    if (account["email"] in {demo_booking.MANUAL_DOCTOR, "patient@wellnexa.example", "admin@wellnexa.example"}
+            or account["email"] in demo_booking.AUTO_DOCTORS or account["email"] in demo_booking.EXTRA_MANUAL):
+        raise HTTPException(409, "Built-in demo accounts cannot be permanently deleted.")
+    if db.execute("""SELECT 1 FROM documents d JOIN entries e ON e.id=d.id
+                     WHERE e.owner=? AND d.storage_path IS NOT NULL""", (ident,)).fetchone():
+        raise HTTPException(409, "Accounts with external files cannot be deleted using local tools.")
+    if account["role"] == "doctor" and db.execute(
+            "SELECT 1 FROM appointments WHERE doctor=? UNION ALL SELECT 1 FROM grants WHERE doctor=?", (ident, ident)
+    ).fetchone():
+        raise HTTPException(409, "Keep this clinician deactivated so existing care history is preserved.")
+    audit(db, user["id"], "deleted_local_account", "account", ident)
+    db.execute("DELETE FROM users WHERE id=?", (ident,))
+    return {"ok": True}
+
+
+@admin_router.get("/admin/operations")
+def operations(db=Depends(transaction, scope="function"), user=Depends(staff)):
+    audit(db, user["id"], "viewed", "operations")
+    documents = dict(db.execute("""SELECT COUNT(*) AS total,
+        COUNT(CASE WHEN state='queued' THEN 1 END) AS queued,
+        COUNT(CASE WHEN state='running' THEN 1 END) AS running,
+        COUNT(CASE WHEN state='done' THEN 1 END) AS finished FROM documents""").fetchone())
+    activity = dict(db.execute("""SELECT
+        COUNT(CASE WHEN category='document' AND action='uploaded' THEN 1 END) AS uploads,
+        COUNT(CASE WHEN category='document' AND action='confirmed_document' THEN 1 END) AS confirmations,
+        COUNT(CASE WHEN category='document' AND action='retried' THEN 1 END) AS retries,
+        COUNT(CASE WHEN category='account' AND action='sign_in_failed' THEN 1 END) AS failed_sign_ins,
+        COUNT(CASE WHEN category='account' AND action='refresh_reuse' THEN 1 END) AS refresh_reuse,
+        COUNT(CASE WHEN category='chat' AND action='created' THEN 1 END) AS nexa_questions
+        FROM audit WHERE time>=?""", (now()-7*86400,)).fetchone())
+    return {"documents": documents, "activity": activity, "window_days": 7}
+
+
 @admin_router.get("/admin/account-activity")
 def account_activity(db=Depends(transaction, scope="function"), user=Depends(staff)):
     since = now() - 7 * 86400
@@ -315,19 +439,37 @@ def account_activity(db=Depends(transaction, scope="function"), user=Depends(sta
         COUNT(CASE WHEN action='signed_in' THEN 1 END) AS sign_ins,
         COUNT(DISTINCT CASE WHEN action='signed_in' THEN actor END) AS signed_in_users
         FROM audit WHERE category='account' AND time>=?""", (since,)).fetchone()
-    accounts = db.execute("SELECT count(*) FROM users").fetchone()[0]
-    return {"current_accounts": accounts, "window_days": 7, **dict(counts)}
+    accounts = [row["id"] for row in db.execute("SELECT id FROM users")]
+    active_count = sum(account_active(db, ident) for ident in accounts)
+    return {"current_accounts": len(accounts), "active_accounts": active_count,
+            "inactive_accounts": len(accounts)-active_count, "window_days": 7, **dict(counts)}
 
 
 @admin_router.get("/admin/users")
 def users(db=Depends(transaction, scope="function"), user=Depends(staff)):
     audit(db, user["id"], "viewed", "users")
-    return [{**dict(row), "registration": reveal(row["registration"], f'registration:{row["id"]}') if row["registration"] else None}
-            for row in db.execute("SELECT id,name,email,role,registration,verified FROM users ORDER BY role,name")]
+    since = now() - 7 * 86400
+    usage = {row["actor"]: {"sign_ins": row["sign_ins"], "nexa_questions": row["nexa_questions"],
+                            "last_active": row["last_active"]}
+             for row in db.execute("""SELECT actor, MAX(time) AS last_active,
+               COUNT(CASE WHEN time>=? AND category='account' AND action='signed_in' THEN 1 END) AS sign_ins,
+               COUNT(CASE WHEN time>=? AND category='chat' AND action='created' THEN 1 END) AS nexa_questions
+               FROM audit WHERE actor IS NOT NULL AND ((category='account' AND action='signed_in')
+               OR (category='chat' AND action='created')) GROUP BY actor""", (since, since))}
+    result = []
+    for row in db.execute("SELECT id,name,email,role,registration,verified FROM users ORDER BY role,name"):
+        policy = operator_policy(db, row["id"])
+        result.append({**dict(row), "active": not policy.get("deactivated", False),
+                       "nexa_limit": policy.get("nexa_limit"), "protected": protected_local_account(row["email"]),
+                       "usage": usage.get(row["id"], {"sign_ins": 0, "nexa_questions": 0, "last_active": None}),
+                       "registration": reveal(row["registration"], f'registration:{row["id"]}') if row["registration"] else None})
+    return result
 
 
 @admin_router.post("/admin/users/{ident}/approve")
 def approve(ident: str, db=Depends(transaction, scope="function"), user=Depends(staff)):
+    if not account_active(db, ident):
+        raise HTTPException(409, "Reactivate the account before reviewing it.")
     changed = db.execute("UPDATE users SET verified=1 WHERE id=? AND role='doctor' AND verified=0 AND totp IS NOT NULL", (ident,))
     if changed.rowcount != 1:
         raise HTTPException(409, "A pending doctor with an enabled authenticator is required.")
@@ -340,9 +482,11 @@ def change_role(ident: str, data: S.Role, db=Depends(transaction, scope="functio
     account = db.execute("SELECT role,totp FROM users WHERE id=?", (ident,)).fetchone()
     if not account or ident == user["id"] or account["role"] == "doctor":
         raise HTTPException(404, "Eligible account unavailable.")
+    if account["role"] == "admin" and data.role != "admin":
+        preserve_admin(db, ident)
     if data.role == "admin" and not account["totp"]:
         raise HTTPException(409, "The account needs an enabled authenticator.")
-    if data.role == "admin" and db.execute("SELECT 1 FROM entries WHERE owner=? UNION ALL SELECT 1 FROM appointments WHERE patient=? UNION ALL SELECT 1 FROM grants WHERE patient=?", (ident, ident, ident)).fetchone():
+    if data.role == "admin" and db.execute("SELECT 1 FROM entries WHERE owner=? AND kind<>? UNION ALL SELECT 1 FROM appointments WHERE patient=? UNION ALL SELECT 1 FROM grants WHERE patient=?", (ident, OPERATOR_POLICY, ident, ident)).fetchone():
         raise HTTPException(409, "Use a separate staff account without patient records.")
     db.execute("UPDATE users SET role=? WHERE id=?", (data.role, ident))
     db.execute("UPDATE sessions SET revoked=1 WHERE user_id=?", (ident,))

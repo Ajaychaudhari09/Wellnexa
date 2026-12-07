@@ -143,8 +143,10 @@ export function VerifyEmailGate({ accountId, email, requested, mailToken, onVeri
   </main>;
 }
 
-export function Auth({ setUser, demo, source, mode: initial }: any) {
+export function Auth({ setUser, demo, localAdmin = false, source, mode: initial }: any) {
   const [mode, setMode] = useState(initial || 'login');
+  const [doctorProfile, setDoctorProfile] = useState('');
+  const demoClinicians = useLoad(demo ? '/demo/clinicians' : null);
   const [classroomMode, setClassroomMode] = useState<'create' | 'login' | null>(null);
   const [role, setRole] = useState('patient');
   const [needsCode, setNeedsCode] = useState(false);
@@ -214,7 +216,7 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
   }
   async function demoLogin(r: string) {
     setMessage('');setBusy(true);
-    try {setUser(await api('/demo/' + r,'POST'));} catch (e) {setMessage((e as Error).message);} finally {setBusy(false);}
+    try {setUser(await api('/demo/' + r,'POST', r === 'doctor' && doctorProfile ? {profile: doctorProfile} : undefined));} catch (e) {setMessage((e as Error).message);} finally {setBusy(false);}
   }
   async function classroomAuth(values: any) {
     const alias = String(values.alias || '').trim().toLowerCase();
@@ -225,6 +227,10 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
       : await api('/auth/login', 'POST', credentials);
     setUser(user);
   }
+  const clinicianChoice = Array.isArray(demoClinicians.data) && demoClinicians.data.length > 0 && <Field
+    label="Demo doctor profile" value={doctorProfile} disabled={busy} onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setDoctorProfile(event.target.value)}
+    options={[['','Default: Dr. Arjun Mehta'], ...demoClinicians.data.map((clinician: any) =>
+      [clinician.id, clinician.name + ' · ' + clinician.specialty])]} />;
   if (process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1') return <main className="enrollment public-demo">
     <div className="public-demo-inner">
       <Brand/>
@@ -233,9 +239,9 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
       {message && <Alert danger>{message}</Alert>}
       <div className="demo-role-list">
         <div><UserRound size={20} aria-hidden="true"/><p>Review reports and request a sample appointment.</p><button type="button" disabled={busy || !demo} className="button primary" onClick={() => demoLogin('patient')}>Patient demo</button></div>
-        <div><Stethoscope size={20} aria-hidden="true"/><p>Open appointment requests and approve or decline them.</p><button type="button" disabled={busy || !demo} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button></div>
+        <div><Stethoscope size={20} aria-hidden="true"/><p>Open appointment requests and approve or decline them.</p>{clinicianChoice}<button type="button" disabled={busy || !demo} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button></div>
       </div>
-      <p className="public-demo-note">Request a visit with <strong>Dr. Arjun Mehta (demo, manual)</strong>, then open Doctor demo in a separate browser profile to approve it and return to the patient's reminders.</p>
+      <p className="public-demo-note">Book any <strong>manual demo doctor</strong>, then choose the matching profile in Doctor demo in a second browser profile. Approve the visit and return to the patient’s reminders.</p>
       <section className="top-gap" aria-label="Personal classroom patient account">
         <h2>Use your own demo patient account</h2>
         <p className="muted">Choose a made-up alias, not your name or email. Other patients cannot see your records. Doctors only see their own appointment requests and records you choose to share. Resetting the classroom server can erase sample accounts.</p>
@@ -300,10 +306,10 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
         </ol>
         <p className="muted">This walkthrough does not sign you in or use sample accounts.</p>
       </details>}
-      {demo && view === 'login' && <div className="demo-options"><span>Explore with synthetic records</span><div className="action-row">
+      {demo && view === 'login' && <div className="demo-options"><span>Explore with synthetic records</span>{clinicianChoice}<div className="action-row">
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('patient')}>Patient demo</button>
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button>
-        <button disabled={busy} className="button secondary" onClick={() => demoLogin('admin')}>Admin demo</button>
+        {localAdmin && <button disabled={busy} className="button secondary" onClick={() => demoLogin('admin')}>Admin demo</button>}
       </div>{source && <a href="/api/demo/source" download>Download project ZIP</a>}</div>}
     </div></section>
   </main>;

@@ -70,7 +70,7 @@ def test_demo_booking_updates_priority_and_delivers_one_private_email(monkeypatc
                 directory = patient.get("/api/doctors").json()
                 auto = [row for row in directory if row["demo_booking"] == "automatic"]
                 manual = next(row for row in directory if row["demo_booking"] == "manual")
-                assert len(directory) == 6 and len(auto) == 5
+                assert len(directory) == 10 and len(auto) == 5
                 assert all("Demo Doctor" in row["name"] and "email" not in row for row in auto)
                 # This assertion is about messages for our booking, not other seeded
                 # events that might enter the email window as the clock advances.
@@ -149,3 +149,33 @@ def test_demo_booking_updates_priority_and_delivers_one_private_email(monkeypatc
         finally:
             server.shutdown()
             thread.join(timeout=2)
+
+
+def test_new_named_doctor_has_an_independent_approval_queue(monkeypatch, tmp_path):
+    monkeypatch.setattr(store, "STATE", tmp_path)
+    monkeypatch.setattr(main, "DEMO", True)
+    monkeypatch.setattr(demo_booking, "isolated_demo", lambda: True)
+    with TestClient(main.app, headers=HEADERS) as patient, TestClient(main.app, headers=HEADERS) as doctor, TestClient(main.app, headers=HEADERS) as other:
+        choices = patient.get("/api/demo/clinicians").json()
+        assert len(choices) == 5 and all(set(choice) == {"id", "name", "specialty"} for choice in choices)
+        assert patient.post("/api/demo/patient", json={"profile": "ishita-desai"}).status_code == 404
+        assert patient.post("/api/demo/doctor", json={"profile": "unlisted"}).status_code == 404
+        assert patient.post("/api/demo/patient").status_code == 200
+        directory = patient.get("/api/doctors").json()
+        named = next(row for row in directory if row["name"] == "Dr. Ishita Desai")
+        assert named["demo_booking"] == "manual" and named["specialty"] == "Eye care"
+        assert doctor.post("/api/demo/doctor", json={"profile": "ishita-desai"}).json()["id"] == named["id"]
+        assert other.post("/api/demo/doctor").json()["name"] == "Dr. Arjun Mehta"
+        slot = ((store.now() + 2700) // 60) * 60
+        booking = patient.post("/api/appointments", json={"doctor": named["id"], "when": at(slot)})
+        assert booking.status_code == 201, booking.text
+        ident = booking.json()["id"]
+        assert doctor.get("/api/doctor/appointment-notices").json()["pending"] == 1
+        assert not any(item["id"] == ident for item in other.get("/api/appointments").json())
+        assert other.patch(f"/api/appointments/{ident}", json={"status": "approved"}).status_code == 404
+        assert not any(item["id"] == "visit." + ident for item in patient.get("/api/health/workspace").json()["reminders"])
+        assert doctor.patch(f"/api/appointments/{ident}", json={"status": "approved"}).status_code == 200
+        reminder = next(item for item in patient.get("/api/health/workspace").json()["reminders"] if item["id"] == "visit." + ident)
+        assert reminder["priority"] == "high" and "Ishita" in reminder["title"]
+    monkeypatch.setattr(main, "DEMO", False)
+    assert TestClient(main.app, headers=HEADERS).get("/api/demo/clinicians").status_code == 404

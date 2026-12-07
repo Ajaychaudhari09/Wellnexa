@@ -9,7 +9,7 @@ from .assistant_scope import unrelated_task
 from .auth import attempt, authenticate, transaction
 from .care import patient
 from .health import get_profile, lab_status, owned, save
-from .store import audit, connect, entries
+from .store import audit, connect, entries, operator_policy
 from .wellness_notes import EXTRA_BY_TOPIC, PRACTICAL_NOTES
 
 router = APIRouter(prefix="/api/education", tags=["Education"])
@@ -233,7 +233,8 @@ def chat(data: S.Question, request: Request):
     deferred = []
     with connect() as db:
         user = patient(user=authenticate(request, db))
-        if not attempt(db, f"education:{user['id']}", 20, 300):
+        quota = operator_policy(db, user["id"]).get("nexa_limit") or 20
+        if not attempt(db, f"education:{user['id']}", quota, 300):
             return JSONResponse({"detail": "Too many questions. Try again in a few minutes."}, 429)
         restricted = safety_response(data.question)
         if data.use_records and restricted is None:

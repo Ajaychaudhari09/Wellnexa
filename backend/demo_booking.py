@@ -14,6 +14,17 @@ AUTO_DOCTORS = {
 }
 
 
+MANUAL_PROFILES = {
+    "arjun-mehta": (MANUAL_DOCTOR, "Dr. Arjun Mehta", "General medicine"),
+    "ishita-desai": ("booking-demo-07@wellnexa.example", "Dr. Ishita Desai", "Eye care"),
+    "kabir-shah": ("booking-demo-08@wellnexa.example", "Dr. Kabir Shah", "Orthopedics"),
+    "neha-rao": ("booking-demo-09@wellnexa.example", "Dr. Neha Rao", "Family medicine"),
+    "rohan-iyer": ("booking-demo-10@wellnexa.example", "Dr. Rohan Iyer", "Sports medicine"),
+}
+EXTRA_MANUAL = {email: name for email, name, _ in MANUAL_PROFILES.values() if email != MANUAL_DOCTOR}
+SPECIALTIES = {email: specialty for email, _, specialty in MANUAL_PROFILES.values()}
+
+
 def isolated_demo():
     if store.HOSTED_DEMO:
         return True
@@ -34,7 +45,7 @@ def isolated_demo():
 def mode_for(email):
     if email in AUTO_DOCTORS:
         return "automatic" if isolated_demo() else None
-    if email == MANUAL_DOCTOR:
+    if email == MANUAL_DOCTOR or email in EXTRA_MANUAL:
         return "manual" if isolated_demo() else None
     return None
 
@@ -42,6 +53,6 @@ def mode_for(email):
 def fixture_allowed(email):
     # Also hide the new fixture identities if a demo dump is ever copied into
     # the wrong environment. The historical manual fixture is retired on hosted.
-    return (email not in AUTO_DOCTORS or isolated_demo()) and not (
+    return (email not in AUTO_DOCTORS and email not in EXTRA_MANUAL or isolated_demo()) and not (
         store.PRODUCTION and email == MANUAL_DOCTOR
     )

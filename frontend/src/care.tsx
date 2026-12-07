@@ -112,7 +112,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         {doctors.error && <button type="button" className="button secondary small" onClick={() => retryDirectory(n => n + 1)}>Retry doctor list</button>}
         <State state={doctors}>{(rows: any[]) => rows.length ? rows.map(d => <Row key={d.id} Icon={Stethoscope} title={d.name}
           note={d.demo_booking === 'automatic' ? "Demo only · automatically confirms test bookings" :
-            d.demo_booking === 'manual' ? "Demo only · use Doctor demo to confirm" : "Registered clinician"}>
+            d.demo_booking === 'manual' ? [d.specialty, "Demo only · choose this profile to confirm"].filter(Boolean).join(" · ") : "Registered clinician"}>
           <Pill value={d.demo_booking ? "Demo only" : "Verified"}/></Row>) : <Empty Icon={Stethoscope}>No verified doctors yet. You can still log an external appointment.</Empty>}</State>
       </Card>
     </div>}
@@ -323,51 +323,5 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
   </>;
 }
 
-export function AdminPortal({ page, change, run, version }: any) {
-  const users = useLoad(page === 'verifications' || page === 'users' ? '/admin/users' : null, version);
-  const activity = useLoad(page === 'users' ? '/admin/account-activity' : null, version);
-  const audit = useLoad(page === 'audit' ? '/admin/audit' : null, version);
-  const knowledge = useLoad(page === 'knowledge' ? '/admin/knowledge' : null, version);
-  const [modal, setModal] = useState('');
-  const [target, setTarget] = useState<any>(null);
-  const heading: any = {verifications:['Doctor verifications','Review registration credentials before granting clinical access.'],
-    users:['User management','Manage eligible account roles and review verification status.'],
-    audit:['Audit log','Review system activity without reading patient health content.'],
-    knowledge:['Knowledge sources','Curate the reviewed material used by the health assistant.']};
-  return <><PageHead title={heading[page][0]} description={heading[page][1]}>{page === 'knowledge' && <Add onClick={() => setModal('source')}>Add source</Add>}</PageHead>
-    {page === 'users' && <Card title="Account activity"
-      note="Rolling 7-day activity. Sign-ins exclude signup sessions, refreshes, and demo shortcuts.">
-      <State state={activity}>{(counts: {current_accounts:number; registrations:number; sign_ins:number; signed_in_users:number}) => <>
-        <Row Icon={UserRound} title="Current accounts" note={counts.current_accounts.toLocaleString()}/>
-        <Row Icon={ClipboardPlus} title="Registrations in the last 7 days" note={counts.registrations.toLocaleString()}/>
-        <Row Icon={LockKeyhole} title="Successful sign-ins in the last 7 days" note={counts.sign_ins.toLocaleString()}/>
-        <Row Icon={Clock3} title="Distinct accounts that signed in" note={counts.signed_in_users.toLocaleString()}/>
-      </>}</State></Card>}
-    {['users','verifications'].includes(page) && <Card title={page === 'verifications' ? 'Verification queue' : 'Accounts'}>
-      <State state={users}>{(items: any[]) => {
-        const shown = page === 'verifications' ? items.filter(item => item.role === 'doctor' && !item.verified) : items;
-        return shown.length ? shown.map(item => <Row key={item.id} Icon={UserRound} title={item.name} note={item.email + (item.registration ? ' · ' + item.registration : '')}>
-          <Pill value={item.role === 'doctor' ? (item.verified ? 'verified' : 'pending') : item.role}/>
-          {item.role === 'doctor' && !item.verified && <button className="button primary small" onClick={() => { setTarget(item); setModal('approve'); }}>Verify doctor</button>}
-          {page === 'users' && item.role !== 'doctor' && <button className="button secondary small" onClick={() => { setTarget(item); setModal('role'); }}>Change role</button>}
-        </Row>) : <Empty Icon={ShieldCheck}>There are no pending registrations.</Empty>;
-      }}</State></Card>}
-    {page === 'audit' && <Card title="Recent activity"><State state={audit}>{(items: any[]) => items.length ? items.map(item => <Row key={item.id} Icon={Clock3}
-      title={title(item.action) + ' · ' + title(item.category)} note={when(item.time) + ' · Actor ' + (item.actor || 'anonymous') + (item.subject && item.subject !== item.actor ? ' · Subject ' + item.subject : '')}/>) :
-      <Empty Icon={Clock3}>No activity recorded yet.</Empty>}</State></Card>}
-    {page === 'knowledge' && <Card title="Reviewed sources"><State state={knowledge}>{(items: any[]) => items.length ? items.map(item => <Row key={item.id} Icon={FileText}
-      title={<a href={item.url} target="_blank" rel="noreferrer">{item.title}</a>} note={item.publisher + ' · Approved by ' + item.approver}>
-      <button className="button secondary small" onClick={() => {setTarget(item);setModal('remove');}}>Remove</button></Row>) : <Empty Icon={FileText}>No sources have been added.</Empty>}</State></Card>}
-    {modal === 'source' && <DialogForm title="Add reviewed source" label="Approve source" close={() => setModal('')} onDone={change} onSave={(values: any) => api('/admin/knowledge','POST',values)}>
-      <Field label="Title" name="title" required maxLength={200}/><Field label="Publisher" name="publisher" required maxLength={200}/>
-      <Field label="Source URL" name="url" type="url" required/><Field label="Licence or permission" name="license" required maxLength={200}/>
-      <Field label="Reviewed summary" name="summary" area minLength={30} required/><p className="muted">Use a reputable public health source, and confirm this summary accurately reflects it.</p>
-    </DialogForm>}
-    {modal === 'approve' && <Confirm title={'Verify ' + target.name + '?'} label="Verify doctor" close={() => setModal('')} onDone={change}
-      onSave={() => api('/admin/users/' + target.id + '/approve','POST')}>Confirm that you checked the clinician’s registration with the relevant authority.</Confirm>}
-    {modal === 'role' && <DialogForm title={'Change role for ' + target.name} label="Change role" close={() => setModal('')} onDone={change}
-      onSave={(values: any) => api('/admin/users/' + target.id + '/role','PATCH',values)}><Field label="Role" name="role" options={['patient','admin']} defaultValue={target.role}/></DialogForm>}
-    {modal === 'remove' && <Confirm title="Remove knowledge source?" label="Remove source" close={() => setModal('')} onDone={change}
-      onSave={() => api('/admin/knowledge/' + target.id,'DELETE')}>The assistant will no longer retrieve this source for new questions.</Confirm>}
-  </>;
-}
+// Legacy local entry. The active Next.js workspace loads this only when local admin is enabled.
+export { AdminPortal } from './local-admin';

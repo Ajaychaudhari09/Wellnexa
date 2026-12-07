@@ -9,8 +9,8 @@ Create a new Docker web service from this exact release revision. Use `./Dockerf
 ## Presentation flow
 
 1. Visit the demo URL, enter the class access code, choose **Patient demo**.
-2. In **Doctors & visits**, pick **Dr. Arjun Mehta (demo, manual)**, choose a future time, and submit the request.
-3. Open a separate browser profile, unlock with the same code, and choose **Doctor demo**. Review the pending request, then approve or decline it.
+2. In **Doctors & visits**, pick one of the five manual demo doctors, choose a future time, and submit the request.
+3. Open a separate browser profile, unlock with the same code, and choose the matching profile under **Doctor demo**. Review the pending request, then approve or decline it.
 4. In the patient profile, refresh the appointment and **Reminders**. Only approval schedules a reminder. The other five labeled demo doctors simulate quick approval without a clinician present.
 5. Use a synthetic supplied lab report to show OCR review → confirmation → saved lab → Nexa record consent and report question → selected JSON/PDF export.
 6. Show food log totals, fitness, mental-wellness check-ins, and a recurring in-app reminder. The classroom service does not send real email.

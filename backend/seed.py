@@ -8,7 +8,7 @@ import pyotp
 from . import demo_booking
 from .auth import create_user, validate_password
 from .health import FOODS, MACROS
-from .store import PRODUCTION, connect, initialize, now, put, seal, uid
+from .store import HOSTED_DEMO, PRODUCTION, connect, initialize, now, put, seal, uid
 
 SOURCES = [
     ("Physical activity", "World Health Organization", "https://www.who.int/news-room/fact-sheets/detail/physical-activity",
@@ -66,7 +66,7 @@ def bootstrap(demo=False):
         # Add booking fixtures to existing demo volumes without reseeding clinical records.
         local_booking = demo_booking.isolated_demo()
         if local_booking:
-            for number, (address, name) in enumerate(demo_booking.AUTO_DOCTORS.items(), start=2):
+            for number, (address, name) in enumerate((demo_booking.AUTO_DOCTORS | demo_booking.EXTRA_MANUAL).items(), start=2):
                 if not db.execute("SELECT 1 FROM users WHERE email=?", (address,)).fetchone():
                     synthetic("doctor", name, address, f"SYNTHETIC-CLINIC-{number:02d}")
 
@@ -79,7 +79,8 @@ def bootstrap(demo=False):
         if local_booking:
             db.execute("UPDATE users SET email_verified=1 WHERE id=?", (patient,))
         doctor = synthetic("doctor", "Dr. Arjun Mehta")
-        synthetic("admin", "WellNexa Admin")
+        if not HOSTED_DEMO:
+            synthetic("admin", "WellNexa Admin")
         tz = ZoneInfo("Asia/Kolkata")
         today = datetime.now(tz).date()
         put(db, patient, "profile", {"birth": "1997-05-14", "sex": "female", "height": 165, "weight": 62.5, "lifestyle": "",

@@ -134,7 +134,8 @@ const clip = text => text.replace(/\s+/g,' ').trim();
       const request=async(minutes,reason)=>{
         await button(p,'Request appointment').first().click();
         const visit=dialog(p,'Request an appointment');
-        assert.equal(await field(visit,'doctor').locator('option').count(),7);
+        assert.equal(await field(visit,'doctor').locator('option').count(),11,
+          'Expected ten demo clinicians plus the unselected placeholder');
         await field(visit,'doctor').selectOption({label:'Dr. Arjun Mehta (demo, manual)'});
         await field(visit,'when').fill(utcLocal(-10));
         assert.equal(await field(visit,'when').evaluate(e=>e.validity.rangeUnderflow),true);

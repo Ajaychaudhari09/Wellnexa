@@ -1,7 +1,7 @@
 'use client';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Bell, CalendarDays, ChevronDown, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
-import { AdminPortal, DoctorPortal, PatientCare } from './care';
+import { DoctorPortal, PatientCare } from './care';
 import { Dashboard, Medicines, Records } from './patient';
 import { Fitness, Nutrition, Preventive, Wellness } from './wellness';
 import { Auth, EmailVerificationDialog, Mfa, PatientSettings, VerifyEmailGate } from './account';
@@ -10,6 +10,7 @@ import { Feedback } from './feedback';
 import { Alert, api, Brand, Card, Toast } from './ui';
 import './workspace-refinement.css';
 
+const AdminPortal = lazy(() => import('./local-admin').then(module => ({default: module.AdminPortal})));
 const Assistant = lazy(() => import('./assistant').then(module => ({ default: module.Assistant })));
 
 const hosted = process.env.NEXT_PUBLIC_WELLNEXA_HOSTED === '1';
@@ -22,14 +23,15 @@ const navigation: any = {
   ],
   doctor: [['', [['overview','Overview',House],['appointments','Appointments',CalendarDays],['patients','Shared patients',UsersRound],
     ['prescriptions','Prescriptions',ClipboardList],['profile','Professional profile',UserRound]]]],
-  admin: [['', [['verifications','Verifications',ShieldCheck],['users','User management',UsersRound],['knowledge','Knowledge sources',FileText],['audit','Audit log',ClipboardList]]]]
+  admin: [['', [['users','User management',UsersRound],['operations','Operations',Activity],['verifications','Verifications',ShieldCheck],['audit','Audit log',ClipboardList],['knowledge','Knowledge sources',FileText]]]]
 };
 const collegeDemo = process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1';
-const entry = (role: string) => role === 'admin' ? 'verifications' : 'overview';
+const entry = (role: string) => role === 'admin' ? 'users' : 'overview';
 
 export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 'register' } = {}) {
   const [user, setUser] = useState<any>(undefined);
   const [demo, setDemo] = useState(false);
+  const [localAdmin, setLocalAdmin] = useState(false);
   const [emailRequired, setEmailRequired] = useState(false);
   const [mailToken, setMailToken] = useState('');
   const emailBlocked = Boolean(user && emailRequired && user.role !== 'admin' && !user.email_verified);
@@ -104,6 +106,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
           return;
         }
         setEmailRequired(result?.email_verification_required === true);
+        setLocalAdmin(!hosted && !collegeDemo && result.local_admin === true);
         setDemo(!hosted && result.demo === true);
         setSource(!hosted && result.source === true);
       } catch {
@@ -208,7 +211,10 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     <button type="button" className="text-button" onClick={() => window.location.reload()}>Try again</button>
   </Card></main>;
   if (user === undefined) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
-  if (!user) return <Auth setUser={login} demo={demo} source={source} mode={initialAuthMode}/>;
+  if (!user) return <Auth setUser={login} demo={demo} localAdmin={localAdmin} source={source} mode={initialAuthMode}/>;
+  if (user.role === 'admin' && !localAdmin) return <main className="enrollment"><Brand/><Card title="Admin console unavailable" note="The admin console is available only on an authorized local WellNexa instance.">
+    <button type="button" className="button secondary" onClick={logout}>Sign out</button>
+  </Card></main>;
   if (emailBlocked) return <><VerifyEmailGate key={user.id} accountId={user.id} email={user.email} requested={user.verification_email_requested === true}
     mailToken={mailToken} onVerified={account => { setMailToken(''); setUser(account); }} onSignOut={logout}/><Toast value={notice} clear={clearNotice}/></>;
   const verificationDialog = verifyEmail && !user.email_verified && <EmailVerificationDialog
@@ -242,7 +248,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       </div>
     ));
   }
-  const mobileLabels: Record<string, string> = {overview:'Home',records:'Records',medicines:'Medicines',care:'Visits',patients:'Patients',prescriptions:'Prescriptions'};
+  const mobileLabels: Record<string, string> = {overview:'Home',records:'Records',medicines:'Medicines',care:'Visits',patients:'Patients',prescriptions:'Prescriptions',users:'Users',verifications:'Verify',audit:'Audit'};
   return <div className="layout" data-workspace-role={role}>
     <a className="skip" href="#main-content" onClick={e => {e.preventDefault();document.getElementById('main-content')?.focus();}}>Skip to content</a>
     <aside className="sidebar" aria-label="Workspace navigation">
@@ -272,8 +278,8 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
           <div className="account-wrap" ref={accountDisclosure}>
             <button className="account-button" onClick={() => setProfileMenu(!profileMenu)} aria-expanded={profileMenu} aria-controls="workspace-account-actions"><span className="avatar" aria-hidden="true">{initials}</span><span className="account-name"><strong>{user.name}</strong>{' '}<small>{roleName}</small></span><span className="sr-only">Account menu</span><ChevronDown size={16} aria-hidden="true"/></button>
             <div id="workspace-account-actions" className="account-menu" hidden={!profileMenu}>
-              <button onClick={() => go(role==='patient'?'settings':role==='doctor'?'profile':'users')}><Settings size={17}/>Account settings</button>
-              {synthetic && Object.keys(navigation).filter(r => r!==role && (!collegeDemo || r!=='admin')).map(r => <button key={r} onClick={() => switchDemo(r)}><UsersRound size={17}/>Open {r} demo</button>)}
+              <button onClick={() => go(role==='patient'?'settings':role==='doctor'?'profile':'users')}><Settings size={17}/>{role === 'admin' ? 'User management' : 'Account settings'}</button>
+              {synthetic && role !== 'admin' && ['patient','doctor'].filter(r => r!==role).map(r => <button key={r} onClick={() => switchDemo(r)}><UsersRound size={17}/>Open {r} demo</button>)}
               {source && <a href="/api/demo/source" download><Download size={17}/>Download project ZIP</a>}
               <button onClick={logout}><LogOut size={17}/>Sign out</button>
             </div>
@@ -285,7 +291,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         {role === 'patient' && (!info && activePage !== 'assistant' ? (!error && <div className="loading" role="status">Loading your health workspace…</div>) :
           <Suspense fallback={<div className="loading" role="status">Opening Nexa assistant…</div>}><PatientPage key={activePage + (activePage==='care' || activePage==='reminders' ? ':' + careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
         {role === 'doctor' && <DoctorPortal page={activePage} {...common} change={refreshDoctor}/>}
-        {role === 'admin' && <AdminPortal page={activePage} {...common}/>}
+        {role === 'admin' && localAdmin && <Suspense fallback={<div className="loading" role="status">Opening the local admin console…</div>}><AdminPortal key={activePage} page={activePage} user={user} change={change} version={version}/></Suspense>}
         {collegeDemo && <p className="footer">College demo: synthetic data only. Do not upload real health records. Visits are simulations.</p>}
         <footer className="footer">WellNexa supports health management and education. For medical decisions, consult a qualified professional. Emergency: <a href="tel:112">112 (India)</a>.</footer>
       </main>

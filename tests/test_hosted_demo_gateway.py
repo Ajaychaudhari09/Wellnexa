@@ -27,6 +27,7 @@ def test_hosted_gate_allows_only_classroom_auth_actions_after_unlock():
         assert client.get("/workspace").headers["location"] == "/demo-access"
         assert client.get("/demo-access").headers["referrer-policy"] == "same-origin"
         assert client.get("/api/status").status_code == 401
+        assert client.get("/api/demo/clinicians").status_code == 401
         assert client.post("/api/auth/register", headers={"Origin": ORIGIN}).status_code == 401
         assert client.post("/demo-access", headers={"Origin": "https://wrong.example"}, data={"code": CODE}).status_code == 403
         assert client.post("/demo-access", headers={"Origin": ORIGIN}, data={"code": "no"}).status_code == 401
@@ -35,6 +36,7 @@ def test_hosted_gate_allows_only_classroom_auth_actions_after_unlock():
         assert admitted.status_code == 303
         assert all(part in admitted.headers["set-cookie"] for part in ("Secure", "HttpOnly", "SameSite=strict"))
         assert client.get("/api/status").status_code == 200
+        assert client.get("/api/demo/clinicians").status_code == 200
         assert client.post("/api/demo/patient", headers={"Origin": ORIGIN}).status_code == 200
         assert client.post("/api/demo/doctor", headers={"Origin": ORIGIN}).status_code == 200
         assert client.post("/api/demo/patient").status_code == 403
@@ -45,7 +47,7 @@ def test_hosted_gate_allows_only_classroom_auth_actions_after_unlock():
             assert client.post(path, headers={"Origin": ORIGIN}).status_code == 404
         assert client.get("/api/admin/users").status_code == 404
         assert client.delete("/api/account", headers={"Origin": ORIGIN}).status_code == 404
-        assert seen == ["/api/status", "/api/demo/patient", "/api/demo/doctor", "/api/auth/register", "/api/auth/login"]
+        assert seen == ["/api/status", "/api/demo/clinicians", "/api/demo/patient", "/api/demo/doctor", "/api/auth/register", "/api/auth/login"]
         client.cookies.set(COOKIE, "1234567890.invalid")
         # Use a fresh client to avoid ambiguous domain cookies.
         forged = TestClient(gateway, base_url=ORIGIN, cookies={COOKIE: "1234567890.invalid"})

@@ -7,6 +7,7 @@ import sqlite3
 import time
 from contextlib import contextmanager
 from functools import lru_cache
+from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
@@ -110,6 +111,38 @@ if PRODUCTION and not USE_POSTGRES:
 if USE_POSTGRES:
     _postgres_url(DATABASE_URL, production=PRODUCTION, source=DATABASE_ENV_NAME)
 STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+
+def local_admin_enabled():
+    """Admin writes are supported only in the local app or isolated unit tests."""
+    if PRODUCTION or HOSTED_DEMO or ENVIRONMENT != "local":
+        return False
+    if USE_POSTGRES:
+        if os.getenv("WELLNEXA_LOCAL_LAUNCH") != "1":
+            return False
+        url = _postgres_url(DATABASE_URL)
+        return (url.host in {"127.0.0.1", "::1"}
+                and url.database in {"wellnexa_normal", "wellnexa_demo"}
+                and dict(url.query) == {"sslmode": "disable"})
+    return os.getenv("WELLNEXA_LOCAL_LAUNCH") == "1" or os.getenv("WELLNEXA_TESTING") == "1"
+
+
+def local_admin_request(request):
+    if not local_admin_enabled() or request.client is None:
+        return False
+    testing = os.getenv("WELLNEXA_TESTING") == "1"
+
+    def loopback(host):
+        try:
+            return ip_address(host).is_loopback
+        except ValueError:
+            return host == "localhost"
+
+    client = request.client.host
+    hostname = request.url.hostname
+    return ((loopback(client) or (testing and client == "testclient"))
+            and (loopback(hostname) or (testing and hostname in {"testserver", "test"})))
+
 
 
 @lru_cache(maxsize=2)
@@ -517,3 +550,24 @@ def entries(db, owner, kinds):
     return [unpack(row) for row in db.execute(
         f"SELECT * FROM entries WHERE owner=? AND kind IN ({placeholders}) ORDER BY created DESC,rowid DESC",
         (owner, *kinds))]
+
+
+OPERATOR_POLICY = "operator_account_policy"
+
+
+def operator_policy(db, owner):
+    if not local_admin_enabled():
+        return {}
+    return next(iter(entries(db, owner, [OPERATOR_POLICY])), {})
+
+
+def account_active(db, owner):
+    return not operator_policy(db, owner).get("deactivated", False)
+
+
+def set_operator_policy(db, owner, **changes):
+    if not local_admin_enabled():
+        raise RuntimeError("Local policy is not available on this database.")
+    old = operator_policy(db, owner)
+    data = {"deactivated": old.get("deactivated", False), "nexa_limit": old.get("nexa_limit"), **changes}
+    return put(db, owner, OPERATOR_POLICY, data, old.get("id"))

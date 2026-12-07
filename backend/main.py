@@ -10,10 +10,10 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 
-from . import auth, care, education, email_service, files, food_label, health, patient_export, reminders, schemas as S, storage
+from . import auth, care, demo_booking, education, email_service, files, food_label, health, patient_export, reminders, schemas as S, storage
 from pydantic import Field
 
-from .store import ON_RENDER, PRODUCTION, ROOT, audit, connect, entries, initialize, now, put, uid
+from .store import ON_RENDER, PRODUCTION, ROOT, account_active, audit, connect, entries, initialize, local_admin_enabled, local_admin_request, now, put, uid
 
 STATIC = ROOT / "frontend" / "dist"
 DEMO = not PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1"
@@ -195,7 +195,7 @@ async def validation_errors(request, error):
 
 for router in (auth.router, care.router, health.router, files.router, education.router, reminders.router):
     app.include_router(router)
-if not PRODUCTION:
+if local_admin_enabled():
     app.include_router(care.admin_router)
 
 
@@ -216,9 +216,11 @@ def readiness():
 
 
 @app.get("/api/status")
-def status():
+def status(request: Request):
     git_revision = os.getenv("RENDER_GIT_COMMIT", "").lower()
     result = {"ok": True, "demo": DEMO, "source": bool(DEMO_SOURCE and Path(DEMO_SOURCE).is_file())}
+    if local_admin_request(request):
+        result["local_admin"] = True
     if auth.email_verification_required():
         result["email_verification_required"] = True
     if len(git_revision) == 40 and all(c in "0123456789abcdef" for c in git_revision):
@@ -233,15 +235,35 @@ def download_source():
     return FileResponse(DEMO_SOURCE, media_type="application/zip", filename="WellNexa.zip")
 
 
-@app.post("/api/demo/{role}")
-def demo(role: str, request: Request, response: Response):
-    if not DEMO or role not in ("patient", "doctor", "admin"):
+class DemoLogin(S.Input):
+    profile: str = Field(min_length=1, max_length=32)
+
+
+@app.get("/api/demo/clinicians")
+def demo_clinicians():
+    if not DEMO or not demo_booking.isolated_demo():
         raise HTTPException(404, "Demo access unavailable.")
+    with connect(write=False) as db:
+        available = {row["email"] for row in db.execute(
+            "SELECT id,email FROM users WHERE role='doctor' AND verified=1 AND totp IS NOT NULL")
+            if account_active(db, row["id"])}
+    return [{"id": slug, "name": name, "specialty": specialty}
+            for slug, (email, name, specialty) in demo_booking.MANUAL_PROFILES.items() if email in available]
+
+
+@app.post("/api/demo/{role}")
+def demo(role: str, request: Request, response: Response, data: DemoLogin | None = None):
+    if not DEMO or role not in ("patient", "doctor", "admin") or (role == "admin" and not local_admin_request(request)):
+        raise HTTPException(404, "Demo access unavailable.")
+    email = f"{role}@wellnexa.example"
+    if data is not None:
+        if role != "doctor" or not demo_booking.isolated_demo() or data.profile not in demo_booking.MANUAL_PROFILES:
+            raise HTTPException(404, "Demo account unavailable.")
+        email = demo_booking.MANUAL_PROFILES[data.profile][0]
     auth.rate(request, "synthetic", 36, 600)
     with connect() as db:
-        user = db.execute("SELECT * FROM users WHERE email=? AND role=?",
-                          (f"{role}@wellnexa.example", role)).fetchone()
-        if not user:
+        user = db.execute("SELECT * FROM users WHERE email=? AND role=?", (email, role)).fetchone()
+        if not user or not account_active(db, user["id"]) or (role == "doctor" and not (user["verified"] and user["totp"])):
             raise HTTPException(404, "Demo account unavailable.")
         auth.fresh(db, response, user["id"])
         audit(db, user["id"], "synthetic_sign_in", "account")

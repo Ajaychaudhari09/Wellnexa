@@ -16,7 +16,7 @@ from pydantic import StringConstraints
 from fastapi.responses import JSONResponse
 
 from . import email_service, schemas as S
-from .store import ENVIRONMENT, HOSTED_DEMO, PRODUCTION, SIGNING_KEY, USE_POSTGRES, audit, connect, now, reveal, seal, uid
+from .store import ENVIRONMENT, HOSTED_DEMO, PRODUCTION, SIGNING_KEY, USE_POSTGRES, account_active, audit, connect, local_admin_request, now, reveal, seal, uid
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2, type=Type.ID)
@@ -107,7 +107,8 @@ def authenticate(request, db):
     user = db.execute("""SELECT u.*,s.id AS session FROM users u JOIN sessions s ON s.user_id=u.id
                         WHERE u.id=? AND s.id=? AND s.revoked=0 AND s.expires>?""",
                       (claims["sub"], claims["sid"], now())).fetchone()
-    if not user or (PRODUCTION and user["role"] == "admin"):
+    if (not user or not account_active(db, user["id"])
+            or (user["role"] == "admin" and not local_admin_request(request))):
         raise HTTPException(401, "Sign in to continue.")
     return user
 
@@ -223,7 +224,8 @@ def login(data: S.Login, request: Request, response: Response):
     rate(request, "login", 45, 900)
     with connect() as db:
         user = db.execute("SELECT * FROM users WHERE email=?", (data.email,)).fetchone()
-        if user and ((PRODUCTION and user["role"] == "admin")
+        if user and ((user["role"] == "admin" and not local_admin_request(request))
+                     or not account_active(db, user["id"])
                      or (HOSTED_DEMO and (user["role"] != "patient" or not CLASSROOM_EMAIL.fullmatch(data.email)))):
             user = None
         valid = verify(data.password, user["password"] if user else dummy_hash())
@@ -251,7 +253,8 @@ def refresh(request: Request, response: Response):
         session_lock = " FOR UPDATE OF s" if USE_POSTGRES else ""
         row = db.execute("""SELECT s.*,u.role FROM refresh r JOIN sessions s ON s.id=r.family
                             JOIN users u ON u.id=s.user_id WHERE r.hash=?""" + session_lock, (old,)).fetchone()
-        if row and not (PRODUCTION and row["role"] == "admin") and not row["revoked"] and row["expires"] > now():
+        if (row and (row["role"] != "admin" or local_admin_request(request)) and not row["revoked"]
+                and row["expires"] > now() and account_active(db, row["user_id"])):
             claimed = db.execute("UPDATE refresh SET used=1 WHERE hash=? AND used=0 RETURNING hash",
                                  (old,)).fetchone()
             if not claimed:
@@ -338,7 +341,7 @@ def forgot(data: S.Forgot, request: Request, background_tasks: BackgroundTasks):
     allowed = False
     with connect() as db:
         user = db.execute("SELECT id,role FROM users WHERE email=?", (data.email,)).fetchone()
-        if user and not (PRODUCTION and user["role"] == "admin"):
+        if user and account_active(db, user["id"]) and (user["role"] != "admin" or local_admin_request(request)):
             allowed = attempt(db, f"reset:{user['id']}", 3, 3600)
             if allowed:
                 db.execute("DELETE FROM resets WHERE user_id=?", (user["id"],))
@@ -421,7 +424,7 @@ def forgot_password_otp(data: S.Forgot, request: Request, background_tasks: Back
         if not attempt(db, f"otp_req:{digest(data.email)}", 3, 900):
             return {"message": "If an account exists, an OTP has been sent."}
         user = db.execute("SELECT id,email,role FROM users WHERE email=?", (data.email,)).fetchone()
-        if user and not (PRODUCTION and user["role"] == "admin"):
+        if user and account_active(db, user["id"]) and (user["role"] != "admin" or local_admin_request(request)):
             otp = f"{secrets.randbelow(900000) + 100000}"
             otp_id = uid()
             timestamp = now()

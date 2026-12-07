@@ -28,6 +28,7 @@ AUTH = {
     ("POST", "/api/auth/logout"),
     ("POST", "/api/demo/patient"),
     ("POST", "/api/demo/doctor"),
+    ("GET", "/api/demo/clinicians"),
 }
 HOP = {"connection", "keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization",
        "te", "trailer", "transfer-encoding", "upgrade"}

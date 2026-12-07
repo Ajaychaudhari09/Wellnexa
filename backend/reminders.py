@@ -9,7 +9,7 @@ from . import email_service, schemas
 from .auth import transaction
 from .care import appointments, patient
 from .health import get_profile, schedule
-from .store import PRODUCTION, audit, connect, entries, now
+from .store import PRODUCTION, account_active, audit, connect, entries, now
 
 router = APIRouter(prefix="/api/health/reminder-preferences", tags=["Reminders"])
 GRACE = 60 * 60
@@ -87,7 +87,7 @@ def claim(owner, expected_provider, clock):
         user = db.execute("""SELECT u.id,u.role,u.email,u.email_verified,p.enabled_since
                              FROM users u JOIN reminder_preferences p ON p.user_id=u.id
                              WHERE u.id=? AND u.role='patient' AND u.email_verified=1""", (owner,)).fetchone()
-        if not user or provider() != expected_provider:
+        if not user or not account_active(db, owner) or provider() != expected_provider:
             return None
         rows = entries(db, owner, ["reminder", "reminder_state", "medicine", "dose"])
         for item in schedule(db, user, rows, appointments(db, user), get_profile(db, owner), stamp=clock):
@@ -126,7 +126,7 @@ def current_recipient(owner, expected_provider, fingerprint, clock):
         user = db.execute("""SELECT u.id,u.role,u.email,u.email_verified,p.enabled_since
                              FROM users u JOIN reminder_preferences p ON p.user_id=u.id
                              WHERE u.id=? AND u.role='patient' AND u.email_verified=1""", (owner,)).fetchone()
-        if not user:
+        if not user or not account_active(db, owner):
             return None
         rows = entries(db, owner, ["reminder", "reminder_state", "medicine", "dose"])
         if any(occurrence_fingerprint(owner, item) == fingerprint
