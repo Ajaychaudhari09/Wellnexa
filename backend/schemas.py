@@ -284,6 +284,8 @@ class Reminder(Input):
     title: Text
     when: datetime
     category: Literal["checkup", "lab", "vaccination", "wellness", "appointment", "refill", "medicine", "food", "exercise"]
+    repeat: Literal["once", "daily", "weekly"] = "once"
+    timezone: Annotated[str, StringConstraints(min_length=1, max_length=64)] | None = None
 
 
 class AppointmentReschedule(Input):

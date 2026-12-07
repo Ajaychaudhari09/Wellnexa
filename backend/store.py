@@ -93,6 +93,16 @@ PRODUCTION = ON_RENDER or MODE == "production"
 ENVIRONMENT = "production" if PRODUCTION else os.getenv("ENVIRONMENT", "local").strip().lower()
 DATABASE_ENV_NAME, DATABASE_URL = _database_setting(hosted=PRODUCTION)
 USE_POSTGRES = bool(DATABASE_URL)
+# Only the isolated gateway sets this flag after discarding hosted credentials
+# and creating a fresh private scratch directory. Never enable it on production.
+HOSTED_DEMO = os.getenv("WELLNEXA_ISOLATED_HOSTED_DEMO") == "1"
+if HOSTED_DEMO and (PRODUCTION or USE_POSTGRES or os.getenv("WELLNEXA_DEMO") != "1"
+                    or os.getenv("WELLNEXA_LOCAL_LAUNCH") != "1"
+                    or STATE.parent != Path("/tmp") or not STATE.name.startswith("wellnexa-college-")
+                    or not STATE.is_dir() or STATE.is_symlink()
+                    or STATE.stat().st_mode & 0o077):
+    raise RuntimeError("College demo requires a private disposable SQLite state directory.")
+
 if PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1":
     raise RuntimeError("Demo mode is disabled for hosted production.")
 if PRODUCTION and not USE_POSTGRES:

@@ -1,4 +1,4 @@
-"""Local booking fixtures. Never enable automatic approval against hosted data."""
+"""Synthetic booking fixtures, enabled only with an isolated demo database."""
 
 import os
 
@@ -15,6 +15,8 @@ AUTO_DOCTORS = {
 
 
 def isolated_demo():
+    if store.HOSTED_DEMO:
+        return True
     if (store.PRODUCTION or os.getenv("WELLNEXA_DEMO") != "1"
             or os.getenv("WELLNEXA_LOCAL_LAUNCH") != "1" or not store.DATABASE_URL):
         return False

@@ -18,7 +18,8 @@ HEALTH = ("profile", "lab", "medicine", "dose", "vital", "fitness", "food", "moo
 SUMMARY = tuple(k for k in HEALTH if k not in ("journal", "chat", "document"))
 DELETABLE = {"lab", "vital", "fitness", "food", "mood", "journal", "prescription", "condition", "document", "medicine", "reminder"}
 MACROS = ("kcal", "protein", "carbs", "fat")
-FIT = {"steps", "exercise", "sleep", "water", "weight"}
+FIT_LIMITS = {"steps": 100000, "exercise": 1440, "sleep": 24, "water": 30, "weight": 500}
+FIT = set(FIT_LIMITS)
 WITH_OPEN = ROOT / "data"
 with (WITH_OPEN / "food.csv").open() as file:
     FOODS = {row["name"]: {**row, **{key: float(row[key]) for key in MACROS}} for row in csv.DictReader(file)}
@@ -172,13 +173,45 @@ def food_total(rows, day):
     return {key: round(sum(item["nutrients"][key] for item in rows if item["kind"] == "food" and item["day"] == day), 1) for key in MACROS}
 
 
+def recurring_reminders(item, states, stamp):
+    """Project a saved schedule into independent, timezone-aware occurrences."""
+    tz = ZoneInfo(item["timezone"])
+    first = datetime.fromtimestamp(item["when"], tz)
+    today = datetime.fromtimestamp(stamp, tz).date()
+    start = first.date()
+    stride = 7 if item["repeat"] == "weekly" else 1
+    tomorrow = today + timedelta(days=1)
+    next_day = max(start, tomorrow)
+    next_day += timedelta(days=(-(next_day - start).days) % stride)
+    for current in (today - timedelta(days=1), today, next_day, next_day + timedelta(days=stride)):
+        if current < start or (current - start).days % stride:
+            continue
+        wall = datetime.combine(current, first.time())
+        stamp_at = first if current == start else wall.replace(tzinfo=tz, fold=0)
+        if stamp_at.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None) != wall:
+            continue  # skip a missing local time at the DST spring transition
+        at = int(stamp_at.timestamp())
+        ident = f'repeat.{item["id"]}.{current}'
+        if current < today and at < stamp - 3600 and (states.get(ident, {}).get("snoozed_until") or 0) < stamp - 3600:
+            continue
+        yield {"id": ident, "title": item["title"], "category": item["category"],
+               "when": at, "repeat": item["repeat"], "schedule_id": item["id"]}
+        if current > today and not states.get(ident, {}).get("dismissed"):
+            break
+
+
 def schedule(db, user, rows, visits, profile, *, stamp=None):
     stamp = now() if stamp is None else stamp
     tz = zone(profile)
     day = datetime.fromtimestamp(stamp, tz).date()
     states = {item["source"]: item for item in rows if item["kind"] == "reminder_state"}
     reminders = [item for item in rows if item["kind"] == "reminder"]
-    due = [{"id": r["id"], "title": r["title"], "category": r["category"], "when": r["when"]} for r in reminders]
+    due = []
+    for reminder in reminders:
+        if reminder.get("repeat") in {"daily", "weekly"}:
+            due.extend(recurring_reminders(reminder, states, stamp))
+        else:
+            due.append({key: reminder[key] for key in ("id", "title", "category", "when")})
     for item in visits:
         if item["status"] in ("approved", "scheduled") and item["when"] >= stamp - 1800:
             due.append({"id": f'visit.{item["id"]}', "title": f'Appointment with {item["doctor_name"] or item["external"]}',
@@ -260,6 +293,9 @@ def profile(data: S.Profile, db=Depends(transaction, scope="function"), user=Dep
     if data.birth and (data.birth > today or data.birth.year < 1900):
         raise HTTPException(422, "Enter a valid date of birth.")
     existing_profile = get_profile(db, user["id"])
+    if any((value > FIT_LIMITS[key] or (key == "steps" and not value.is_integer()))
+           and value != existing_profile.get("goals", {}).get(key) for key, value in data.goals.items()):
+        raise HTTPException(422, "Check the fitness goal and unit.")
     existing_id = existing_profile.get("id")
     current_version = existing_profile.get("version", 1) if existing_id else 0
     if data.version is not None and existing_id and data.version != current_version:
@@ -274,9 +310,10 @@ def profile(data: S.Profile, db=Depends(transaction, scope="function"), user=Dep
 
 @router.post("/health/metrics", status_code=201)
 def metric(data: S.Metric, db=Depends(transaction, scope="function"), user=Depends(patient)):
-    limits = {"sleep": 24, "exercise": 1440, "weight": 500, "water": 30, "systolic": 350, "diastolic": 250, "pulse": 300, "glucose": 2000}
+    limits = {**FIT_LIMITS, "systolic": 350, "diastolic": 250, "pulse": 300, "glucose": 2000}
     tz = zone(get_profile(db, user["id"]))
-    if data.value > limits.get(data.metric, 100000) or data.day > datetime.now(tz).date():
+    if (data.value > limits.get(data.metric, 100000) or data.day > datetime.now(tz).date()
+            or (data.metric == "steps" and not data.value.is_integer())):
         raise HTTPException(422, "Check the value, unit and date.")
     if data.measured_at and (data.measured_at.utcoffset() is None or data.measured_at.astimezone(tz).date() != data.day or data.measured_at.timestamp() > now()):
         raise HTTPException(422, "Choose a valid measurement time.")
@@ -641,7 +678,14 @@ def add_reminder(data: S.Reminder, db=Depends(transaction, scope="function"), us
     when = timestamp(data.when)
     if when <= now():
         raise HTTPException(422, "Choose a future reminder time.")
-    return save(db, user, "reminder", {"title": data.title, "when": when, "category": data.category})
+    fields = {"title": data.title, "when": when, "category": data.category}
+    if data.repeat != "once":
+        try:
+            local_zone = ZoneInfo(data.timezone or zone(get_profile(db, user["id"])).key)
+        except (ZoneInfoNotFoundError, ValueError):
+            raise HTTPException(422, "Use a valid schedule time zone.") from None
+        fields.update(repeat=data.repeat, timezone=local_zone.key)
+    return save(db, user, "reminder", fields)
 
 
 @router.post("/health/reminders/{ident}")
@@ -674,9 +718,21 @@ def delete_record(ident: str, db=Depends(transaction, scope="function"), user=De
         linked = [row["id"] for row in entries(db, user["id"], ["dose", "dose_event"]) if row.get("medicine") == ident]
         linked.extend(row["id"] for row in entries(db, user["id"], ["reminder_state"])
                       if row.get("source", "").startswith((f"dose.{ident}.", f"refill.{ident}.")))
+    if kind == "reminder":
+        linked.extend(row["id"] for row in entries(db, user["id"], ["reminder_state"])
+                      if (row.get("source") == ident or row.get("source", "").startswith(f"repeat.{ident}.")))
     targets = {ident, *linked}
     linked.extend(row["id"] for row in entries(db, user["id"], ["note"]) if row.get("record") in targets)
     db.executemany("DELETE FROM entries WHERE id=? AND owner=?", [(value, user["id"]) for value in [ident, *linked]])
+    if kind == "fitness" and item.get("metric") == "weight":
+        profile = get_profile(db, user["id"])
+        if profile.get("id") and profile.get("weight") == item["value"]:
+            remaining = [row for row in entries(db, user["id"], ["fitness"]) if row.get("metric") == "weight"]
+            latest = max(remaining, key=lambda row: (row["day"], row["created"]), default=None)
+            if not latest or (latest["day"] <= item["day"] and latest["value"] != item["value"]):
+                fields = payload(profile)
+                fields.update(weight=latest["value"] if latest else None, version=profile.get("version", 1) + 1)
+                save(db, user, "profile", fields, profile["id"])
     audit(db, user["id"], "deleted", kind)
     return {"ok": True}
 

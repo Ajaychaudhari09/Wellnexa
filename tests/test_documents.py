@@ -193,7 +193,6 @@ def test_tesseract_availability_note():
 
 @pytest.mark.parametrize("cloud", [False, True])
 def test_owner_original_export_matches_uploaded_file(cloud, monkeypatch):
-    import base64
 
     patient, _ = register_patient()
     other, _ = register_patient()
@@ -209,9 +208,9 @@ def test_owner_original_export_matches_uploaded_file(cloud, monkeypatch):
     ident = upload.json()["id"]
     export = patient.get("/api/account/export/json")
     assert export.status_code == 200, export.text
-    assert base64.b64decode(export.json()["original_documents_base64"][ident], validate=True) == original
+    assert "original_documents_base64" not in export.json() and ident not in export.text
     assert patient.get(f"/api/health/documents/{ident}/download").content == original
-    assert ident not in other.get("/api/account/export/json").json()["original_documents_base64"]
+    assert ident not in other.get("/api/account/export/json").text
     assert patient.delete(f"/api/health/record/{ident}").status_code == 200
     assert not originals
 

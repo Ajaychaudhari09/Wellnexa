@@ -68,6 +68,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const [preferencesRetry, retryPreferences] = useState(0);
   const reminderPreferences = useLoad(section === 'reminders' ? '/health/reminder-preferences' : null, version + preferencesRetry, true, true);
   const tz = info.profile.timezone;
+  const schedules = (info.rows || []).filter((item: any) => item.kind === "reminder" && ["daily", "weekly"].includes(item.repeat));
   const close = () => setModal('');
   const directory = doctors.error ? [] : (doctors.data || []);
   const shareDirectory = directory.filter((d: any) => d.demo_booking !== 'automatic');
@@ -141,13 +142,22 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
       <Card title="Your reminders" note="Timing only, not a medical severity rating. High: due or within 1 hour. Moderate: within 24 hours. Low: more than 24 hours.">
       {info.reminders.length ? info.reminders.map((item: any) => <Row key={item.id} Icon={Bell} title={item.title}
         note={item.appointment_at ? 'Visit: ' + when(item.appointment_at, tz) + ' · Reminder: ' + when(item.when, tz) :
-          title(item.category) + ' · ' + when(item.when, tz)}>
+          title(item.category) + ' · ' + when(item.when, tz) + (item.repeat ? ' · ' + title(item.repeat) : '')}>
         <Pill value={(item.priority === 'medium' ? 'Moderate' : title(item.priority || 'low')) + ' priority'}/>
         <Pill value={item.due ? 'Due' : item.snoozed ? 'Snoozed' : 'Upcoming'}/>
         {(item.can_snooze ?? (item.due && !item.snoozed)) && <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'snooze'}, 'Snoozed for 15 minutes')}>Snooze 15 min</button>}
         <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'dismiss'}, 'Reminder dismissed')}>Dismiss</button>
       </Row>) : <Empty Icon={Bell} action={<button className="button secondary" onClick={() => setModal('reminder')}>Add a reminder</button>}>You’re all caught up.</Empty>}
-    </Card></>}
+    </Card>
+      {schedules.length > 0 && <Card title="Repeating schedules" note="Dismissing an occurrence skips only that date. Stop a schedule to remove all its future reminders.">
+        {schedules.map((item: any) => <Row key={item.id} Icon={Clock3} title={item.title}
+          note={title(item.repeat) + ' · ' + new Intl.DateTimeFormat('en', {timeStyle:'short', timeZone:item.timezone}).format(item.when * 1000) + ' · ' + item.timezone}>
+          <button type="button" className="button small secondary" onClick={() => {setTarget(item);setModal('stop-reminder');}}>Stop repeating</button>
+        </Row>)}
+      </Card>}
+    </>}
+    {modal === 'stop-reminder' && <Confirm title="Stop this repeating reminder?" close={close} label="Stop repeating" onDone={change}
+      onSave={() => api('/health/record/' + target.id, 'DELETE')}>Future alerts for this schedule will be removed.</Confirm>}
     {modal === 'book' && <DialogForm title={externalBooking ? "Log an external appointment" : "Request an appointment"} close={close} label={externalBooking ? 'Save appointment' : 'Request appointment'} onDone={change}
       onSave={(values: any) => api('/appointments', 'POST', {doctor: externalBooking ? null : values.doctor, external: externalBooking ? values.external : null, when: dateTime(values.when), reason: values.reason})}>
       {hasDoctors ? <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform',showsDemo ? 'WellNexa booking (including demo)' : 'Verified WellNexa doctor'],['outside','External appointment']]}/> :
@@ -171,10 +181,18 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
       <Field label="Access duration (days)" type="number" name="days" defaultValue="14" min="1" max="90" required/>
     </DialogForm>}
     {modal === 'reminder' && <DialogForm title="New reminder" close={close} label="Create reminder" onDone={change}
-      onSave={(values: any) => api('/health/reminders', 'POST', {...values, when: dateTime(values.when)})}>
+      onSave={(values: any) => {
+        const at = dateTime(values.when);
+        const local = new Date(at);
+        const displayed = new Date(local.getTime() - local.getTimezoneOffset() * 60000).toISOString().slice(0,16);
+        if (displayed !== values.when) throw new Error('That local time does not exist. Pick another time.');
+        return api('/health/reminders', 'POST', {...values, when: at,
+          timezone: Intl.DateTimeFormat().resolvedOptions().timeZone});
+      }}>
       <Field label="Title" name="title" maxLength={200} required/>
       <Field label="Category" name="category" options={['checkup','lab','vaccination','wellness','appointment','refill','medicine','food','exercise']}/>
-      <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Choose a future time in your device time zone."/>
+      <Field label="Repeat" name="repeat" options={[['once','Once'],['daily','Every day'],['weekly','Every week']]}/>
+      <Field label="First date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Uses your device time zone. Repeating reminders stay at the same local time in that zone."/>
     </DialogForm>}
     {modal === 'reschedule' && <DialogForm title="Reschedule appointment" close={close} label="Save new time" onDone={change}
       onSave={(values: any) => api('/appointments/' + target.id + '/time', 'PATCH', {when: dateTime(values.when)})}>

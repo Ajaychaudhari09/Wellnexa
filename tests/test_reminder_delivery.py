@@ -209,3 +209,52 @@ def test_reminder_batch_continues_after_one_account_errors(monkeypatch, caplog):
     stop.set()
     reminders.dispatch_batch([{"user_id": "private-c"}], "mailpit", stop)
     assert len(calls) == 2
+
+
+def test_repeating_task_reminders_keep_individual_states_and_can_stop(monkeypatch):
+    from backend import health
+
+    start = int(datetime(2027, 1, 3, 8, tzinfo=timezone.utc).timestamp())
+    clock = start - 900
+    monkeypatch.setattr(health, "now", lambda: clock)
+    with TestClient(app, headers=HEAD) as client:
+        _patient(client)
+        request = {"title": "Synthetic walk", "category": "exercise", "when": at(start),
+                   "repeat": "daily", "timezone": "Asia/Kolkata"}
+        assert client.post("/api/health/reminders", json={**request, "timezone": "../invalid"}).status_code == 422
+        result = client.post("/api/health/reminders", json=request)
+        assert result.status_code == 201, result.text
+        ident = result.json()["id"]
+        get_reminders = lambda: client.get("/api/health/workspace").json()["reminders"]
+        actual = get_reminders()
+        first = actual[0]
+        assert first["id"] == f"repeat.{ident}.2027-01-03"
+        assert first["priority"] == "high" and not first["due"]
+        assert reminders.email_due_at(first, start - 1000, clock) is None
+        clock = start
+        first = get_reminders()[0]
+        assert first["due"]
+        assert reminders.email_due_at(first, start - 1000, clock) == start
+        assert client.post(f"/api/health/reminders/{first['id']}", json={"action": "snooze"}).status_code == 200
+        assert get_reminders()[0]["snoozed"]
+        assert client.post(f"/api/health/reminders/{first['id']}", json={"action": "dismiss"}).status_code == 200
+        clock = start + 86400
+        next_occurrence = get_reminders()[0]
+        assert next_occurrence["id"] == f"repeat.{ident}.2027-01-04"
+        assert next_occurrence["due"]
+        assert reminders.occurrence_fingerprint("patient", next_occurrence) != reminders.occurrence_fingerprint("patient", first)
+        assert client.delete(f"/api/health/record/{ident}").status_code == 200
+        assert not get_reminders()
+
+
+def test_weekly_schedule_keeps_local_time_and_skips_missing_dst_hour():
+    from zoneinfo import ZoneInfo
+    from backend.health import recurring_reminders
+
+    zone = ZoneInfo("America/New_York")
+    def local(year, month, day, hour, minute):
+        return int(datetime(year, month, day, hour, minute, tzinfo=zone).timestamp())
+    item = {"id": "synthetic-weekly", "title": "Read", "category": "wellness", "repeat": "weekly",
+            "timezone": zone.key, "when": local(2027, 3, 7, 2, 30)}
+    run = list(recurring_reminders(item, {}, local(2027, 3, 13, 9, 0)))
+    assert [row["when"] for row in run] == [local(2027, 3, 21, 2, 30)]

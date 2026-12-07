@@ -1,4 +1,5 @@
 """Bounded, deterministic summaries from the authenticated patient's saved data."""
+import math
 import re
 from datetime import date, datetime, timedelta
 
@@ -11,6 +12,35 @@ FOOD = re.compile(r"\b(food|meal|meals|eat|ate|eaten|nutrition|nutrients?|calori
 PROFILE = re.compile(r"\b(profile|height|weight|allerg(?:y|ies)|dietary preference|diet preference|calorie target)\b")
 VISIT = re.compile(r"\b(appointments?|visits?|booking)\b")
 REMINDER = re.compile(r"\breminders?\b")
+LAB_REPORT = re.compile(r"\b(?:lab(?:oratory)? (?:reports?|results?|tests?|values?)|(?:blood|urine) (?:tests?|reports?|work)|"
+                        r"(?:ocr|scanned|uploaded|latest|recent|saved|reviewed|confirmed) (?:lab )?reports?|"
+                        r"my reports?|(?:summary of|summari[sz]e) (?:this|the) reports?|reports? (?:summarize|batao|samjhao))\b")
+OCR_REPORT = re.compile(r"\b(?:ocr|scanned|uploaded|reviewed|confirmed)\b")
+NARRATIVE_REPORT = re.compile(r"\b(?:x[ -]?rays?|mri|ct scan|ultrasound|sonography|radiology|imaging|"
+                              r"bone densit(?:y|ometry)|dexa|dxa|eye (?:exam|reports?|pressure)|"
+                              r"ophthalmology|refraction|visual acuity|iop|tonometry)\b")
+LAB_PANEL = re.compile(r"\b(?:blood (?:tests?|reports?|work)|urine (?:tests?|reports?)|urinalysis|cbc|"
+                       r"(?:kidney|liver) function (?:tests?|reports?)|(?:thyroid|lipid) (?:profile|panel|reports?))\b")
+LAB_ALIASES = {
+    "hemoglobin": ("hemoglobin", "haemoglobin", "hgb", "hb"),
+    "hba1c": ("hba1c", "hb a1c", "a1c", "glycated hemoglobin", "glycated haemoglobin"),
+    "white blood cell count": ("white blood cell count", "white blood cells", "wbc"),
+    "red blood cell count": ("red blood cell count", "red blood cells", "rbc"),
+    "platelets": ("platelets", "platelet count"),
+    "glucose": ("glucose", "blood sugar"),
+    "fasting glucose": ("fasting glucose", "fasting blood sugar", "fasting blood glucose"),
+    "creatinine": ("creatinine",),
+    "serum creatinine": ("serum creatinine",),
+    "urine creatinine": ("urinary creatinine", "urine creatinine"),
+    "total cholesterol": ("total cholesterol",),
+    "ldl cholesterol": ("ldl cholesterol", "ldl"),
+    "hdl cholesterol": ("hdl cholesterol", "hdl"),
+    "triglycerides": ("triglycerides", "triglyceride"),
+    "tsh": ("tsh", "thyroid stimulating hormone"),
+}
+LAB_ALIAS_KEYS = {alias: name for name, aliases in LAB_ALIASES.items() for alias in aliases}
+LAB_ANALYTE = re.compile(r"(?<!\w)(?:" + "|".join(re.escape(alias) for alias in LAB_ALIAS_KEYS) + r")(?!\w)")
+FOOD_CONTEXT = re.compile(r"\b(?:food|meals?|eat|ate|eaten|nutrition log|logged nutrition|diet)\b")
 THIRD_PARTY = re.compile(r"\b(my|mere|meri|mera)\s+(partner|spouse|wife|husband|father|mother|child|son|daughter|friend|patient|brother|sister|family|dad|mom|parent)\b|\b(any other|another)\s+(user|patient|person|account)\b")
 VARYING_PERIOD = re.compile(r"\b(last|past|previous|next|this)\s+(?!7\s+days\b|seven\s+days\b)(?:(?:\d+|few)\s+)?(?:day|week|month|year)s?\b|\b(?:tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b")
 NUTRIENTS = {"kcal": ("Calories", "kcal"), "protein": ("Protein", "g"), "carbs": ("Carbohydrate", "g"),
@@ -24,6 +54,128 @@ NUTRIENT_TERMS = {k: re.compile(v) for k, v in {
 
 def _line(text, title, record=None):
     return (1, text, {"title": title, **({"record": record} if record else {})})
+
+
+def _lab_key(value):
+    key = " ".join(re.findall(r"[\w]+", value.casefold()))
+    return LAB_ALIAS_KEYS.get(key, key)
+
+
+def _lab_number(value):
+    return format(value, ".10g")
+
+
+def _lab_summary(db, owner, wording, today):
+    title = "Your saved laboratory results"
+    if NARRATIVE_REPORT.search(wording):
+        return [_line("Open the reviewed document in Health records → Reports for eye or imaging findings and compare them with the original. "
+                      "I do not read raw OCR text, summarize scan images, or interpret private narrative notes in chat.", title)]
+    # Never decrypt uploaded documents here. A lab row only exists after a save.
+    # OCR confirmation attaches both identifiers; direct entry with a report
+    # linked is not evidence that the value came from that report's OCR.
+    rows = [r for r in entries(db, owner, ("lab",)) if r.get("name") and r.get("unit")
+            and isinstance(r.get("value"), (int, float)) and math.isfinite(r["value"])]
+    known = {alias: key for alias, key in LAB_ALIAS_KEYS.items()}
+    for row in rows:
+        key = _lab_key(row["name"])
+        if len(key) >= 3 and key not in {"lab", "result", "test", "protein", "sugar", "water", "weight"}:
+            known.setdefault(key, key)
+    query = " ".join(re.findall(r"[\w]+", wording))
+    if not LAB_REPORT.search(wording) and not LAB_PANEL.search(wording) and FOOD_CONTEXT.search(wording) and not OCR_REPORT.search(wording):
+        return []
+    candidates = []
+    for alias, key in known.items():
+        for match in re.finditer(r"(?<!\w)" + re.escape(alias) + r"(?!\w)", query):
+            candidates.append((match.start(), match.end(), key))
+    selected = []
+    spans = []
+    for start, end, name in sorted(candidates, key=lambda m: (m[0], m[0] - m[1])):
+        if any(start < hi and end > lo for lo, hi in spans):
+            continue
+        spans.append((start, end))
+        if name not in selected:
+            selected.append(name)
+    if not selected and not (LAB_REPORT.search(wording) or LAB_PANEL.search(wording)):
+        return []
+    if re.search(r"\b(?:interpret|is .{0,50} (?:normal|dangerous|serious|safe|healthy|high|low)|cause|risk|"
+                 r"symptoms?|means?|should i (?:worry|be worried)|what should i do)\b", wording):
+        return [_line("I can show saved values, units and dates, but can’t interpret a personal report or tell you whether a result is safe. "
+                      "Bring the original report and confirmed entries to your clinician.", title)]
+    dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", wording)
+    if len(dates) > 1 or VARYING_PERIOD.search(wording) or re.search(r"\b(?:last|past|previous)\s+(?:7|seven)\s+days\b", wording):
+        return [_line("Ask for the latest result, an earlier reading of the same test, or one result date in YYYY-MM-DD format.", title)]
+    try:
+        day = date.fromisoformat(dates[0]) if dates else today - timedelta(days=1) if re.search(r"\byesterday\b", wording) else today if re.search(r"\btoday\b", wording) else None
+    except ValueError:
+        return [_line("That result date is not valid. Use YYYY-MM-DD.", title)]
+    rows = sorted((r for r in rows if not day or r["day"] == day.isoformat()), key=lambda r: r["day"], reverse=True)
+    ocr_only = bool(OCR_REPORT.search(wording))
+    report_overview = not selected and re.search(r"\breports?\b", wording)
+    if ocr_only or report_overview:
+        rows = [r for r in rows if r.get("candidate_id") and r.get("document")]
+    display = lambda row: f'{row["name"]}: {_lab_number(row["value"])} {row["unit"]}'
+    if not selected:
+        if not rows:
+            return [_line("No confirmed OCR lab results match this request. Open Health records → Reports, correct the prefilled fields, and confirm them before asking Nexa. "
+                          "Draft values and unreadable results are not shown." if report_overview or ocr_only
+                          else "No saved laboratory results match this request. Check Health records → Lab results.", title)]
+        if LAB_PANEL.search(wording):
+            return [_line("Ask for a specific measurement shown in your confirmed report, such as hemoglobin or creatinine. "
+                          "For the whole named panel, open the reviewed report in Health records → Reports.", title)]
+        latest = rows[0]
+        if not report_overview and not ocr_only:
+            shown = [r for r in rows if r["day"] == latest["day"]][:6]
+            return [_line(f"Sample of saved lab results dated {latest['day']}: " + "; ".join(map(display, shown))
+                          + ". Open Health records → Lab results for all saved rows and the original reports.", title)]
+        report_rows = [r for r in rows if r["document"] == latest["document"] and r["day"] == latest["day"]]
+        shown = report_rows[:6]
+        return [_line(f"Confirmed OCR measurements dated {latest['day']} from one saved report: " + "; ".join(map(display, shown))
+                      + ". " + ("More measurements are saved in this report. " if len(report_rows) > len(shown) else "")
+                      + "Check Health records → Reports for the original and Lab results for your saved values.",
+                      f"Your reviewed lab report ({latest['day']})", latest["document"])]
+
+    results = []
+    for name in selected[:3]:
+        matched = [r for r in rows if _lab_key(r["name"]) == name]
+        if not matched:
+            results.append(_line(f"No matching {'confirmed OCR' if ocr_only else 'saved'} result for {name}"
+                                 + (f" on {day.isoformat()}" if day else "") + ".", title))
+            continue
+        latest = matched[0]
+        latest_day = [r for r in matched if r["day"] == latest["day"]]
+        text = f"Result dated {latest['day']}: {display(latest)}"
+        if latest.get("candidate_id") and latest.get("document"):
+            text += " (confirmed from OCR)"
+        text += "."
+        source = f"Your saved lab result ({latest['day']})"
+        if len(latest_day) > 1:
+            listed = "; ".join(display(r) for r in latest_day[:4])
+            results.append(_line(f"Multiple rows for {name} share the result date {latest['day']}: {listed}. "
+                                 "Check the individual Lab results before comparing, since the saved date alone cannot tell which reading came last.",
+                                 title))
+            continue
+        if day:
+            results.append(_line(text, source, latest["id"]))
+            continue
+        same_units = [r for r in matched[1:] if r["unit"].strip() == latest["unit"].strip()]
+        if same_units:
+            earlier = same_units[0]
+            # If same-day readings disagree, the date cannot select one for comparison.
+            if len([r for r in same_units if r["day"] == earlier["day"]]) > 1 or any(
+                r["day"] == earlier["day"] and r["unit"].strip() != latest["unit"].strip() for r in matched[1:]
+            ):
+                results.append(_line(text + " Multiple results share the earlier result date. Check the individual Lab results before comparing.",
+                                     source, latest["id"]))
+                continue
+            direction = "higher" if latest["value"] > earlier["value"] else "lower" if latest["value"] < earlier["value"] else "unchanged"
+            results.append(_line(text + f" The newer number is {direction}; this is not a medical interpretation.", source, latest["id"]))
+            results.append(_line(f"Earlier result in the same units, {earlier['day']}: {display(earlier)}.",
+                                 f"Your saved lab result ({earlier['day']})", earlier["id"]))
+        else:
+            results.append(_line(text + (" Older results are in different units, so they were not compared." if len(matched) > 1
+                                         else " No earlier result is saved in these units."),
+                                 source, latest["id"]))
+    return results
 
 
 def _food_summary(db, owner, wording, today):
@@ -92,12 +244,23 @@ def summarize(db, owner, wording):
     is_food = bool(FOOD.search(wording)) and ("calorie target" not in wording or "logged" in wording)
     is_visit = bool(VISIT.search(wording))
     is_reminder = bool(REMINDER.search(wording))
-    if not any((is_profile, is_food, is_visit, is_reminder)):
+    is_lab = bool(LAB_REPORT.search(wording) or LAB_PANEL.search(wording)
+                  or NARRATIVE_REPORT.search(wording) or (LAB_ANALYTE.search(wording) and not FOOD_CONTEXT.search(wording)))
+    if not any((is_profile, is_food, is_visit, is_reminder, is_lab)):
         return []
     profile = get_profile(db, owner)
     today = local_day(profile)
+    lab = _lab_summary(db, owner, wording, today) if is_lab else []
+    if lab:
+        if not re.search(r"\b(?:my|saved) profile\b", wording):
+            is_profile = False
+    if lab and not FOOD_CONTEXT.search(wording):
+        # "Blood sugar" is an analyte, not a question about meal sugar.
+        is_food = False
+    if not lab and not any((is_profile, is_food, is_visit, is_reminder)):
+        return []
     tz = zone(profile)
-    result = []
+    result = list(lab)
     if is_profile:
         result.append(_profile_summary(profile, wording))
     if is_food:

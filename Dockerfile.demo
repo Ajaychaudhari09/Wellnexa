@@ -1,0 +1,25 @@
+# Separate from the normal production image: no Supabase, live keys or mail.
+FROM node:22-bookworm-slim AS web
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO=1
+COPY package.json package-lock.json tsconfig.json ./
+COPY frontend frontend
+RUN npm ci --no-audit --no-fund && npm run build && npm prune --omit=dev --no-audit --no-fund
+
+FROM python:3.12-slim-bookworm
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng tzdata libstdc++6 \
+    && rm -rf /var/lib/apt/lists/* && useradd --system --create-home --uid 10001 wellnexa-demo
+COPY --from=web /usr/local/bin/node /usr/local/bin/node
+COPY requirements.lock ./
+RUN pip install --no-cache-dir -r requirements.lock
+COPY --chown=10001 backend backend
+COPY --chown=10001 data data
+COPY --chown=10001 scripts/hosted_demo.py scripts/hosted_demo.py
+COPY --from=web --chown=10001 /app/package.json ./package.json
+COPY --from=web --chown=10001 /app/node_modules node_modules
+COPY --from=web --chown=10001 /app/frontend frontend
+USER wellnexa-demo
+EXPOSE 8000
+CMD ["python", "-m", "scripts.hosted_demo"]

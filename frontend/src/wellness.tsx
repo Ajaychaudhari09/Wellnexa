@@ -4,6 +4,7 @@ import { Activity, Apple, BookOpen, Check, Droplets, Footprints, Gauge, Heart, L
 import { Add, Alert, api, Card, Chart, Confirm, count, day, DialogForm, Empty, Emergency, Field, list, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad } from './ui';
 import { labels, metricValue, series } from './patient';
 import { FoodBarcode, FoodLabel, LoggedFoodNutrients } from './food-barcode';
+import { weeklyCheckins, weeklyFitness } from './wellness-summary.mjs';
 import { foodTotals, measuredAmount, nutrientFields, portionText, servingEstimate } from './nutrition.mjs';
 
 function nutrientSummary(nutrients: any) {
@@ -273,7 +274,8 @@ const metrics = [
 ] as const;
 
 export function Fitness({ info, change, version }: any) {
-  const syncInfo = useLoad('/health/sync/status', version);
+  const [syncRetry, retrySync] = useState(0);
+  const syncInfo = useLoad('/health/sync/status', version + syncRetry);
   const mlTrends = useLoad('/health/analytics/trends', version);
   const [modal, setModal] = useState('');
   const [metric, setMetric] = useState<string>('steps');
@@ -282,7 +284,19 @@ export function Fitness({ info, change, version }: any) {
   const history = info.rows.filter((r: any) => r.kind === 'fitness').sort((a: any,b: any) => b.day.localeCompare(a.day));
   const days = series(today,7);
   const profile = info.profile;
+  const weeklyMetrics = metrics.map(([key, label, Icon]) => {
+    const values = days.map(d => metricValue(history, key, d));
+    const target = profile.goals?.[key];
+    return {key, label, Icon, values, target, ...weeklyFitness(values, target)};
+  });
+  const syncedToday = ['distance', 'active_calories', 'active_minutes'].flatMap((key, index) => {
+    const row = history.filter((item: any) => item.day === today && item.metric === key && item.source === 'health_connect')
+      .sort((a: any,b: any) => (b.synced_at || b.created) - (a.synced_at || a.created))[0];
+    return row ? [{key, value: row.value, label: ['Distance', 'Estimated active calories', 'Active time'][index],
+      unit: ['km','kcal','min'][index]}] : [];
+  });
   const close = () => setModal('');
+  const openLog = (key: string) => {setMetric(key);setModal('log');};
   function save(v: any) {
     return api('/health/metrics','POST',{metric:v.metric,value:Number(v.value),day:v.day,detail:v.detail || ''});
   }
@@ -292,28 +306,42 @@ export function Fitness({ info, change, version }: any) {
     return api('/health/profile','PUT',{...rest,goals});
   }
   return <><PageHead title="Fitness & lifestyle" description="Track movement, rest, hydration and weight at your own pace.">
-    <button className="button secondary" onClick={() => setModal('goals')}>Edit goals</button><Add onClick={() => {setMetric('steps');setModal('log');}}>Log activity</Add></PageHead>
-  <div className="grid columns">{metrics.map(([key,label,Icon]) => {
-    const current = metricValue(history,key,today);
+    <button className="button secondary" onClick={() => setModal('goals')}>Edit goals</button><Add onClick={() => openLog('steps')}>Log activity</Add></PageHead>
+  <Card title="Your last 7 days" note="Each row counts days with a record. Days without a log aren’t treated as zero. Goal comparisons use your current targets.">
+    <div className="action-row" role="group" aria-label="Quick fitness actions">
+      <button type="button" className="button secondary small" onClick={() => openLog('exercise')}><Activity size={17}/>Log movement</button>
+      <button type="button" className="button secondary small" onClick={() => openLog('water')}><Droplets size={17}/>Log hydration</button>
+      <button type="button" className="button secondary small" onClick={() => openLog('sleep')}><Moon size={17}/>Log rest</button>
+    </div>
+    {weeklyMetrics.filter(({key}) => key !== 'weight').map(({key,label,Icon,target,loggedDays,metDays}) =>
+      <Row key={key} Icon={Icon} title={label}
+        note={!loggedDays ? 'No records in this period' : loggedDays + ' of 7 days logged' +
+          (metDays === null ? ' · No daily target set' : ' · Target reached on ' + metDays + ' of ' + loggedDays + ' logged ' + (loggedDays === 1 ? 'day' : 'days'))}>
+        {metDays !== null && <Pill value={count(target) + ' ' + units[key] + ' per day'}/>}
+      </Row>)}
+  </Card>
+  <div className="grid columns">{weeklyMetrics.map(({key,label,Icon,values,target:goal,total}) => {
+    const current = values[values.length-1];
     const syncedSteps = key === 'steps' && history.some(item => item.day === today && item.metric === key && item.source === 'health_connect');
-    const values = days.map(d => metricValue(history,key,d));
     const observed = values.filter((v): v is number => v !== null);
-    const weekly = key === 'weight' ? values.filter(v => v !== null).at(-1) : observed.reduce((sum,v) => sum+v,0);
-    const goal = profile.goals?.[key];
-    return <Card title={label} key={key} note={goal ? 'Goal: ' + count(goal) + ' ' + units[key] + (key === 'weight' ? '' : ' daily') : 'No goal set'} action={<button className="button secondary small" onClick={() => {setMetric(key);setModal('log');}}>Log {label.toLowerCase()}</button>}>
+    const weekly = key === 'weight' ? observed.at(-1) : total;
+    return <Card title={label} key={key} note={goal ? 'Goal: ' + count(goal) + ' ' + units[key] + (key === 'weight' ? '' : ' daily') : 'No goal set'} action={<button className="button secondary small" onClick={() => openLog(key)}>Log {label.toLowerCase()}</button>}>
       <div className="chart-value"><span className="stat-icon violet"><Icon size={19}/></span><strong>{current === null ? '—' : count(current)}</strong><span>{units[key]} today{syncedSteps ? ' · Health Connect' : ''}</span></div>
-      {goal && key !== 'weight' && <Progress value={current || 0} max={goal} label={label + ' toward daily goal'}/>}
-      {observed.length ? <Chart points={values} labels={labels(days)} legend={key === 'weight' ? 'Latest this week: ' + count(weekly || 0) + ' kg' : 'This week: ' + count(weekly || 0) + ' ' + units[key] + (goal ? ' of ' + count(goal*7) + ' goal' : '')} style={key === 'weight' ? 'line' : 'bars'} height={118}/> :
-        <div className="empty compact-empty">No {label.toLowerCase()} entries this week.</div>}
+      {goal && key !== 'weight' && (current === null ? <small className="muted">No entry today to compare with your goal.</small> :
+        <progress max={goal} value={Math.min(goal, current)} aria-label={label + ' toward daily goal'}/>)}
+      {observed.length ? <Chart points={values} labels={labels(days)} legend={key === 'weight' ? 'Most recent in the last 7 days: ' + count(weekly) + ' kg' : 'Recorded in the last 7 days: ' + count(weekly) + ' ' + units[key]} style={key === 'weight' ? 'line' : 'bars'} height={118}/> :
+        <div className="empty compact-empty">No {label.toLowerCase()} entries in the last 7 days.</div>}
     </Card>;
   })}</div>
   <div className="grid columns">
-    <Card title="Android Health Connect sync" note="A synced step total replaces manual steps in the chart for the same date. Both entries remain visible in Recent logs.">
+    <Card title="Android Health Connect sync" note="A synced step total replaces manual steps in the chart for the same date. Both entries remain visible in Recent logs."
+      action={<button type="button" className="button secondary small" disabled={syncInfo.pending} onClick={() => {retrySync(n => n + 1);change();}}>Refresh sync status</button>}>
       {syncInfo.pending ? <p className="muted">Checking device status…</p> : syncInfo.error ? <Alert danger>Could not check device status.</Alert> : <>
         <p className="muted">Authorized devices: {syncInfo.data.device_count} · Synced records: {syncInfo.data.synced_records}</p>
         <p className="muted">{syncInfo.data.last_sync ? 'Last sync: ' + new Date(syncInfo.data.last_sync * 1000).toLocaleString()
           : syncInfo.data.device_count ? 'No sync has completed for your authorized devices yet.'
           : 'No active Android device. You can still log activity manually.'}</p>
+        {syncedToday.map(item => <Row key={item.key} title={item.label} note="Today · Health Connect"><strong>{count(item.value)} {item.unit}</strong></Row>)}
       </>}
     </Card>
     <Card title="Statistical trend signals" note="Averages use days with data in the last seven days. Trends compare recorded days and are not clinical assessments.">
@@ -336,12 +364,12 @@ export function Fitness({ info, change, version }: any) {
   </Row>) : <Empty Icon={Activity}>Your activity logs will appear here.</Empty>}</Card>
   {modal === 'log' && <DialogForm title="Log fitness or lifestyle metric" close={close} label="Save activity" onDone={change} onSave={save}>
     <Field label="Activity" name="metric" value={metric} onChange={(e: any) => setMetric(e.target.value)} options={metrics.map(([key,label]) => [key,label])}/>
-    <div className="form-grid"><Field label={'Amount (' + units[metric] + ')'} name="value" type="number" min={metric === 'weight' ? "2" : ".01"} max={String(metricMaximum[metric])} step="any" required/>
+    <div className="form-grid"><Field label={'Amount (' + units[metric] + ')'} name="value" type="number" min={metric === 'steps' ? '1' : metric === 'weight' ? '2' : '.01'} max={String(metricMaximum[metric])} step={metric === 'steps' ? '1' : 'any'} required/>
     <Field label="Date" name="day" type="date" max={today} defaultValue={today} required/></div>
     {metric === 'exercise' && <Field label="Exercise type" name="detail" placeholder="Walking, cycling, yoga…" maxLength={200} required/>}
   </DialogForm>}
   {modal === 'goals' && <DialogForm title="Edit fitness goals" close={close} onDone={change} onSave={saveGoals}>
-    <div className="form-grid">{metrics.map(([key,label]) => <Field key={key} label={label + ' (' + units[key] + ')'} name={key} type="number" step="any" min=".01" max="100000" defaultValue={profile.goals?.[key] ?? ''}/>)}</div>
+    <div className="form-grid">{metrics.map(([key,label]) => <Field key={key} label={label + ' (' + units[key] + ')'} name={key} type="number" step={key === 'steps' ? '1' : 'any'} min={key === 'steps' ? '1' : '.01'} max={String(metricMaximum[key])} defaultValue={profile.goals?.[key] ?? ''}/>)}</div>
   </DialogForm>}
   {modal === 'delete' && <Confirm title="Delete fitness entry?" close={close} label="Delete entry" onDone={change} onSave={() => api('/health/record/' + target.id,'DELETE')}>This entry will be removed from your totals and charts.</Confirm>}
   </>;
@@ -360,29 +388,54 @@ export function Wellness({ info, change, version }: any) {
   const [crisis, setCrisis] = useState(false);
   const [prompt, setPrompt] = useState(0);
   const [timer, setTimer] = useState(0);
-  const [finish, setFinish] = useState(false);
+  const [endsAt, setEndsAt] = useState(0);
   const journal = useLoad(tab === 'journal' ? '/health/journal' : null, version);
   const days = series(info.today,30);
   const data = info.rows.filter((r: any) => r.kind === 'mood');
+  const week = weeklyCheckins(data, days.slice(-7));
+  const hasChartData = days.some(d => data.some((row: any) => row.day === d));
+  const finish = timer === 0;
   const avg = (metric: string, d: string) => {
     const values = data.filter((v: any) => v.day === d);
     return values.length ? Number((values.reduce((sum: number,v: any) => sum+v[metric],0)/values.length).toFixed(1)) : null;
   };
   useEffect(() => {
-    if (timer <= 0) return;
-    const id = setTimeout(() => {setTimer(timer-1);if (timer===1) setFinish(true);}, 1000);
-    return () => clearTimeout(id);
-  }, [timer]);
-  const close = () => setModal('');
+    if (!endsAt) return;
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
+      setTimer(left);
+      if (!left) setEndsAt(0);
+    };
+    const id = window.setInterval(tick, 250);
+    document.addEventListener('visibilitychange', tick);
+    return () => {window.clearInterval(id);document.removeEventListener('visibilitychange', tick);};
+  }, [endsAt]);
+  const close = () => {setEndsAt(0);setModal('');};
+  const startExercise = (item: typeof exercises[number]) => {
+    setTarget(item);setTimer(item.seconds);setEndsAt(Date.now() + item.seconds * 1000);setModal('exercise');
+  };
   return <><PageHead title="Mental wellness" description="Make time for mood check-ins, private reflection and breathing exercises.">
     {tab === 'journal' ? <Add onClick={() => setModal('journal')}>Write entry</Add> : <Add onClick={() => setModal('mood')}>Log mood</Add>}
   </PageHead>
   <div className="tabs">{[['checkin','Mood & stress'],['journal','Journal'],['exercises','Exercises']].map(([key,text]) => <button key={key} className={key===tab ? 'selected' : ''} aria-pressed={key===tab} onClick={() => setTab(key)}>{text}</button>)}</div>
   {crisis && <Emergency crisis/>}
-  {tab === 'checkin' && <div className="grid columns">{[['mood','Mood'],['stress','Stress']].map(([key,label]) => <Card key={key} title={label + ' over 30 days'} note="Daily average on a 1–5 scale">
-    {data.some((item: any) => item.day >= days[0]) ? <Chart points={days.map(d => avg(key,d))} labels={labels(days,true)} legend={label + ' check-ins during the past 30 days'} style="line"/> :
-      <Empty Icon={Heart} action={<button className="button secondary" onClick={() => setModal('mood')}>Log a check-in</button>}>No check-ins were logged in this period.</Empty>}
-  </Card>)}</div>}
+  {tab === 'checkin' && <>
+    <Card title="Your private check-in" note="This summary reflects what you chose to record. It isn’t a mental health assessment.">
+      <Row Icon={Heart} title={week.loggedDays + ' of 7 days checked in'}
+        note={week.checkedToday ? 'You’ve already checked in today. You can reflect or pause if you’d like.' :
+          week.loggedDays ? 'No check-in today yet. If you’d like, take a moment to notice how you feel.' :
+          'No check-ins in the last 7 days. You can start with how you feel right now.'}/>
+      <div className="action-row" role="group" aria-label="Check-in actions">
+        <button type="button" className="button secondary small" onClick={() => setModal('mood')}>{week.checkedToday ? 'Add another check-in' : 'Check in now'}</button>
+        <button type="button" className="button secondary small" onClick={() => {setTab('journal');setModal('journal');}}><BookOpen size={17}/>Reflect privately</button>
+        <button type="button" className="button secondary small" onClick={() => startExercise(exercises[1])}><Wind size={17}/>Take a short pause</button>
+      </div>
+    </Card>
+    <div className="grid columns">{[['mood','Mood'],['stress','Stress']].map(([key,label]) => <Card key={key} title={label + ' over 30 days'} note="Daily average of recorded check-ins (1–5).">
+      {hasChartData ? <Chart points={days.map(d => avg(key,d))} labels={labels(days,true)} legend={label + ' check-ins during the past 30 days'} style="line"/> :
+        <Empty Icon={Heart}>No check-ins were logged in this period.</Empty>}
+    </Card>)}</div>
+  </>}
   {tab === 'journal' && <div className="grid columns">
     <Card title="Private journal" note="Your journal entries stay in your patient portal.">
       <State state={journal}>{(items: any[]) => items.length ? items.map(item => <Row Icon={BookOpen} key={item.id} title={day(item.day)} note={item.body}>
@@ -394,7 +447,7 @@ export function Wellness({ info, change, version }: any) {
     </Card>
   </div>}
   {tab === 'exercises' && <div className="grid columns">{exercises.map(item => <Card key={item.name} title={item.name} note={item.seconds + ' seconds'}>
-    <p className="muted">{item.instruction}</p><button className="button primary" onClick={() => {setTarget(item);setTimer(item.seconds);setFinish(false);setModal('exercise');}}><Wind size={18}/>Start exercise</button>
+    <p className="muted">{item.instruction}</p><button className="button primary" onClick={() => startExercise(item)}><Wind size={18}/>Start exercise</button>
   </Card>)}</div>}
   {modal === 'mood' && <DialogForm title="How are you feeling?" close={close} label="Save check-in" onDone={change}
     onSave={(v: any) => api('/health/mood','POST',{day:v.day,mood:Number(v.mood),stress:Number(v.stress)})}>
@@ -407,9 +460,9 @@ export function Wellness({ info, change, version }: any) {
   }}><Field label="Entry" name="body" area rows={7} required placeholder={prompts[prompt]}/>
     <Field label="Tags" name="tags" placeholder="rest, gratitude" hint="Optional, separated by commas."/><Field label="Date" name="day" type="date" defaultValue={info.today} max={info.today} required/>
   </DialogForm>}
-  {modal === 'exercise' && <Modal title={target.name} close={() => {setTimer(0);close();}}><p>{target.instruction}</p>
+  {modal === 'exercise' && <Modal title={target.name} close={close}><p>{target.instruction}</p>
     <div className="timer" aria-live="off">{finish ? <Check size={44}/> : timer + 's'}</div><p role="status">{finish ? 'Exercise complete.' : 'Stop any time if you feel uncomfortable.'}</p>
-    <button className="button secondary" onClick={() => {setTimer(0);close();}}>{finish ? 'Done' : 'Stop exercise'}</button></Modal>}
+    <button className="button secondary" onClick={close}>{finish ? 'Done' : 'Stop exercise'}</button></Modal>}
   {modal === 'delete' && <Confirm title="Delete journal entry?" close={close} label="Delete entry" onDone={change} onSave={() => api('/health/record/' + target.id,'DELETE')}>This entry will be permanently deleted.</Confirm>}
   </>;
 }

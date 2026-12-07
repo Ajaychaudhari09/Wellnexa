@@ -24,6 +24,7 @@ const navigation: any = {
     ['prescriptions','Prescriptions',ClipboardList],['profile','Professional profile',UserRound]]]],
   admin: [['', [['verifications','Verifications',ShieldCheck],['users','User management',UsersRound],['knowledge','Knowledge sources',FileText],['audit','Audit log',ClipboardList]]]]
 };
+const collegeDemo = process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1';
 const entry = (role: string) => role === 'admin' ? 'verifications' : 'overview';
 
 export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 'register' } = {}) {
@@ -48,7 +49,11 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   useEffect(() => {
     const dialog = mobileNavigation.current;
     if (!dialog) return;
-    if (menu && !dialog.open) dialog.showModal();
+    if (menu && !dialog.open) {
+      dialog.showModal();
+      // A reopening should start at the top, regardless of the previous scroll.
+      dialog.querySelector('nav')?.scrollTo({ top: 0, behavior: 'instant' });
+    }
     if (!menu && dialog.open) dialog.close();
   }, [menu, user?.id]);
   useEffect(() => {
@@ -74,7 +79,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       try {
         const result = await api('/status');
         if (!active) return;
-        if (hosted && (result?.ok !== true || result.demo !== false)) {
+        if ((hosted || collegeDemo) && (result?.ok !== true || result.demo !== collegeDemo)) {
           setServiceUnavailable(true);
           return;
         }
@@ -83,7 +88,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         setSource(!hosted && result.source === true);
       } catch {
         if (!active) return;
-        if (hosted) {
+        if (hosted || collegeDemo) {
           setServiceUnavailable(true);
           return;
         }
@@ -178,7 +183,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     catch (e) {setNotice({text:(e as Error).message,error:true});}
   };
 
-  if (serviceUnavailable) return <main className="enrollment"><Brand/><Card title="Sign-in is temporarily unavailable" note="WellNexa couldn't verify that the normal account service is online. Your login details were not checked.">
+  if (serviceUnavailable) return <main className="enrollment"><Brand/><Card title="Sign-in is temporarily unavailable" note={collegeDemo ? "The synthetic demo service is unavailable. No real account was contacted." : "WellNexa couldn't verify that the normal account service is online. Your login details were not checked."}>
     <button type="button" className="text-button" onClick={() => window.location.reload()}>Try again</button>
   </Card></main>;
   if (user === undefined) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
@@ -224,9 +229,13 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       <div className="portal-label"><span><ShieldCheck size={16}/></span>{roleName}</div>
       <nav aria-label="Workspace sections">{sectionLinks()}</nav>
     </aside>
-    <dialog className="workspace-menu" ref={mobileNavigation} aria-labelledby="workspace-menu-title" onClose={() => setMenu(false)}
+    <dialog id="workspace-drawer" className="workspace-menu" ref={mobileNavigation} aria-labelledby="workspace-menu-title" onClose={() => setMenu(false)}
       onCancel={event => {event.preventDefault();setMenu(false);}}
-      onClick={event => {if (event.target === event.currentTarget) setMenu(false);}}>
+      onClick={event => {
+        if (event.target !== event.currentTarget) return;
+        const {left, right, top, bottom} = event.currentTarget.getBoundingClientRect();
+        if (event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom) setMenu(false);
+      }}>
       <header className="modal-head"><div><h2 id="workspace-menu-title">All sections</h2><p>{roleName}</p></div>
         <button type="button" className="icon-btn" aria-label="Close navigation" onClick={() => setMenu(false)} autoFocus><X size={21}/></button>
       </header>
@@ -234,16 +243,16 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     </dialog>
     <div className="main-layout">
       <header className="topbar">
-        <div className="topbar-left"><button className="icon-btn top-menu" aria-label="Open navigation" aria-haspopup="dialog" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22}/></button><span>{roleName}</span><span className="crumb-divider">/</span><strong>{currentLabel}</strong></div>
+        <div className="topbar-left"><button className="icon-btn top-menu" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-drawer" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22}/></button><span>{roleName}</span><span className="crumb-divider">/</span><strong>{currentLabel}</strong></div>
         <div className="top-actions">
-          {synthetic && <Feedback key={user.id} page={activePage} role={role}/>}
+          {synthetic && !collegeDemo && <Feedback key={user.id} page={activePage} role={role}/>}
           {synthetic && <span className="demo-tag" aria-label="Demo workspace">Demo<span className="demo-tag-detail"> workspace</span></span>}
           {role==='patient' && <button className="icon-btn top-bell" aria-label={dueCount ? dueCount + ' due reminders' : 'Reminders'} onClick={() => go('reminders')}><Bell size={20}/>{dueCount>0 && <i/>}</button>}
           <div className="account-wrap">
             <button className="account-button" onClick={() => setProfileMenu(!profileMenu)} aria-label="Account menu" aria-expanded={profileMenu}><span className="avatar">{initials}</span><span className="account-name"><strong>{user.name}</strong><small>{roleName}</small></span><ChevronDown size={16}/></button>
             {profileMenu && <div className="account-menu">
               <button onClick={() => go(role==='patient'?'settings':role==='doctor'?'profile':'users')}><Settings size={17}/>Account settings</button>
-              {synthetic && Object.keys(navigation).filter(r => r!==role).map(r => <button key={r} onClick={() => switchDemo(r)}><UsersRound size={17}/>Open {r} demo</button>)}
+              {synthetic && Object.keys(navigation).filter(r => r!==role && (!collegeDemo || r!=='admin')).map(r => <button key={r} onClick={() => switchDemo(r)}><UsersRound size={17}/>Open {r} demo</button>)}
               {source && <a href="/api/demo/source" download><Download size={17}/>Download project ZIP</a>}
               <button onClick={logout}><LogOut size={17}/>Sign out</button>
             </div>}
@@ -256,11 +265,13 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
           <Suspense fallback={<div className="loading" role="status">Opening Nexa assistant…</div>}><PatientPage key={activePage + (activePage==='care' ? careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
         {role === 'doctor' && <DoctorPortal page={activePage} {...common} change={refreshDoctor}/>}
         {role === 'admin' && <AdminPortal page={activePage} {...common}/>}
+        {collegeDemo && <p className="footer">College demo: synthetic data only. Do not upload real health records. Visits are simulations.</p>}
         <footer className="footer">WellNexa supports health management and education. For medical decisions, consult a qualified professional. Emergency: <a href="tel:112">112 (India)</a>.</footer>
       </main>
     </div>
     <nav className="bottom-nav" aria-label="Mobile navigation">{mobileLinks.map(([key,label,Icon]: any) => <button key={key} className={activePage===key?'selected':''} aria-current={activePage===key?'page':undefined} onClick={() => go(key)}><Icon size={18} aria-hidden="true"/><span>{mobileLabels[key] || label}</span></button>)}
-      <button type="button" onClick={() => setMenu(true)} aria-expanded={menu} aria-haspopup="dialog"><Menu size={19} aria-hidden="true"/><span>More</span></button></nav>
+      <button type="button" className={menu || !mobileLinks.some(([key]: any) => key === activePage) ? 'selected' : undefined}
+        onClick={() => setMenu(true)} aria-expanded={menu} aria-controls="workspace-drawer" aria-haspopup="dialog"><Menu size={19} aria-hidden="true"/><span>More</span></button></nav>
     {role === 'patient' && activePage !== 'assistant' && <NexaLauncher key={user.id} openFull={() => go('assistant')}/>}
     {verificationDialog}
     <Toast value={notice} clear={clearNotice}/>

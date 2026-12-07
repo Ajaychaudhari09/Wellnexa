@@ -1,4 +1,3 @@
-import base64
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
@@ -163,7 +162,9 @@ def test_report_review_and_delete(guest):
     assert guest.get(f"/api/education/lab/{result}").status_code == 200
     with connect() as db:
         assert bytes(db.execute("SELECT body FROM documents WHERE id=?", (ident,)).fetchone()[0]) != raw
-    assert guest.get("/api/account/export/json").json()["original_documents_base64"][ident] == base64.b64encode(raw).decode()
+    summary = guest.get("/api/account/export/json").json()
+    assert ident not in str(summary) and "original_documents_base64" not in summary
+    assert summary["tables"]["lab_results"]["rows"][0]["name"] == "Hemoglobin"
     assert guest.get("/api/account/export/pdf").content.startswith(b"%PDF")
     assert guest.delete(f"/api/health/record/{ident}").status_code == 200
     assert guest.get(f"/api/education/lab/{result}").status_code == 404

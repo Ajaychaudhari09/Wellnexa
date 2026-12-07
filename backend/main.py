@@ -1,5 +1,3 @@
-import io
-import json
 import logging
 import os
 import threading
@@ -12,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.datastructures import MutableHeaders
 
-from . import auth, care, education, email_service, files, food_label, health, reminders, schemas as S, storage
+from . import auth, care, education, email_service, files, food_label, health, patient_export, reminders, schemas as S, storage
 from pydantic import Field
 
 from .store import ON_RENDER, PRODUCTION, ROOT, audit, connect, entries, initialize, now, put, uid
@@ -250,38 +248,6 @@ def demo(role: str, request: Request, response: Response):
         return auth.public(user)
 
 
-def collect(db, user):
-    rows = entries(db, user["id"], (*health.HEALTH, "dose_event", "reminder_state"))
-    return {"exported_at": now(), "account": auth.public(user), "records": rows,
-            "appointments": care.appointments(db, user),
-            "consents": [dict(row) for row in db.execute(
-                "SELECT id,doctor,category,expires,revoked FROM grants WHERE patient=?", (user["id"],))],
-            "access_history": [dict(row) for row in db.execute(
-                "SELECT time,actor,action,category FROM audit WHERE subject=? ORDER BY id DESC", (user["id"],))]}
-
-
-def export_pdf(data):
-    from xml.sax.saxutils import escape
-
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
-    result = io.BytesIO()
-    styles = getSampleStyleSheet()
-    story = [Paragraph("WellNexa health data export", styles["Title"])]
-    for key, value in data.items():
-        story.append(Paragraph(escape(key.replace("_", " ").title()), styles["Heading2"]))
-        items = value if isinstance(value, list) else [value]
-        for item in items:
-            raw = json.dumps(item, ensure_ascii=False, indent=2) if isinstance(item, dict) else str(item)
-            for line in raw.splitlines():
-                story.append(Paragraph(escape(line), styles["BodyText"]))
-            story.append(Spacer(1, 6))
-    SimpleDocTemplate(result, title="WellNexa health data export").build(story)
-    return result.getvalue()
-
-
-
-
 class ConsentPreferences(S.Input):
     allow_ai_analysis: bool
     allow_doctor_sharing: bool
@@ -335,21 +301,14 @@ def export(format: str, user=Depends(care.patient), db=Depends(auth.transaction,
     if format not in ("json", "pdf"):
         raise HTTPException(404, "Choose JSON or PDF.")
     audit(db, user["id"], "exported", "account")
-    data = collect(db, user)
-    headers = {"Content-Disposition": f'attachment; filename="wellnexa-health.{format}"'}
+    data = patient_export.collect(db, user, now())
+    headers = {
+        "Content-Disposition": f'attachment; filename="wellnexa-health.{format}"',
+        "Cache-Control": "private, no-store, max-age=0",
+        "X-Content-Type-Options": "nosniff",
+    }
     if format == "pdf":
-        return Response(export_pdf(data), media_type="application/pdf", headers=headers)
-    import base64
-    docs = db.execute("""SELECT d.id,d.body,d.storage_path FROM documents d JOIN entries e ON e.id=d.id WHERE e.owner=?""", (user["id"],))
-    originals = {}
-    total = 0
-    for row in docs:
-        original = files.original_document_bytes(row, user["id"])
-        total += len(original)
-        if total > 64 * 1024 * 1024:
-            raise HTTPException(413, "Export is too large. Download original documents individually.")
-        originals[row["id"]] = base64.b64encode(original).decode("ascii")
-    data["original_documents_base64"] = originals
+        return Response(patient_export.pdf(data), media_type="application/pdf", headers=headers)
     return JSONResponse(data, headers=headers)
 
 

@@ -480,3 +480,26 @@ def test_natural_language_food_parsing(patient_client):
     assert foods["Roti (whole wheat)"] == 80.0
     assert foods["Cooked dal (lentils)"] == 150.0
     assert foods["Paneer"] == 100.0
+
+
+def test_fitness_uses_whole_steps_and_keeps_profile_weight_in_sync_after_delete(patient_client):
+    from datetime import date, timedelta
+
+    workspace = lambda: patient_client.get("/api/health/workspace").json()
+    today = workspace()["today"]
+    yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+    log = lambda metric, value, day: patient_client.post("/api/health/metrics", json={"metric": metric, "value": value, "day": day})
+    assert log("steps", 1.5, today).status_code == 422
+    assert log("steps", 100, today).status_code == 201
+    assert patient_client.put("/api/health/profile", json={"goals": {"sleep": 25}}).status_code == 422
+    assert patient_client.put("/api/health/profile", json={"birth": "1990-01-01", "sex": "female", "height": 165, "goals": {"steps": 8000, "sleep": 8}}).status_code == 200
+    older = log("weight", 60, yesterday)
+    newer = log("weight", 80, today)
+    assert older.status_code == newer.status_code == 201
+    assert workspace()["profile"]["weight"] == 80
+    assert patient_client.delete("/api/health/record/" + newer.json()["id"]).status_code == 200
+    assert workspace()["profile"]["weight"] == 60
+    assert workspace()["indicators"]["bmi"] == 22.0
+    assert patient_client.delete("/api/health/record/" + older.json()["id"]).status_code == 200
+    assert workspace()["profile"]["weight"] is None
+    assert workspace()["indicators"]["bmi"] is None

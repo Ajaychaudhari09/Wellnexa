@@ -205,6 +205,16 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
     setMessage('');setBusy(true);
     try {setUser(await api('/demo/' + r,'POST'));} catch (e) {setMessage((e as Error).message);} finally {setBusy(false);}
   }
+  if (process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1') return <main className="enrollment">
+    <Brand/><Card title="WellNexa college demo" note="Use synthetic records only. This workspace is separate from WellNexa's real patient service and does not book medical care.">
+      {message && <Alert danger>{message}</Alert>}
+      <div className="action-row top-gap">
+        <button type="button" disabled={busy || !demo} className="button primary" onClick={() => demoLogin('patient')}>Patient demo</button>
+        <button type="button" disabled={busy || !demo} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button>
+      </div>
+      <p className="muted top-gap">To demonstrate an approval, request a visit with <strong>Dr. Arjun Mehta (demo, manual)</strong> as a patient, then open Doctor demo and choose Review requests.</p>
+    </Card>
+  </main>;
   return <main className="auth-page">
     <section className="auth-visual"><Brand/><div className="auth-hero">
       <span className="hero-icon"><HeartPulse size={24}/></span><h1>Your health, in one place.</h1>
@@ -370,11 +380,12 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
         </form> : consentBusy && <p className="muted" role="status">Loading privacy preferences…</p>}
         {consentError && <Alert danger>{consentError} {!consent && <button type="button" className="text-button" onClick={loadConsent}>Try again</button>}</Alert>}
       </Card>
-      <Card title="Export your data" note="Download the health data held in your account. JSON includes the original files.">
+      <Card title="Export health summary" note="Download the same structured tables as JSON or PDF. Original reports and private review notes remain in Health records.">
         <div className="action-row top-gap">
           <button type="button" className="button secondary" disabled={exportBusy} onClick={() => exportData('json')}><Download size={17}/>Export JSON</button>
           <button type="button" className="button secondary" disabled={exportBusy} onClick={() => exportData('pdf')}><Download size={17}/>Export PDF</button>
         </div>
+        <p className="muted">Exports omit account identifiers, raw OCR, journals and chat. The downloaded file contains private health information and is not encrypted. Store it securely.</p>
         {exportError && <Alert danger>{exportError}</Alert>}
       </Card>
       <Card title="Delete your account" note="This permanently removes your account and associated health records."><button className="button danger-btn top-gap" onClick={() => setModal('delete')}>Delete account</button></Card>

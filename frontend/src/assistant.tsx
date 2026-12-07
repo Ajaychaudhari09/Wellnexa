@@ -199,9 +199,10 @@ export function Assistant({ version, change }: any) {
               <label className="check"><input type="checkbox" checked={own} disabled={busy} onChange={event => setOwn(event.target.checked)} />Use saved records</label>
               <button className="button primary" disabled={busy || !question.trim()}><Send size={17} /> Send</button>
             </div>
+            {own && <p className="nexa-meta">For report questions, confirm the scanned values in <a href="#records">Health records</a> first. Try <button type="button" className="text-button" disabled={busy} onClick={() => { setQuestion('Summarize my latest confirmed OCR report.'); input.current?.focus(); }}>Summarize my latest confirmed OCR report</button>.</p>}
           </form>
           <GeminiOptions eligible={eligible} control={gemini} />
-          {mlStatus.data?.model_name && <details className="nexa-method"><summary><Cpu size={13}/> How Nexa answers</summary><p>Nexa uses reviewed sources for general questions. With your permission it can summarize your saved measurements, meals, profile, visits and reminders without sending them to a model. It cannot diagnose or complete unrelated tasks. Its routing tests are not clinical accuracy measurements.</p></details>}
+          {mlStatus.data?.model_name && <details className="nexa-method"><summary><Cpu size={13}/> How Nexa answers</summary><p>Nexa uses reviewed sources for general questions. With your permission it can summarize confirmed lab values and compare earlier results only in matching units. It can also summarize your meals, profile, visits and reminders. It does not send your records to a model, read raw reports, or diagnose medical conditions.</p></details>}
         </div>
       </div>
       {clear && (
