@@ -145,6 +145,7 @@ export function VerifyEmailGate({ accountId, email, requested, mailToken, onVeri
 
 export function Auth({ setUser, demo, source, mode: initial }: any) {
   const [mode, setMode] = useState(initial || 'login');
+  const [classroomMode, setClassroomMode] = useState<'create' | 'login' | null>(null);
   const [role, setRole] = useState('patient');
   const [needsCode, setNeedsCode] = useState(false);
   const [message, setMessage] = useState('');
@@ -215,17 +216,40 @@ export function Auth({ setUser, demo, source, mode: initial }: any) {
     setMessage('');setBusy(true);
     try {setUser(await api('/demo/' + r,'POST'));} catch (e) {setMessage((e as Error).message);} finally {setBusy(false);}
   }
+  async function classroomAuth(values: any) {
+    const alias = String(values.alias || '').trim().toLowerCase();
+    if (!/^[a-z][a-z0-9-]{2,23}$/.test(alias)) throw new Error('Use 3–24 letters, numbers, or hyphens, starting with a letter.');
+    const credentials = {email:alias + '@example.invalid', password:values.password};
+    const user = classroomMode === 'create'
+      ? await api('/auth/register', 'POST', {...credentials, name:alias, role:'patient'})
+      : await api('/auth/login', 'POST', credentials);
+    setUser(user);
+  }
   if (process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1') return <main className="enrollment public-demo">
     <div className="public-demo-inner">
       <Brand/>
       <h1>WellNexa college demo</h1>
-      <p className="muted">Use sample records only. This workspace is separate from the patient service and does not book real appointments.</p>
+      <p className="muted">Patient and doctor accounts use the same workspace. Use sample health records only. Appointments here are classroom simulations.</p>
       {message && <Alert danger>{message}</Alert>}
       <div className="demo-role-list">
         <div><UserRound size={20} aria-hidden="true"/><p>Review reports and request a sample appointment.</p><button type="button" disabled={busy || !demo} className="button primary" onClick={() => demoLogin('patient')}>Patient demo</button></div>
         <div><Stethoscope size={20} aria-hidden="true"/><p>Open appointment requests and approve or decline them.</p><button type="button" disabled={busy || !demo} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button></div>
       </div>
-      <p className="public-demo-note">For an approval demo, request a visit with <strong>Dr. Arjun Mehta (demo, manual)</strong> before opening Doctor demo.</p>
+      <p className="public-demo-note">Request a visit with <strong>Dr. Arjun Mehta (demo, manual)</strong>, then open Doctor demo in a separate browser profile to approve it and return to the patient's reminders.</p>
+      <section className="top-gap" aria-label="Personal classroom patient account">
+        <h2>Use your own demo patient account</h2>
+        <p className="muted">Choose a made-up alias, not your name or email. Other patients cannot see your records. Doctors only see their own appointment requests and records you choose to share. Resetting the classroom server can erase sample accounts.</p>
+        <div className="action-row top-gap">
+          <button type="button" className="button secondary" disabled={busy || !demo} aria-pressed={classroomMode==='create'} onClick={() => setClassroomMode('create')}>Create demo patient</button>
+          <button type="button" className="button secondary" disabled={busy || !demo} aria-pressed={classroomMode==='login'} onClick={() => setClassroomMode('login')}>Sign in as demo patient</button>
+        </div>
+        {classroomMode && <Form key={classroomMode} className="top-gap" onSave={classroomAuth} label={classroomMode==='create'?'Create patient account':'Sign in'}>
+          <Field label="Classroom alias" name="alias" autoComplete="username" autoCapitalize="none" spellCheck={false}
+            minLength={3} maxLength={24} pattern="[A-Za-z][A-Za-z0-9\-]{2,23}" required/>
+          <Field label="Classroom password" name="password" type="password" minLength={10} maxLength={128}
+            autoComplete={classroomMode==='create'?'new-password':'current-password'} required/>
+        </Form>}
+      </section>
     </div>
   </main>;
   return <main className="auth-page public-auth">
@@ -353,12 +377,14 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
       <Row title="Schedule time zone" note={p.timezone || 'Asia/Kolkata'}/>
     </Card></div>}
     {tab === 'security' && <div className="grid columns">
-      <EmailVerification email={user.email} verified={user.email_verified}
-        onVerified={async () => setUser(await api('/auth/me'))}/>
+      {process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1'
+        ? <Card title="Classroom account" note="This workspace does not send verification or reset emails. Use your invented alias and password to sign in again."/>
+        : <><EmailVerification email={user.email} verified={user.email_verified}
+          onVerified={async () => setUser(await api('/auth/me'))}/>
       <Card title="Two-factor authentication">
         <Row Icon={ShieldCheck} title={user.mfa ? 'Authenticator enabled' : 'Add an authenticator'} note="Use a time-based code in addition to your password.">
           {!user.mfa && <button className="button primary small" onClick={() => setModal('mfa')}>Set up authenticator</button>}</Row>
-      </Card>
+      </Card></>}
       <Card title="Other signed-in sessions" note="Sign out other browsers without signing out this one.">
         <State state={sessions}>{(value: {other_active_sessions: number}) => <>
           <Row Icon={LockKeyhole} title={String(value.other_active_sessions)} note="Other active sessions">

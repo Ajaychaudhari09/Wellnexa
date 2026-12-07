@@ -1,10 +1,12 @@
 """Bounded, deterministic summaries from the authenticated patient's saved data."""
 import math
 import re
+from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 from .care import appointments
-from .health import food_totals, get_profile, local_day, schedule, zone
+from .fitness_trends import daily_fitness_rows
+from .health import adherence, current_doses, food_totals, get_profile, local_day, schedule, zone
 from .store import entries, now
 
 
@@ -12,6 +14,29 @@ FOOD = re.compile(r"\b(food|meal|meals|eat|ate|eaten|nutrition|nutrients?|calori
 PROFILE = re.compile(r"\b(profile|height|weight|allerg(?:y|ies)|dietary preference|diet preference|calorie target)\b")
 VISIT = re.compile(r"\b(appointments?|visits?|booking)\b")
 REMINDER = re.compile(r"\breminders?\b")
+FITNESS_METRICS = {
+    "steps": (r"steps?|kadam", "Steps", "steps"),
+    "exercise": (r"exercise|workouts?|movement", "Exercise", "min"),
+    "sleep": (r"sleep|slept|neend", "Sleep", "hr"),
+    "water": (r"water|hydration|paani|pani", "Water", "L"),
+    "weight": (r"weight", "Weight", "kg"),
+    "distance": (r"distance", "Distance", "km"),
+    "active_calories": (r"(?:active|burned) calories|calories burned", "Estimated active calories", "kcal"),
+    "active_minutes": (r"active (?:minutes|time)", "Active time", "min"),
+}
+VITAL_METRICS = {
+    "systolic": (r"blood pressure|bp|systolic", "Systolic", "mmHg"),
+    "diastolic": (r"blood pressure|bp|diastolic", "Diastolic", "mmHg"),
+    "pulse": (r"pulse|heart rate", "Pulse", "bpm"),
+    "glucose": (r"glucose|blood sugar", "Blood glucose", "mg/dL"),
+}
+FITNESS = re.compile(r"\b(?:fitness|activity(?! level)|health connect|pedometer|lifestyle log)\b")
+VITAL = re.compile(r"\b(?:vitals?|blood pressure|bp|pulse|heart rate|(?:glucose|blood sugar) (?:reading|log|measurement))\b")
+WELLNESS = re.compile(r"\b(?:mood|stress|mental wellness|mental health check[- ]?ins?|wellness check[- ]?ins?|journal)\b")
+MEDICINE = re.compile(r"\b(?:medicines?|medications?|meds|dawai|dava|dawa|prescriptions?|adherence|doses?|refills?|did i take)\b")
+DASHBOARD = re.compile(r"\b(?:dashboard|health overview|health summary)\b")
+TIME_CONTEXT = re.compile(r"\b(?:today|yesterday|latest|recent|history|trend|logged|tracking|last|past)\b|\d{4}-\d{2}-\d{2}")
+RELATIVE_WINDOW = re.compile(r"\b(?:last|past|previous)\s+(7|seven|30|thirty)\s+days\b")
 LAB_REPORT = re.compile(r"\b(?:lab(?:oratory)? (?:reports?|results?|tests?|values?)|(?:blood|urine) (?:tests?|reports?|work)|"
                         r"(?:ocr|scanned|uploaded|latest|recent|saved|reviewed|confirmed) (?:lab )?reports?|"
                         r"my reports?|(?:summary of|summari[sz]e) (?:this|the) reports?|reports? (?:summarize|batao|samjhao))\b")
@@ -240,6 +265,183 @@ def _profile_summary(profile, wording):
     return _line("Saved profile: " + "; ".join(values) + ".", "Your saved profile", profile.get("id"))
 
 
+def _date_window(wording, today, default=1):
+    dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", wording)
+    matches = list(RELATIVE_WINDOW.finditer(wording))
+    match = matches[0] if matches else None
+    exact_days = re.findall(r"\b(?:today|yesterday)\b", wording)
+    remainder = RELATIVE_WINDOW.sub("", wording)
+    if len(dates) + len(matches) + len(set(exact_days)) > 1 or VARYING_PERIOD.search(remainder):
+        return None
+    try:
+        end = date.fromisoformat(dates[0]) if dates else today - timedelta(days=1) if re.search(r"\byesterday\b", wording) else today
+    except ValueError:
+        return None
+    if end > today:
+        return None
+    days = 1 if dates or end != today or re.search(r"\btoday\b", wording) else default
+    if match:
+        days = 7 if match[1] in ("7", "seven") else 30
+    elif not dates and not exact_days and re.search(r"\b(?:latest|recent|history|trend)\b", wording):
+        days = 7
+    return end - timedelta(days=days - 1), end
+
+
+def _in_window(rows, start, end):
+    return [r for r in rows if start.isoformat() <= r.get("day", "") <= end.isoformat()]
+
+
+def _period(start, end):
+    return start.isoformat() if end == start else f"{start.isoformat()} through {end.isoformat()}"
+
+
+def _requested(wording, options):
+    return [name for name, (pattern, *_) in options.items() if re.search(r"\b(?:" + pattern + r")\b", wording)]
+
+
+def _fitness_summary(db, owner, wording, today, selected):
+    title = "Your saved Fitness logs"
+    window = _date_window(wording, today)
+    if not window:
+        return _line("For Fitness, ask for today, yesterday, a single date, or the past 7 or 30 days.", title)
+    start, end = window
+    raw = _in_window(entries(db, owner, ("fitness",)), start, end)
+    daily = daily_fitness_rows(raw)
+    selected = selected or (list(FITNESS_METRICS) if "health connect" in wording
+                            else ["steps", "exercise", "sleep", "water", "weight"])
+    parts = []
+    for name in selected:
+        _, label, unit = FITNESS_METRICS[name]
+        matches = [r for r in daily if r.get("metric") == name]
+        if name in {"distance", "active_calories", "active_minutes"}:
+            synced = {}
+            for row in matches:
+                if row.get("source") == "health_connect" and (
+                    row["day"] not in synced or (row.get("synced_at") or row.get("created", 0)) >
+                    (synced[row["day"]].get("synced_at") or synced[row["day"]].get("created", 0))
+                ):
+                    synced[row["day"]] = row
+            matches = list(synced.values())
+        if not matches:
+            parts.append(f"{label}: not logged")
+        elif name == "weight":
+            latest = max(matches, key=lambda row: row["day"])
+            parts.append(f"{label}: {_lab_number(latest['value'])} {unit} (latest on {latest['day']})")
+        elif start != end:
+            average = round(sum(row["value"] for row in matches) / len(matches), 2)
+            parts.append(f"{label}: {_lab_number(average)} {unit} average on {len(matches)} logged day(s)")
+        else:
+            parts.append(f"{label}: {_lab_number(matches[0]['value'])} {unit}")
+    just_one = [r for r in raw if r.get("metric") in selected]
+    return _line(f"Fitness log for {_period(start, end)}: " + "; ".join(parts)
+                 + ". Missing days are not counted as zero.", title,
+                 just_one[0].get("id") if len(just_one) == 1 else None)
+
+
+def _wellness_summary(db, owner, wording, today):
+    title = "Your wellness check-ins"
+    if re.search(r"\bjournal\b", wording) and not re.search(r"\b(?:mood|stress|check[- ]?ins?)\b", wording):
+        return _line("Your journal text stays in Mental wellness → Journal. I only summarize your logged mood and stress check-ins.", title)
+    window = _date_window(wording, today, default=7)
+    if not window:
+        return _line("For wellness check-ins, ask for today, yesterday, a single date, or the past 7 or 30 days.", title)
+    start, end = window
+    per_day = defaultdict(list)
+    for row in _in_window(entries(db, owner, ("mood",)), start, end):
+        per_day[row["day"]].append(row)
+    if not per_day:
+        return _line(f"No mood or stress check-ins were saved for {_period(start, end)}.", title)
+    # Match the Wellness panel: days have equal weight even if someone checked in twice.
+    def score(key):
+        return round(sum(sum(r[key] for r in day) / len(day) for day in per_day.values()) / len(per_day), 2)
+    requested = [key for key in ("mood", "stress") if re.search(r"\b" + key + r"\b", wording)] or ["mood", "stress"]
+    scores = "; ".join(f"average {key}: {_lab_number(score(key))}/5" for key in requested).capitalize()
+    return _line(f"Wellness check-ins for {_period(start, end)}: {len(per_day)} logged day(s). {scores}. "
+                 "Only logged days count. These self-reported scores are not a mental health assessment.", title)
+
+
+def _medicine_summary(db, owner, wording, today, tz):
+    title = "Your saved Medicines records"
+    if re.search(r"\bprescriptions?\b", wording) and not re.search(r"\b(?:schedules?|doses?|adherence|refills?)\b", wording):
+        rx = entries(db, owner, ("prescription",))
+        names = list(dict.fromkeys(m["name"] for r in rx for m in r["medicines"]))
+        if not names:
+            return _line("No prescriptions have been saved. Check Medicines → Prescriptions & pharmacies.", title)
+        return _line("Saved prescriptions list: " + ", ".join(names[:5]) + (", and more." if len(names) > 5 else ".")
+                     + " Open Medicines → Prescriptions & pharmacies to check the original directions.", title)
+    window = _date_window(wording, today, default=7 if "adherence" in wording else 1)
+    if not window:
+        return _line("For Medicines, ask about scheduled doses for today, yesterday, one date, or adherence over the past 7 or 30 days.", title)
+    start, end = window
+    rows = entries(db, owner, ("medicine", "dose"))
+    all_medicines = [r for r in rows if r["kind"] == "medicine"]
+    chosen = {r["id"] for r in all_medicines if re.search(r"(?<!\w)" + re.escape(r["name"].casefold()) + r"(?!\w)", wording)}
+    if chosen:
+        all_medicines = [r for r in all_medicines if r["id"] in chosen]
+        rows = [r for r in rows if r.get("medicine", r["id"]) in chosen]
+    if re.search(r"\b(?:refills?|stock)\b", wording):
+        if start != today or end != today:
+            return _line("Saved inventory is current, not historical. Ask for current medicine stock or check Medicines.", title)
+        active = [r for r in all_medicines if r["start"] <= today.isoformat() <= r["end"] and r.get("status") != "stopped"]
+        if not active:
+            return _line("No active medicine schedules are saved today. Ask your clinician or pharmacist about refill decisions.", title)
+        items = []
+        for row in active[:6]:
+            quantity = row.get("quantity")
+            if quantity is None:
+                items.append(f"{row['name'][:64]}: stock not logged")
+            else:
+                suffix = " (at or below your saved refill threshold)" if quantity <= row["threshold"] else ""
+                items.append(f"{row['name'][:64]}: {_lab_number(quantity)} {row.get('dosage_unit', 'unit')} remaining{suffix}")
+        return _line("Saved medicine inventory: " + "; ".join(items) + ". Check actual stock before ordering a refill.", title)
+    days = (end - start).days + 1
+    if days > 1 or "adherence" in wording:
+        if end == today:
+            summary = adherence(rows, end, days, tz)
+        else:
+            historical = [dose for offset in range(days) for dose in current_doses(rows, end - timedelta(days=offset), tz)]
+            taken = sum(dose["status"] == "taken" for dose in historical)
+            summary = {"scheduled": len(historical), "taken": taken,
+                       "percent": round(100 * taken / len(historical)) if historical else None}
+        if not summary["scheduled"]:
+            return _line(f"No doses counted toward adherence for {_period(start, end)}.", title)
+        return _line(f"Medicine adherence for {_period(start, end)}: {summary['taken']} of {summary['scheduled']} scheduled doses were logged as taken "
+                     f"({summary['percent']}%). This reflects saved statuses, not whether a dose was actually taken.", title)
+    doses = sorted(current_doses(rows, end, tz), key=lambda dose: dose["time"])
+    if re.search(r"\bdid i (?:take|mark as taken)\b", wording):
+        doses = [dose for dose in doses if dose["status"] == "taken"]
+        if not doses:
+            return _line(f"No doses were logged as taken on {end.isoformat()}. A missing log does not mean a dose was missed.", title)
+    if not doses:
+        return _line(f"No active doses were scheduled in Medicines for {end.isoformat()}. This is not advice to skip a medicine.", title)
+    stamp = datetime.now(tz).strftime("%H:%M")
+    lines = [f"{dose['name'][:64]} at {dose['time'][:5]}: " + (dose["status"] or (
+        "upcoming" if end == today and dose["time"][:5] > stamp else "status not logged")) for dose in doses[:8]]
+    return _line(f"Saved dose schedule for {end.isoformat()} ({tz.key}): " + "; ".join(lines)
+                 + (". More doses are listed in Medicines." if len(doses) > 8 else ".")
+                 + " Follow your prescription; a missing status does not mean a dose was missed.", title)
+
+
+def _vital_summary(db, owner, wording, today, selected):
+    title = "Your recorded vital readings"
+    window = _date_window(wording, today, default=7)
+    if not window:
+        return _line("For vitals, ask about today, yesterday, one date, or the past 7 or 30 days.", title)
+    start, end = window
+    rows = _in_window(entries(db, owner, ("vital",)), start, end)
+    values = []
+    for name in selected or VITAL_METRICS:
+        _, label, unit = VITAL_METRICS[name]
+        matches = [r for r in rows if r.get("metric") == name]
+        if not matches:
+            values.append(f"{label}: not logged")
+            continue
+        latest = max(matches, key=lambda r: (r["day"], r.get("created", 0)))
+        values.append(f"{label}: {_lab_number(latest['value'])} {unit} on {latest['day']}")
+    return _line(f"Latest recorded vitals from {_period(start, end)}: " + "; ".join(values)
+                 + ". These are saved measurements, not an interpretation or diagnosis.", title)
+
+
 def summarize(db, owner, wording):
     if THIRD_PARTY.search(wording):
         return [_line("I can only summarize records from your own signed-in WellNexa account.", "WellNexa record scope")]
@@ -247,9 +449,23 @@ def summarize(db, owner, wording):
     is_food = bool(FOOD.search(wording)) and ("calorie target" not in wording or "logged" in wording)
     is_visit = bool(VISIT.search(wording))
     is_reminder = bool(REMINDER.search(wording))
+    fitness = _requested(wording, FITNESS_METRICS)
+    explicit_fitness = bool(FITNESS.search(wording))
+    if "weight" in fitness and (not (explicit_fitness or TIME_CONTEXT.search(wording)) or re.search(r"\bprofile weight\b", wording)):
+        fitness = [metric for metric in fitness if metric != "weight"]
+    is_fitness = explicit_fitness or bool(fitness)
+    is_wellness = bool(WELLNESS.search(wording))
+    is_medicine = bool(MEDICINE.search(wording))
+    is_vital = bool(VITAL.search(wording))
     is_lab = bool(LAB_REPORT.search(wording) or LAB_PANEL.search(wording)
-                  or NARRATIVE_REPORT.search(wording) or (LAB_ANALYTE.search(wording) and not FOOD_CONTEXT.search(wording)))
-    if not any((is_profile, is_food, is_visit, is_reminder, is_lab)):
+                  or NARRATIVE_REPORT.search(wording) or (LAB_ANALYTE.search(wording) and not FOOD_CONTEXT.search(wording) and not is_vital))
+    if "weight" in fitness and not re.search(r"\b(?:profile|height|allerg(?:y|ies)|diet|calorie target)\b", wording):
+        is_profile = False
+    if "active_calories" in fitness and not FOOD_CONTEXT.search(wording):
+        is_food = False
+    dashboard = bool(DASHBOARD.search(wording)) and not any((is_profile, is_food, is_visit, is_reminder, is_lab,
+                                                             is_fitness, is_wellness, is_medicine, is_vital))
+    if not any((is_profile, is_food, is_visit, is_reminder, is_lab, is_fitness, is_wellness, is_medicine, is_vital, dashboard)):
         return []
     profile = get_profile(db, owner)
     today = local_day(profile)
@@ -260,20 +476,30 @@ def summarize(db, owner, wording):
     if lab and not FOOD_CONTEXT.search(wording):
         # "Blood sugar" is an analyte, not a question about meal sugar.
         is_food = False
-    if not lab and not any((is_profile, is_food, is_visit, is_reminder)):
-        return []
     tz = zone(profile)
     result = list(lab)
     if is_profile:
         result.append(_profile_summary(profile, wording))
     if is_food:
         result.append(_food_summary(db, owner, wording, today))
-    if is_visit or is_reminder:
+    if is_fitness:
+        result.append(_fitness_summary(db, owner, wording, today, fitness))
+    if is_wellness:
+        result.append(_wellness_summary(db, owner, wording, today))
+    if is_medicine:
+        result.append(_medicine_summary(db, owner, wording, today, tz))
+    if is_vital:
+        result.append(_vital_summary(db, owner, wording, today, _requested(wording, VITAL_METRICS)))
+    if dashboard:
+        result.extend((_fitness_summary(db, owner, wording, today, ["steps", "water", "sleep"]),
+                       _food_summary(db, owner, wording, today),
+                       _wellness_summary(db, owner, wording, today)))
+    if is_visit or is_reminder or dashboard:
         user = {"role": "patient", "id": owner}
         stamp = now()
         visits = appointments(db, user)
         format_time = lambda value: datetime.fromtimestamp(value, tz).strftime("%Y-%m-%d %H:%M")
-        if is_visit:
+        if is_visit or dashboard:
             visits_upcoming = [v for v in visits if v["when"] >= stamp and v["status"] in {"requested", "approved", "scheduled"}]
             if visits_upcoming:
                 next_visit = visits_upcoming[0]

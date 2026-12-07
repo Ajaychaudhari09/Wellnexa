@@ -267,7 +267,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         <div className="topbar-left"><button className="icon-btn top-menu" aria-label="Open navigation" aria-haspopup="dialog" aria-controls="workspace-drawer" aria-expanded={menu} onClick={() => setMenu(true)}><Menu size={22}/></button><span>{roleName}</span><span className="crumb-divider" aria-hidden="true">/</span><strong>{currentLabel}</strong></div>
         <div className="top-actions">
           {synthetic && !collegeDemo && <Feedback key={user.id} page={activePage} role={role}/>}
-          {synthetic && <span className="demo-tag" aria-label="Demo workspace">Demo<span className="demo-tag-detail"> workspace</span></span>}
+          {(synthetic || collegeDemo) && <span className="demo-tag" aria-label="Demo workspace">Demo<span className="demo-tag-detail"> workspace</span></span>}
           {role==='patient' && <button className="icon-btn top-bell" aria-label={dueCount ? dueCount + ' due reminders' : 'Reminders'} onClick={() => go('reminders')}><Bell size={20} aria-hidden="true"/>{dueCount>0 && <span className="reminder-count" aria-hidden="true">{dueCount > 99 ? '99+' : dueCount}</span>}</button>}
           <div className="account-wrap" ref={accountDisclosure}>
             <button className="account-button" onClick={() => setProfileMenu(!profileMenu)} aria-expanded={profileMenu} aria-controls="workspace-account-actions"><span className="avatar" aria-hidden="true">{initials}</span><span className="account-name"><strong>{user.name}</strong>{' '}<small>{roleName}</small></span><span className="sr-only">Account menu</span><ChevronDown size={16} aria-hidden="true"/></button>
@@ -283,7 +283,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       <main className="main-content" id="main-content" tabIndex={-1}>
         {error && <Alert danger>{error} <button className="text-button" onClick={() => {setError('');change();}}>Try again</button></Alert>}
         {role === 'patient' && (!info && activePage !== 'assistant' ? (!error && <div className="loading" role="status">Loading your health workspace…</div>) :
-          <Suspense fallback={<div className="loading" role="status">Opening Nexa assistant…</div>}><PatientPage key={activePage + (activePage==='care' ? careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
+          <Suspense fallback={<div className="loading" role="status">Opening Nexa assistant…</div>}><PatientPage key={activePage + (activePage==='care' || activePage==='reminders' ? ':' + careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
         {role === 'doctor' && <DoctorPortal page={activePage} {...common} change={refreshDoctor}/>}
         {role === 'admin' && <AdminPortal page={activePage} {...common}/>}
         {collegeDemo && <p className="footer">College demo: synthetic data only. Do not upload real health records. Visits are simulations.</p>}

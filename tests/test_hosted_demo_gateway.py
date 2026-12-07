@@ -8,7 +8,7 @@ CODE = "TestOnlySyntheticAccessCode27"
 ORIGIN = "https://wellnexa-classroom-test.onrender.com"
 
 
-def test_hosted_gate_isolates_private_app_and_blocks_normal_auth():
+def test_hosted_gate_allows_only_classroom_auth_actions_after_unlock():
     seen = []
 
     async def api(scope, receive, send):
@@ -27,6 +27,7 @@ def test_hosted_gate_isolates_private_app_and_blocks_normal_auth():
         assert client.get("/workspace").headers["location"] == "/demo-access"
         assert client.get("/demo-access").headers["referrer-policy"] == "same-origin"
         assert client.get("/api/status").status_code == 401
+        assert client.post("/api/auth/register", headers={"Origin": ORIGIN}).status_code == 401
         assert client.post("/demo-access", headers={"Origin": "https://wrong.example"}, data={"code": CODE}).status_code == 403
         assert client.post("/demo-access", headers={"Origin": ORIGIN}, data={"code": "no"}).status_code == 401
         assert not seen
@@ -37,11 +38,14 @@ def test_hosted_gate_isolates_private_app_and_blocks_normal_auth():
         assert client.post("/api/demo/patient", headers={"Origin": ORIGIN}).status_code == 200
         assert client.post("/api/demo/doctor", headers={"Origin": ORIGIN}).status_code == 200
         assert client.post("/api/demo/patient").status_code == 403
-        for path in ("/api/demo/admin", "/api/auth/register", "/api/auth/forgot", "/api/auth/login", "/api/internal/account-mail"):
+        for path in ("/api/auth/register", "/api/auth/login"):
+            assert client.post(path, headers={"Origin": ORIGIN}).status_code == 200
+            assert client.post(path, headers={"Origin": "https://wrong.example"}).status_code == 403
+        for path in ("/api/demo/admin", "/api/auth/forgot", "/api/auth/reset-password", "/api/auth/verify-email/request", "/api/internal/account-mail"):
             assert client.post(path, headers={"Origin": ORIGIN}).status_code == 404
         assert client.get("/api/admin/users").status_code == 404
         assert client.delete("/api/account", headers={"Origin": ORIGIN}).status_code == 404
-        assert seen == ["/api/status", "/api/demo/patient", "/api/demo/doctor"]
+        assert seen == ["/api/status", "/api/demo/patient", "/api/demo/doctor", "/api/auth/register", "/api/auth/login"]
         client.cookies.set(COOKIE, "1234567890.invalid")
         # Use a fresh client to avoid ambiguous domain cookies.
         forged = TestClient(gateway, base_url=ORIGIN, cookies={COOKIE: "1234567890.invalid"})

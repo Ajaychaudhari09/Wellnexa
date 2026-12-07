@@ -1,4 +1,5 @@
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -84,8 +85,11 @@ def test_model_never_receives_saved_records_or_safety_outcomes(monkeypatch):
                  "day": "2026-10-01", "unit": "steps"}]
 
     monkeypatch.setattr(education, "entries", personal_rows)
+    monkeypatch.setattr(education.nexa_records, "entries", personal_rows)
+    monkeypatch.setattr(education.nexa_records, "get_profile", lambda *_args: {})
+    monkeypatch.setattr(education.nexa_records, "local_day", lambda *_args: date(2026, 10, 1))
     own = education.advice(None, "private-owner", "Mere kadam dikhao", True)
-    assert own["sources"] == [{"title": "Your saved fitness record", "record": "stored-01"}]
+    assert own["sources"] == [{"title": "Your saved Fitness logs", "record": "stored-01"}]
     safe = education.advice(None, "private-owner", "Mujhe saans nahi aa rahi", True)
     assert safe["flag"] == "emergency"
 

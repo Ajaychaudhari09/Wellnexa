@@ -159,3 +159,82 @@ def test_lab_history_does_not_compare_nonmatching_units_or_pick_same_date_arbitr
     labs.append({**newest, "id": "newer", "value": 1.10})
     same = nexa_records._lab_summary(None, "synthetic", "show my creatinine", today)
     assert len(same) == 1 and "cannot tell which reading came last" in same[0][1]
+
+
+def test_nexa_summarizes_saved_fitness_mood_medicines_and_vitals_without_identity_or_journal(monkeypatch):
+    def external(*_args, **_kwargs):
+        raise AssertionError("private module context reached a model")
+
+    monkeypatch.setattr(education.gemini_provider, "compose_evidence", external)
+    monkeypatch.setattr(education.local_model, "select_evidence", external)
+    with TestClient(app, headers={"X-WellNexa-Request": "1"}) as patient, TestClient(app, headers={"X-WellNexa-Request": "1"}) as other:
+        owner, stranger = register(patient), register(other)
+
+        def ask(question, expected=200):
+            reply = patient.post("/api/education/chat", json={
+                "question": question, "use_records": True, "gemini_consent": education.GEMINI_CONSENT,
+            })
+            assert reply.status_code == expected, reply.text
+            if expected != 200:
+                return ""
+            result = reply.json()
+            assert result["record_based"]
+            assert all(secret not in result["answer"] for secret in (
+                owner, stranger, "OTHER_USER_SECRET", "PRIVATE_JOURNAL_SENTINEL", "Synthetic Nexa user",
+            ))
+            return result["answer"]
+
+        assert patient.put("/api/health/profile", json={"height": 169, "weight": 59, "timezone": "UTC"}).status_code == 200
+        d = date.fromisoformat(patient.get("/api/health/workspace").json()["today"])
+        yesterday = (d - timedelta(days=1)).isoformat()
+        today = d.isoformat()
+        ask("What were my steps over the past 7 days?", 403)
+        assert patient.put("/api/health/consent", json={"allow_ai_analysis": True, "allow_doctor_sharing": False}).status_code == 200
+
+        def metric(name, value):
+            response = patient.post("/api/health/metrics", json={"metric":name,"value":value,"day":today})
+            assert response.status_code == 201, response.text
+        for name, value in (("steps",2200),("water",.75),("sleep",6.5),("exercise",22),("systolic",117),("diastolic",76)):
+            metric(name,value)
+        with connect() as db:
+            put(db, owner, "fitness", {"metric":"steps","value":6300,"day":today,"source":"health_connect","synced_at":100})
+            put(db, owner, "fitness", {"metric":"steps","value":3700,"day":yesterday})
+            put(db, stranger, "fitness", {"metric":"steps","value":99999,"day":today})
+            put(db, stranger, "medicine", {"name":"OTHER_USER_SECRET"})
+        for day, mood, stress in ((today,2,1),(today,4,3),(yesterday,5,4)):
+            assert patient.post("/api/health/mood", json={"day":day,"mood":mood,"stress":stress}).status_code == 201
+        assert patient.post("/api/health/journal", json={"day":today,"body":"PRIVATE_JOURNAL_SENTINEL"}).status_code == 201
+        response = patient.post("/api/health/medicines", json={
+            "name":"Synthetic tablet", "dose":"Recorded label only", "frequency":"Daily", "start":yesterday,
+            "end":today,"times":["00:00","00:01"],"quantity":2,"threshold":1,
+        })
+        assert response.status_code == 201, response.text
+        medicine_id = response.json()["id"]
+        assert patient.post(f"/api/health/medicines/{medicine_id}/dose", json={
+            "time":"00:00","day":yesterday,"status":"taken"}).status_code == 200
+        assert patient.post(f"/api/health/medicines/{medicine_id}/dose", json={
+            "time":"00:01","day":yesterday,"status":"skipped"}).status_code == 200
+        fitness = ask("What were my steps over the past 7 days?")
+        assert "5000 steps average on 2 logged day(s)" in fitness and "8500" not in fitness and "99999" not in fitness
+        assert all(expected in ask("Show my fitness today") for expected in ("6300 steps", "0.75 L", "6.5 hr", "22 min", "59 kg"))
+        assert "Steps: not logged" in ask("Show my steps on 2000-01-01")
+        assert "Profile weight: 59.0 kg" in ask("Show my profile weight")
+        wellness = ask("Show my mood and stress over the past 7 days")
+        assert "2 logged day(s)" in wellness and "Average mood: 4/5; average stress: 3/5" in wellness
+        assert "journal text stays" in ask("Show my private journal")
+        medication = ask("Show my medicine doses yesterday")
+        assert "Synthetic tablet at 00:00: taken" in medication and "Synthetic tablet at 00:01: skipped" in medication
+        taken = ask("What medicine did I take yesterday?")
+        assert "Synthetic tablet at 00:00: taken" in taken and "skipped" not in taken
+        unsafe = patient.post("/api/education/chat", json={
+            "question": "What medicine did I take yesterday and should I take more?",
+            "use_records": True,
+        }).json()
+        assert unsafe["provider_mode"] == "safety_refusal" and "Synthetic tablet" not in unsafe["answer"]
+        assert "1 of 2 scheduled doses" in ask("Show my medicine adherence yesterday")
+        assert "1 unit remaining" in ask("Show my medicine refill stock")
+        vitals = ask("Show my latest blood pressure")
+        assert "Systolic: 117 mmHg" in vitals and "Diastolic: 76 mmHg" in vitals
+        assert "not an interpretation or diagnosis" in vitals
+        assert patient.put("/api/health/consent", json={"allow_ai_analysis": False, "allow_doctor_sharing": False}).status_code == 200
+        ask("Show my mood", 403)

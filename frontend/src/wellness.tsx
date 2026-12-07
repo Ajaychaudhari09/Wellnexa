@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useRef, useState } from 'react';
-import { Activity, Apple, BookOpen, Check, Droplets, Footprints, Gauge, Heart, Leaf, Moon, Scale, ScanBarcode, ShoppingBasket, Wind } from 'lucide-react';
+import { Activity, Apple, Bell, BookOpen, Check, Droplets, Footprints, Gauge, Heart, Leaf, Moon, Scale, ScanBarcode, ShoppingBasket, Wind } from 'lucide-react';
 import { Add, Alert, api, Card, Chart, Confirm, count, day, DialogForm, Empty, Emergency, Field, list, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad } from './ui';
 import { labels, metricValue, series } from './patient';
 import { FoodBarcode, FoodLabel, LoggedFoodNutrients } from './food-barcode';
@@ -15,7 +15,7 @@ function nutrientSummary(nutrients: any) {
 
 const foodMeals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 
-export function Nutrition({ info, change, version }: any) {
+export function Nutrition({ info, change, version, go }: any) {
   const [tab, setTab] = useState('log');
   const [modal, setModal] = useState('');
   const [selected, setSelected] = useState<any>(null);
@@ -190,7 +190,8 @@ export function Nutrition({ info, change, version }: any) {
       </div>}
     </Card>
     <Card title="Daily totals" note={day(dayFilter)} action={<Field label="Log date" type="date" max={info.today} value={dayFilter} onChange={(e: any) => e.target.value && setDay(e.target.value)}/>}>
-      <div className="chart-value"><strong>{totals.kcal === null ? 'Unknown' : count(totals.kcal)}</strong><span>kcal {target ? 'of ' + count(target) : 'logged'}</span></div>
+      <button className="button secondary small" type="button" onClick={() => go('reminders','food')}><Bell size={16} aria-hidden="true"/>Set meal reminder</button>
+      <div className="chart-value top-gap"><strong>{totals.kcal === null ? 'Unknown' : count(totals.kcal)}</strong><span>kcal {target ? 'of ' + count(target) : 'logged'}</span></div>
       {target && totals.kcal !== null && <Progress max={target} value={totals.kcal} label="Energy toward calorie target"/>}
       <div className="macros">{[['protein','Protein'],['carbs','Carbohydrates'],['fat','Fat']].map(([key,label]) => <div key={key}><strong>{totals[key] === null ? 'Unknown' : count(totals[key]) + ' g'}</strong><small>{label}</small></div>)}</div>
       <p className="muted">Totals cover foods logged on this date. Values come from the bundled catalog, a confirmed barcode lookup, or a reviewed package label.</p>
@@ -273,7 +274,7 @@ const metrics = [
   ['steps','Steps',Footprints], ['exercise','Exercise',Activity], ['sleep','Sleep',Moon], ['water','Water',Droplets], ['weight','Weight',Scale]
 ] as const;
 
-export function Fitness({ info, change, version }: any) {
+export function Fitness({ info, change, version, go }: any) {
   const [syncRetry, retrySync] = useState(0);
   const syncInfo = useLoad('/health/sync/status', version + syncRetry);
   const mlTrends = useLoad('/health/analytics/trends', version);
@@ -312,6 +313,7 @@ export function Fitness({ info, change, version }: any) {
       <button type="button" className="button secondary small" onClick={() => openLog('exercise')}><Activity size={17}/>Log movement</button>
       <button type="button" className="button secondary small" onClick={() => openLog('water')}><Droplets size={17}/>Log hydration</button>
       <button type="button" className="button secondary small" onClick={() => openLog('sleep')}><Moon size={17}/>Log rest</button>
+      <button type="button" className="button secondary small" onClick={() => go('reminders','exercise')}><Bell size={16} aria-hidden="true"/>Set exercise reminder</button>
     </div>
     {weeklyMetrics.filter(({key}) => key !== 'weight').map(({key,label,Icon,target,loggedDays,metDays}) =>
       <Row key={key} Icon={Icon} title={label}
@@ -381,7 +383,7 @@ const exercises = [
   {name:'Grounding pause', instruction:'Notice five things you can see, four you can feel, three you can hear, two you can smell and one you can taste.', seconds:90},
 ];
 
-export function Wellness({ info, change, version }: any) {
+export function Wellness({ info, change, version, go }: any) {
   const [tab, setTab] = useState('checkin');
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
@@ -428,6 +430,7 @@ export function Wellness({ info, change, version }: any) {
       <div className="action-row" role="group" aria-label="Check-in actions">
         <button type="button" className="button secondary small" onClick={() => setModal('mood')}>{week.checkedToday ? 'Add another check-in' : 'Check in now'}</button>
         <button type="button" className="button secondary small" onClick={() => {setTab('journal');setModal('journal');}}><BookOpen size={17}/>Reflect privately</button>
+        <button type="button" className="button secondary small" onClick={() => go('reminders','wellness')}><Bell size={16} aria-hidden="true"/>Set check-in reminder</button>
         <button type="button" className="button secondary small" onClick={() => startExercise(exercises[1])}><Wind size={17}/>Take a short pause</button>
       </div>
     </Card>

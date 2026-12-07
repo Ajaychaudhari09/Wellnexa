@@ -53,9 +53,18 @@ function nextMinute(now: number) {
   return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
+const reminderPresets: Record<string, {title: string, category: string}> = {
+  food: {title:'Meal reminder', category:'food'},
+  exercise: {title:'Exercise reminder', category:'exercise'},
+  wellness: {title:'Wellness check-in', category:'wellness'},
+};
+
 export function PatientCare({ info, change, run, version, initial, reminderOnly = false }: any) {
-  const [tab, setTab] = useState(initial || 'appointments');
-  const [modal, setModal] = useState('');
+  const initialPreset = reminderOnly && Object.hasOwn(reminderPresets, initial) ? reminderPresets[initial] : null;
+  const [preset, setPreset] = useState(initialPreset);
+  const [tab, setTab] = useState(!reminderOnly && initial || 'appointments');
+  const [modal, setModal] = useState(initialPreset ? 'reminder' : '');
+  const openReminder = () => {setPreset(null);setModal('reminder');};
   const [target, setTarget] = useState<any>(null);
   const [outside, setOutside] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState('');
@@ -85,7 +94,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     <PageHead title={reminderOnly ? 'Reminders' : 'Doctors & visits'} description={reminderOnly ? 'Manage reminders for the things you want to stay on top of.' : 'Book appointments, connect with doctors and manage what you share.'}>
       {section === 'appointments' && <Add onClick={book}>{appointmentAction}</Add>}
       {section === 'sharing' && shareDirectory.length > 0 && <Add onClick={() => setModal('share')}>Share records</Add>}
-      {section === 'reminders' && <Add onClick={() => setModal('reminder')}>New reminder</Add>}
+      {section === 'reminders' && <Add onClick={openReminder}>New reminder</Add>}
     </PageHead>
     {!reminderOnly && <div className="tabs" aria-label="Care sections">{[['appointments','Appointments'], ['sharing','Record sharing']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)} aria-pressed={tab === key}>{label}</button>)}</div>}
     {section === 'appointments' && <div className="grid columns">
@@ -147,7 +156,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         <Pill value={item.due ? 'Due' : item.snoozed ? 'Snoozed' : 'Upcoming'}/>
         {(item.can_snooze ?? (item.due && !item.snoozed)) && <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'snooze'}, 'Snoozed for 15 minutes')}>Snooze 15 min</button>}
         <button className="button small secondary" onClick={() => run('/health/reminders/' + item.id, 'POST', {action:'dismiss'}, 'Reminder dismissed')}>Dismiss</button>
-      </Row>) : <Empty Icon={Bell} action={<button className="button secondary" onClick={() => setModal('reminder')}>Add a reminder</button>}>You’re all caught up.</Empty>}
+      </Row>) : <Empty Icon={Bell} action={<button className="button secondary" onClick={openReminder}>Add a reminder</button>}>You’re all caught up.</Empty>}
     </Card>
       {schedules.length > 0 && <Card title="Repeating schedules" note="Dismissing an occurrence skips only that date. Stop a schedule to remove all its future reminders.">
         {schedules.map((item: any) => <Row key={item.id} Icon={Clock3} title={item.title}
@@ -189,8 +198,8 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         return api('/health/reminders', 'POST', {...values, when: at,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone});
       }}>
-      <Field label="Title" name="title" maxLength={200} required/>
-      <Field label="Category" name="category" options={['checkup','lab','vaccination','wellness','appointment','refill','medicine','food','exercise']}/>
+      <Field label="Title" name="title" defaultValue={preset?.title} maxLength={200} required/>
+      <Field label="Category" name="category" defaultValue={preset?.category} options={['checkup','lab','vaccination','wellness','appointment','refill','medicine','food','exercise']}/>
       <Field label="Repeat" name="repeat" options={[['once','Once'],['daily','Every day'],['weekly','Every week']]}/>
       <Field label="First date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Uses your device time zone. Repeating reminders stay at the same local time in that zone."/>
     </DialogForm>}
@@ -231,7 +240,7 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
   }, [queueStamp]);
   const professional = useLoad(page === 'profile' ? '/doctor/profile' : null, version);
   const visits = useLoad(user.verified && (page === 'overview' || page === 'appointments') ? '/appointments' : null,
-    version + queueRevision, true, true);
+    `${version}:${queueRevision}:${page}`, true, true);
   const shared = useLoad(user.verified && (page === 'patients' || page === 'overview') ? '/doctor/patients' : null, version);
   const prescriptions = useLoad(user.verified && page === 'prescriptions' ? '/doctor/prescriptions' : null, version);
   const [active, setActive] = useState<string | null>(null);

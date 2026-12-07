@@ -14,6 +14,12 @@ const topics = [
   { label: 'Nutrition', question: 'What foods contain protein and fiber?' },
   { label: 'Hydration', question: 'What are practical tips for staying hydrated?' },
 ];
+const recordExamples = [
+  'Show my fitness over the past 7 days',
+  'Show my mood and stress check-ins',
+  'Show my medicine doses today',
+  'Show my latest recorded blood pressure',
+];
 
 const answerLabels = new Map<string, string>([
   ['gemini_grounded', 'Gemini selected from reviewed sources'],
@@ -199,10 +205,16 @@ export function Assistant({ version, change }: any) {
               <label className="check"><input type="checkbox" checked={own} disabled={busy} onChange={event => setOwn(event.target.checked)} />Use saved records</label>
               <button className="button primary" disabled={busy || !question.trim()}><Send size={17} /> Send</button>
             </div>
-            {own && <p className="nexa-meta">For report questions, confirm the scanned values in <a href="#records">Health records</a> first. Try <button type="button" className="text-button" disabled={busy} onClick={() => { setQuestion('Summarize my latest confirmed OCR report.'); input.current?.focus(); }}>Summarize my latest confirmed OCR report</button>.</p>}
+            {own && <>
+              <p className="nexa-meta">For report questions, confirm the scanned values in <a href="#records">Health records</a> first. Try <button type="button" className="text-button" disabled={busy} onClick={() => { setQuestion('Summarize my latest confirmed OCR report.'); input.current?.focus(); }}>Summarize my latest confirmed OCR report</button>.</p>
+              <details className="nexa-method"><summary>More saved-record questions</summary>
+                <ul>{recordExamples.map(example => <li key={example}><button type="button" className="text-button" disabled={busy}
+                  onClick={() => { setQuestion(example); input.current?.focus(); }}>{example}</button></li>)}</ul>
+              </details>
+            </>}
           </form>
           <GeminiOptions eligible={eligible} control={gemini} />
-          {mlStatus.data?.model_name && <details className="nexa-method"><summary><Cpu size={13}/> How Nexa answers</summary><p>Nexa uses reviewed sources for general questions. With your permission it can summarize confirmed lab values and compare earlier results only in matching units. It can also summarize your meals, profile, visits and reminders. It does not send your records to a model, read raw reports, or diagnose medical conditions.</p></details>}
+          {mlStatus.data?.model_name && <details className="nexa-method"><summary><Cpu size={13}/> How Nexa answers</summary><p>Nexa uses reviewed sources for general questions. When you allow it, Nexa can summarize confirmed lab values, vitals, dose logs, nutrition, fitness, mood and stress check-ins, visits, reminders and health profile fields. It does not read journal entries or raw report text, send private records to a model, or diagnose conditions.</p></details>}
         </div>
       </div>
       {clear && (

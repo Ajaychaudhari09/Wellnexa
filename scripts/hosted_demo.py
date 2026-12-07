@@ -22,6 +22,8 @@ CONFIG_FORBIDDEN = ("DATABASE_URL", "POSTGRES_URL", "SUPABASE_DB_URL", "SUPABASE
                     "JWT_SECRET_KEY", "RESEND_API_KEY", "GEMINI_API_KEY", "WELLNEXA_ADMIN_PASSWORD")
 AUTH = {
     ("GET", "/api/auth/me"),
+    ("POST", "/api/auth/register"),
+    ("POST", "/api/auth/login"),
     ("POST", "/api/auth/refresh"),
     ("POST", "/api/auth/logout"),
     ("POST", "/api/demo/patient"),

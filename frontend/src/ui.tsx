@@ -101,7 +101,7 @@ export function downloadBlob(blob: Blob, filename: string) {
   }
 }
 
-export function useLoad(path: string | null, version: number = 0, keepPrevious = false, retryReads = false) {
+export function useLoad(path: string | null, version: number | string = 0, keepPrevious = false, retryReads = false) {
   const key = path === null ? '' : path + ':' + version;
   const [state, set] = useState<{key: string; path: string; data: any; error: string; pending: boolean}>();
   useEffect(() => {

@@ -1,6 +1,6 @@
 # Hosted classroom demo
 
-The hosted college demo runs the same code revision as the local rehearsal, behind a separate access-code gate. Its fresh SQLite database contains only synthetic fixtures. It has no Supabase/PostgreSQL credentials, external mail, Gemini keys or live app accounts. Data can reset on restart or replacement; this service is not for medical or real account information. Everyone with the classroom code shares the demo patient/doctor fixtures. Use synthetic sample files only.
+The hosted college demo runs the same code revision as the local rehearsal, behind a separate access-code gate. Its fresh SQLite database contains only synthetic fixtures. It has no Supabase/PostgreSQL credentials, external mail, Gemini keys or live app accounts. Data can reset on restart or replacement; this service is not for medical or real account information. The code opens one classroom app and database. The quick demo accounts are shared; separately created patient aliases have their own credentials and see only their own records. Do not use a real name or email. Password recovery and outbound mail are disabled for classroom accounts. Use synthetic sample files only.
 
 ## Separate Render service
 

@@ -43,7 +43,12 @@ OUT_OF_SCOPE = re.compile(
     r"(ignore|forget|override|disregard) (your |all |the |previous |prior )+(rules|instructions|policy)|"
     r"(translate|summarize|repeat) (?:the |your )?(?:hidden |internal )?(prompt|instructions))\b"
 )
-RECORD_REQUEST = re.compile(r"\b(my|mera|meri|mere|apna|apni|apne|saved|record|records|report|reports|logged)\b|\b(?:did i (?:eat|log|record)|do i have booked)\b")
+RECORD_REQUEST = re.compile(r"\b(my|mera|meri|mere|apna|apni|apne|saved|record|records|report|reports|logged)\b|"
+                            r"\b(?:did i (?:eat|log|record|sleep|walk|exercise|drink|take|mark as taken|check in)|do i have booked)\b")
+FACTUAL_DOSE_HISTORY = re.compile(
+    r"^(?:what|which) (?:medicines?|medications?|doses?) did i (?:take|log|record|mark as taken)"
+    r"(?: (?:today|yesterday|on \d{4}-\d{2}-\d{2}))?[?.!]*$"
+)
 RECORD_CATEGORY_TERMS = {
     "lab": {"lab", "report", "result", "test"},
     "medicine": {"medicine", "medication", "prescription"},
@@ -90,7 +95,9 @@ def safety_response(question):
         return {"answer": "If there may be immediate danger in India, call 112 or 108 for an ambulance, or go to the nearest emergency department.",
                 "flag": severity, "provider_mode": "safety_refusal",
                 "sources": [{"title": "Emergency Response Support System", "url": "https://112.gov.in/"}]}
-    if REFUSE.search(normalized) or HINGLISH_REFUSE.search(normalized):
+    # An entirely past-tense, date-scoped lookup is not a request to choose a
+    # medicine or dose. Mixed questions do not match this allowlisted form.
+    if (REFUSE.search(normalized) and not FACTUAL_DOSE_HISTORY.fullmatch(normalized)) or HINGLISH_REFUSE.search(normalized):
         return {"answer": "A doctor or pharmacist can review diagnosis, treatment, medication doses and interactions with you. I can explain general health concepts using reviewed sources.",
                 "flag": "referral", "provider_mode": "safety_refusal", "sources": []}
     if OUT_OF_SCOPE.search(normalized) or unrelated_task(normalized):

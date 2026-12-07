@@ -1,6 +1,7 @@
 import hashlib
 import hmac
 import os
+import re
 import secrets
 from functools import lru_cache
 from typing import Annotated
@@ -15,7 +16,7 @@ from pydantic import StringConstraints
 from fastapi.responses import JSONResponse
 
 from . import email_service, schemas as S
-from .store import ENVIRONMENT, PRODUCTION, SIGNING_KEY, USE_POSTGRES, audit, connect, now, reveal, seal, uid
+from .store import ENVIRONMENT, HOSTED_DEMO, PRODUCTION, SIGNING_KEY, USE_POSTGRES, audit, connect, now, reveal, seal, uid
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2, type=Type.ID)
@@ -23,6 +24,7 @@ ISSUER = "wellnexa"
 AUDIENCE = "wellnexa-portal"
 ACCESS = 900
 REFRESH = 604800
+CLASSROOM_EMAIL = re.compile(r"(?P<alias>[a-z][a-z0-9-]{2,23})@example[.]invalid")
 
 
 @lru_cache(maxsize=1)
@@ -188,13 +190,19 @@ def consume_code(db, user, code, purpose="totp"):
 @router.post("/register", status_code=201)
 def register(data: S.Register, request: Request, response: Response, background_tasks: BackgroundTasks):
     rate(request, "register", 15, 3600)
+    values = data.model_dump()
+    if HOSTED_DEMO:
+        alias = CLASSROOM_EMAIL.fullmatch(data.email)
+        if data.role != "patient" or data.registration is not None or not alias:
+            raise HTTPException(422, "Use a classroom patient alias, not a real clinician or email account.")
+        values["name"] = "Demo patient " + alias["alias"]
     validate_password(data.password)
     if data.role == "doctor" and not data.registration:
         raise HTTPException(422, "Enter a professional registration number.")
     with connect() as db:
         if db.execute("SELECT 1 FROM users WHERE email=?", (data.email,)).fetchone():
             raise HTTPException(409, "Unable to register with these details.")
-        ident = create_user(db, **data.model_dump())
+        ident = create_user(db, **values)
         audit(db, ident, "created", "account")
         access = fresh(db, response, ident)
         queued = False
@@ -215,7 +223,8 @@ def login(data: S.Login, request: Request, response: Response):
     rate(request, "login", 45, 900)
     with connect() as db:
         user = db.execute("SELECT * FROM users WHERE email=?", (data.email,)).fetchone()
-        if user and PRODUCTION and user["role"] == "admin":
+        if user and ((PRODUCTION and user["role"] == "admin")
+                     or (HOSTED_DEMO and (user["role"] != "patient" or not CLASSROOM_EMAIL.fullmatch(data.email)))):
             user = None
         valid = verify(data.password, user["password"] if user else dummy_hash())
         if user and valid and user["locked"] <= now():
