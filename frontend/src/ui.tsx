@@ -3,6 +3,8 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, CalendarDays, Check, CircleAlert, HeartPulse, Plus, ScanLine, X } from 'lucide-react';
 
+import { refreshFailure, retryableRead } from './read-recovery.mjs';
+
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
 const AUTH_BASE = process.env.NEXT_PUBLIC_WELLNEXA_SAME_ORIGIN_AUTH === '1' ? '' : API_BASE;
 const recoverableAuth = new Set(['/auth/me','/auth/totp/setup','/auth/totp/confirm','/auth/verify-email/request','/auth/verify-email/confirm']);
@@ -41,7 +43,10 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
         : await rotate();
       refresh = rotateWithLock().finally(() => { refresh = undefined; });
     }
-    if ((await refresh).ok) return apiResponse(path, method, data, false, signal);
+    const rotated = await refresh;
+    if (rotated.ok) return apiResponse(path, method, data, false, signal);
+    const failure = refreshFailure(rotated.status);
+    if (failure) throw failure;
   }
   if (!response.ok) {
     const body = await response.json().catch(() => ({}));
@@ -96,16 +101,27 @@ export function downloadBlob(blob: Blob, filename: string) {
   }
 }
 
-export function useLoad(path: string | null, version: number = 0, keepPrevious = false) {
+export function useLoad(path: string | null, version: number = 0, keepPrevious = false, retryReads = false) {
   const key = path === null ? '' : path + ':' + version;
   const [state, set] = useState<{key: string; path: string; data: any; error: string; pending: boolean}>();
   useEffect(() => {
     let current = true;
     if (!path) return;
-    api(path).then(data => { if (current) set({key, path, data, error: '', pending: false}); })
-      .catch(error => { if (current) set(previous => ({key, path, data: keepPrevious && previous?.path === path ? previous.data : null, error: error.message, pending: false})); });
-    return () => { current = false; };
-  }, [path, key, keepPrevious]);
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const read = (attempt: number) => {
+      api(path).then(data => { if (current) set({key, path, data, error: '', pending: false}); })
+        .catch(error => {
+          if (!current) return;
+          if (retryReads && attempt < 2 && retryableRead(error)) {
+            retryTimer = setTimeout(() => read(attempt + 1), 1500 * 2 ** attempt);
+            return;
+          }
+          set(previous => ({key, path, data: keepPrevious && previous?.path === path ? previous.data : null, error: error.message, pending: false}));
+        });
+    };
+    read(0);
+    return () => { current = false; clearTimeout(retryTimer); };
+  }, [path, key, keepPrevious, retryReads]);
   return state?.key === key ? state : keepPrevious && state?.path === path && state?.data
     ? {...state, error: '', pending: false} : {data: null, error: '', pending: true};
 }

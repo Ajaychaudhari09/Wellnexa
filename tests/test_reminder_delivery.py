@@ -189,3 +189,23 @@ def test_appointment_email_window_is_independent_of_in_app_due_and_deduplicated(
         assert client.patch(f"/api/appointments/{ident}/time", json={"when": at(moved_to + 1200)}).status_code == 200
         assert client.patch(f"/api/appointments/{ident}", json={"status": "cancelled"}).status_code == 200
         assert not reminders.dispatch_one(user, "gmail_vercel", moved_to + 1100)
+
+
+def test_reminder_batch_continues_after_one_account_errors(monkeypatch, caplog):
+    calls = []
+
+    def dispatch(owner, provider, stamp):
+        calls.append((owner, provider))
+        if owner == "private-a":
+            raise RuntimeError("private@example.invalid")
+
+    monkeypatch.setattr(reminders, "dispatch_one", dispatch)
+    stop = threading.Event()
+    reminders.dispatch_batch([{"user_id": "private-a"}, {"user_id": "private-b"}], "mailpit", stop)
+    assert calls == [("private-a", "mailpit"), ("private-b", "mailpit")]
+    assert "could not process one account" in caplog.text
+    assert "private-a" not in caplog.text
+    assert "private@example.invalid" not in caplog.text
+    stop.set()
+    reminders.dispatch_batch([{"user_id": "private-c"}], "mailpit", stop)
+    assert len(calls) == 2

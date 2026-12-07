@@ -64,7 +64,8 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const doctors = useLoad(section !== 'reminders' ? '/doctors' : null, version + directoryVersion, true);
   const grants = useLoad(section === 'sharing' ? '/grants' : null, version, true);
   const access = useLoad(section === 'sharing' ? '/access' : null, version, true);
-  const reminderPreferences = useLoad(section === 'reminders' ? '/health/reminder-preferences' : null, version, true);
+  const [preferencesRetry, retryPreferences] = useState(0);
+  const reminderPreferences = useLoad(section === 'reminders' ? '/health/reminder-preferences' : null, version + preferencesRetry, true, true);
   const tz = info.profile.timezone;
   const close = () => setModal('');
   const hasDoctors = !doctors.error && Boolean(doctors.data?.length);
@@ -111,7 +112,8 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
       </Card>
     </div>}
     {section === 'reminders' && <>
-      <Card title="Where you see reminders" note="In-app reminders are always available. Email is optional and contains no health details.">
+      <Card title="Where you see reminders" note="In-app reminders are automatic. Turn on email once and future eligible reminders are sent automatically. Emails don’t include health details.">
+        {reminderPreferences.error && <button type="button" className="button small secondary" onClick={() => retryPreferences(n => n + 1)}>Reload email settings</button>}
         <State state={reminderPreferences}>{(p: any) => <>
           <Row Icon={Bell} title={p.email_enabled ? 'Email reminders on' : 'Email reminders off'}
             note={!p.email_verified ? 'Verify your email in Settings → Security first.' :

@@ -155,6 +155,17 @@ def dispatch_one(owner, expected_provider, clock):
     return True
 
 
+def dispatch_batch(users, mode, stop):
+    for item in users:
+        if stop.is_set():
+            break
+        try:
+            dispatch_one(item["user_id"], mode, now())
+        except Exception:
+            # Never include account IDs, addresses, or reminder details in worker logs.
+            log.warning("WellNexa could not process one account’s reminders.")
+
+
 def work(stop):
     cursor = ""
     last_cleanup = 0
@@ -175,10 +186,7 @@ def work(stop):
                                                WHERE p.user_id>? AND u.role='patient' AND u.email_verified=1
                                                ORDER BY p.user_id LIMIT 20""", (cursor,)))
                 cursor = users[-1]["user_id"] if len(users) == 20 else ""
-                for item in users:
-                    if stop.is_set():
-                        break
-                    dispatch_one(item["user_id"], mode, now())
+                dispatch_batch(users, mode, stop)
         except Exception:
             log.warning("WellNexa reminder worker could not complete a cycle.")
         stop.wait(20)

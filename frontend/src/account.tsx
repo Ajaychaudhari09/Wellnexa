@@ -1,5 +1,5 @@
 'use client';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ClipboardList, Download, HeartPulse, LockKeyhole, MailCheck, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Alert, api, Brand, Card, DialogForm, downloadAccountExport, Field, Form, list, Modal, number, PageHead, Row, State, title, useLoad } from './ui';
 
@@ -83,12 +83,30 @@ export function EmailVerification({ email, verified, onVerified }: {
   </Card>;
 }
 
-export function VerifyEmailGate({ email, requested, mailToken, onVerified, onSignOut }: {
-  email: string; requested: boolean; mailToken: string; onVerified: (account: any) => void;
+export function VerifyEmailGate({ accountId, email, requested, mailToken, onVerified, onSignOut }: {
+  accountId: string; email: string; requested: boolean; mailToken: string; onVerified: (account: any) => void;
   onSignOut: () => Promise<void>;
 }) {
   const [status, setStatus] = useState({ text: '', error: false });
   const [pending, setPending] = useState(false);
+  const checking = useRef(false);
+  const lastChecked = useRef(0);
+  const onVerifiedRef = useRef(onVerified);
+  onVerifiedRef.current = onVerified;
+  useEffect(() => {
+    let active = true;
+    function checkOnReturn() {
+      if (document.hidden || checking.current || Date.now() - lastChecked.current < 5000) return;
+      checking.current = true;
+      lastChecked.current = Date.now();
+      api('/auth/me').then(account => {
+        if (active && account.id === accountId && account.email_verified) onVerifiedRef.current(account);
+      }).catch(() => { /* Keep the gate open when the service cannot be reached. */ })
+        .finally(() => { checking.current = false; });
+    }
+    document.addEventListener('visibilitychange', checkOnReturn);
+    return () => { active = false; document.removeEventListener('visibilitychange', checkOnReturn); };
+  }, [accountId]);
   async function resend() {
     setPending(true);
     setStatus({ text: '', error: false });
@@ -107,7 +125,7 @@ export function VerifyEmailGate({ email, requested, mailToken, onVerified, onSig
     <Brand/>
     <Card title="Verify your email" note="Verify your address to use WellNexa’s health features.">
       <Row Icon={MailCheck} title={email} note={requested ? 'We requested a verification email for this address.' : 'Use the link or token in your WellNexa email.'}/>
-      <p className="muted">Look for “Verify your WellNexa email” in your inbox or Spam. The token expires after 30 minutes.</p>
+      <p className="muted">Look for “Verify your WellNexa email” in your inbox or Spam. The token expires after 30 minutes. If you verified in another tab, return here and WellNexa will check for you.</p>
       {status.text && <Alert danger={status.error}>{status.text}</Alert>}
       <Form key={mailToken} label="Verify email" onSave={async (v: any) => {
         await api('/auth/verify-email/confirm', 'POST', { token: v.token.trim() });

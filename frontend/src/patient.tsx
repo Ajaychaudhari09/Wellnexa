@@ -184,11 +184,27 @@ const PHARMACIES = [
   {name: 'PharmEasy', url: 'https://pharmeasy.in/'},
 ];
 
+// Refresh the list while extraction is running, even if the review dialog was closed.
+function useDocumentList(enabled: boolean, version: number) {
+  const [revision, setRevision] = useState(0);
+  const state = useLoad(enabled ? '/health/documents' : null, version + revision, true, true);
+  useEffect(() => { setRevision(0); }, [enabled, version]);
+  useEffect(() => {
+    if (!enabled || state.error || revision >= 6 ||
+        !state.data?.some((item: any) => ['queued', 'running'].includes(item.status))) return;
+    const id = setTimeout(() => { if (!document.hidden) setRevision(n => n + 1); }, 10000);
+    const wake = () => { if (!document.hidden) { clearTimeout(id); setRevision(n => n + 1); } };
+    document.addEventListener('visibilitychange', wake);
+    return () => { clearTimeout(id); document.removeEventListener('visibilitychange', wake); };
+  }, [enabled, revision, state.data, state.error]);
+  return { ...state, reload: () => setRevision(n => n >= 6 ? 0 : n + 1) };
+}
+
 export function Medicines({ info, change, run, version, withDocumentAccess }: any) {
   const [tab, setTab] = useState('today');
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
-  const docs = useLoad(tab === 'prescriptions' ? '/health/documents' : null, version, true);
+  const docs = useDocumentList(tab === 'prescriptions', version);
   const medicines = info.rows.filter((r: any) => r.kind === 'medicine');
   const prescriptions = info.rows.filter((r: any) => r.kind === 'prescription');
   const close = () => setModal('');
@@ -239,7 +255,7 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
           {!item.clinician && <button className="button small secondary" onClick={() => {setTarget(item);setModal('remove');}}>Delete</button>}
         </Row>) : <Empty Icon={ClipboardList}>You have no saved prescriptions.</Empty>}
       </Card>
-      <Card title="Uploaded prescriptions"><State state={docs}>{(items: any[]) => <DocumentsList items={items.filter(item => item.type === 'prescription')} onOpen={(item: any) => { setTarget(item); setModal('document'); }} onDelete={(item: any) => {setTarget(item);setModal('remove');}}/>}</State></Card>
+      <Card action={<LinkButton onClick={docs.reload}>Refresh scans</LinkButton>} title="Uploaded prescriptions"><State state={docs}>{(items: any[]) => <DocumentsList items={items.filter(item => item.type === 'prescription')} onOpen={(item: any) => { setTarget(item); setModal('document'); }} onDelete={(item: any) => {setTarget(item);setModal('remove');}}/>}</State></Card>
       <Card title="External pharmacies" note="Search on the pharmacy’s site. WellNexa does not send medicine details, upload prescriptions, or manage orders.">
         <div className="action-row top-gap">
           {PHARMACIES.map(ph => <a key={ph.name} className="button secondary small" href={ph.url} target="_blank" rel="noopener noreferrer">{ph.name}</a>)}
@@ -380,7 +396,7 @@ function DocumentReview({ doc, today, close, change }: any) {
   const [noteSaved, setNoteSaved] = useState(false);
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const manualDraft = useRef<{ payload: string; key: string } | null>(null);
-  const state = useLoad('/health/documents/' + doc.id, revision, true);
+  const state = useLoad('/health/documents/' + doc.id, revision, true, true);
   const media = state.data?.media;
   useEffect(() => {
     setOriginalUrl(''); setPreviewError('');
@@ -518,7 +534,7 @@ function dateInProfileZone(instant: Date, timezone: string) {
 
 export function Records({ info, change, version, withDocumentAccess }: any) {
   const [tab, setTab] = useState('labs');
-  const docs = useLoad(tab === 'labs' || tab === 'timeline' ? '/health/documents' : null, version, true);
+  const docs = useDocumentList(tab === 'labs' || tab === 'timeline', version);
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
   const [filter, setFilter] = useState('all');
@@ -542,7 +558,7 @@ export function Records({ info, change, version, withDocumentAccess }: any) {
         <Pill value={item.range_status}/><button className="button secondary small" onClick={() => {setTarget(item);setModal('explain');}}>Details</button>
         <button className="button secondary small" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button>
       </Row>) : <Empty Icon={Activity} action={<button className="button secondary" onClick={() => setModal('lab')}>Add result</button>}>Confirmed lab results will appear here.</Empty>}</Card>
-      <Card title="Uploaded medical reports" note="Review extracted fields before saving them.">
+      <Card title="Uploaded medical reports" note="Review extracted fields before saving them." action={<LinkButton onClick={docs.reload}>Refresh scans</LinkButton>}>
         <State state={docs}>{(items: any[]) => <DocumentsList items={items.filter(item => item.type === 'report')} onOpen={(item: any) => {setTarget(item);setModal('review');}} onDelete={(item: any) => {setTarget(item);setModal('delete');}}/>}</State>
       </Card>
     </div>}

@@ -90,7 +90,11 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       }
       if (location.hash.startsWith('#reset=')) setUser(null);
       else api('/auth/me').then(account => { if (active) setUser(account); })
-        .catch(() => { if (active) setUser(null); });
+        .catch(err => {
+          if (!active) return;
+          if (err.status === 401) setUser(null);
+          else setServiceUnavailable(true);
+        });
     }
     openWorkspace();
     return () => { active = false; window.removeEventListener('hashchange', captureMailToken); };
@@ -179,7 +183,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   </Card></main>;
   if (user === undefined) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
   if (!user) return <Auth setUser={login} demo={demo} source={source} mode={initialAuthMode}/>;
-  if (emailBlocked) return <><VerifyEmailGate key={user.id} email={user.email} requested={user.verification_email_requested === true}
+  if (emailBlocked) return <><VerifyEmailGate key={user.id} accountId={user.id} email={user.email} requested={user.verification_email_requested === true}
     mailToken={mailToken} onVerified={account => { setMailToken(''); setUser(account); }} onSignOut={logout}/><Toast value={notice} clear={clearNotice}/></>;
   const verificationDialog = verifyEmail && !user.email_verified && <EmailVerificationDialog
     email={user.email} newlyRegistered={verifyEmail === 'signup'} close={skipVerification} onVerified={verifyComplete}/>;
