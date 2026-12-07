@@ -65,7 +65,7 @@ class DemoGateway:
                 and hmac.compare_digest(hmac.new(self.key, exp.encode(), "sha256").hexdigest(), signature))
 
     async def _admit(self, req):
-        form_headers = {**_headers(), "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'"}
+        form_headers = {**_headers(), "Referrer-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'"}
         if req.method in ("GET", "HEAD"):
             return HTMLResponse(PAGE, headers=form_headers)
         if req.method != "POST":

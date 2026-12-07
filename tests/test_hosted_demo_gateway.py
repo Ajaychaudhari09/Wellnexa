@@ -25,6 +25,7 @@ def test_hosted_gate_isolates_private_app_and_blocks_normal_auth():
 
     with TestClient(gateway, base_url=ORIGIN, follow_redirects=False) as client:
         assert client.get("/workspace").headers["location"] == "/demo-access"
+        assert client.get("/demo-access").headers["referrer-policy"] == "same-origin"
         assert client.get("/api/status").status_code == 401
         assert client.post("/demo-access", headers={"Origin": "https://wrong.example"}, data={"code": CODE}).status_code == 403
         assert client.post("/demo-access", headers={"Origin": ORIGIN}, data={"code": "no"}).status_code == 401
