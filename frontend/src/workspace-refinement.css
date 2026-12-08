@@ -1,17 +1,17 @@
 /* Authenticated workspace. Keep these tokens local to the patient and clinician shell. */
 .layout[data-workspace-role] {
-  --surface: #f6f7f3;
+  --surface: #f3f8fd;
   --white: #fff;
-  --ink: #172b29;
-  --muted: #4e605c;
-  --soft: #52645f;
-  --line: #d7e0db;
-  --purple: #14584e;
-  --purple-dark: #103f38;
-  --tint: #e8f2ed;
-  --shadow: 0 8px 20px #102e2415;
-  --workspace-border-control: #849d94;
-  --workspace-focus: #0a618b;
+  --ink: #102e49;
+  --muted: #46647b;
+  --soft: #506a80;
+  --line: #dbe9f4;
+  --purple: #155caa;
+  --purple-dark: #114780;
+  --tint: #e8f4ff;
+  --shadow: 0 8px 20px #102e4915;
+  --workspace-border-control: #7894af;
+  --workspace-focus: #155caa;
   --workspace-radius: 9px;
   background: var(--surface);
   color: var(--ink);
@@ -398,7 +398,7 @@
   }
   .layout .workspace-menu .nav-item { min-height:46px; }
   .layout .workspace-menu .nav-item:focus-visible { outline-offset:-3px; }
-  .layout .workspace-menu::backdrop { background:#132b2685; }
+  .layout .workspace-menu::backdrop { background:#102e4985; }
   .layout .nexa-dialog {
     max-width: calc(100vw - max(8px, env(safe-area-inset-left, 0px)) - max(8px, env(safe-area-inset-right, 0px)));
     max-height: calc(100dvh - 16px - env(safe-area-inset-top, 0px) - var(--mobile-safe-bottom));
