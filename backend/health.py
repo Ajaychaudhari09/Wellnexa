@@ -411,7 +411,11 @@ def medicine_history(ident: str, limit: int = 50, offset: int = 0, db=Depends(tr
 @router.patch("/health/medicines/{ident}/stock")
 def update_stock(ident: str, data: S.Stock, db=Depends(transaction, scope="function"), user=Depends(patient)):
     current = owned(db, user["id"], ident, "medicine")
-    current.update(quantity=data.quantity, stock_cycle=uid())
+    quantity_per_dose = data.dosage_quantity if data.dosage_quantity is not None else current.get("dosage_quantity", 1.0)
+    unit = data.dosage_unit if data.dosage_unit is not None else current.get("dosage_unit", "unit")
+    if quantity_per_dose is None or unit is None:
+        raise HTTPException(422, "Enter the stock units used per dose before tracking quantity.")
+    current.update(quantity=data.quantity, stock_cycle=uid(), dosage_quantity=quantity_per_dose, dosage_unit=unit)
     return save(db, user, "medicine", payload(current), ident)
 
 
@@ -487,6 +491,9 @@ def log_barcode(data: S.FoodBarcodeEntry, db=Depends(transaction, scope="functio
     if data.day > local_day(get_profile(db, user["id"])):
         raise HTTPException(422, "Choose today or an earlier date.")
     entry = food_barcode.verify_preview(data.preview_token, user["id"])
+    basis = entry.get("basis")
+    if basis not in ("g", "ml") or data.unit != basis:
+        raise HTTPException(422, "Use the package’s catalog unit or scan its nutrition label.")
     amount = data.amount
     if data.portion_unit:
         measure = entry.get("portions") or {}
@@ -498,7 +505,7 @@ def log_barcode(data: S.FoodBarcodeEntry, db=Depends(transaction, scope="functio
         raise HTTPException(422, "Choose a portion between 0.1 and 5000 g or mL.")
     payload = {
         "food": entry["food"], "barcode": entry["barcode"], "source": food_barcode.SOURCE,
-        "amount": amount, "unit": data.unit, "meal": data.meal, "day": data.day.isoformat(),
+        "amount": amount, "unit": basis, "reference_basis": basis, "meal": data.meal, "day": data.day.isoformat(),
         "nutrients": food_barcode.portion_nutrients(entry["nutrients"], amount),
     }
     if data.portion_unit:
@@ -546,7 +553,7 @@ def log_food_label(data: food_label.LabelEntry, db=Depends(transaction, scope="f
         raise HTTPException(422, "Use the printed unit and enter a portion between 0.1 and 5000.")
     reference = dict.fromkeys(food_barcode.NUTRIENTS)
     reference.update(data.nutrients.model_dump())
-    payload = {"food": data.food, "source": food_label.SOURCE, "amount": data.amount, "unit": data.unit,
+    payload = {"food": data.food, "source": food_label.SOURCE, "amount": data.amount, "unit": data.unit, "reference_basis": data.unit,
                "meal": data.meal, "day": data.day.isoformat(),
                "nutrients": food_barcode.portion_nutrients(reference, data.amount)}
     ident = digest("food-label-entry:" + data.preview_token)[:32]

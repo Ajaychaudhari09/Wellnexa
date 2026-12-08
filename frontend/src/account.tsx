@@ -203,9 +203,10 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial 
       return;
     }
     if (view === 'register') {
-      const {council, registration, ...account} = v;
+      const {council, registration, nexa_consent, ...account} = v;
       const user = await api('/auth/register', 'POST', {
         ...account, email, role, registration: role === 'doctor' ? council.trim() + ' · ' + registration.trim() : null,
+        ...(role === 'patient' && nexa_consent === 'public-wellness-v1' ? { nexa_consent } : {}),
       });
       clearRegisterEntry();
       setUser(user, true);
@@ -291,6 +292,10 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial 
           <Field label="Issuing State Medical Council" name="council" required maxLength={120}/>
           <Field label="Professional registration number" name="registration" required maxLength={75}/>
         </>}
+        {view === 'register' && role === 'patient' && <div>
+          <label className="check"><input type="checkbox" name="nexa_consent" value="public-wellness-v1"/> I’m 18+ and agree to optional Gemini for reviewed wellness sources, if invited.</label>
+          <small className="muted">You can leave this unchecked and use regular Nexa. <a href="/terms/nexa" target="_blank" rel="noreferrer">Nexa terms and privacy</a></small>
+        </div>}
         {needsCode && view==='login' && <Field label="Authenticator code" name="code" autoComplete="one-time-code"
           pattern="[0-9]{6}" inputMode="numeric" maxLength={12} onInput={trimInput} required/>}
         {view === 'login' && <button type="button" className="text-button" onClick={() => go('forgot')}>Forgot password?</button>}

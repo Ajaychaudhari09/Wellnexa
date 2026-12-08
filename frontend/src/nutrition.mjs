@@ -31,9 +31,39 @@ export function measuredAmount(amount, factor) {
 }
 
 // Prefill only an explicit serving printed by the catalog, not a guessed amount eaten.
-export function suggestedBarcodePortion(portions) {
-  const basis = portions?.basis;
-  if (!['g', 'ml'].includes(basis) || measuredAmount(1, portions?.units?.serving) === null)
-    return { unit: '', portionUnit: '', amount: '' };
+export function suggestedBarcodePortion(portions, basis = portions?.basis) {
+  if (!['g', 'ml'].includes(basis)) return { unit: '', portionUnit: '', amount: '' };
+  if (basis !== portions?.basis || measuredAmount(1, portions?.units?.serving) === null)
+    return { unit: basis, portionUnit: '', amount: '' };
   return { unit: basis, portionUnit: 'serving', amount: '1' };
+}
+
+const foodAliases = {
+  'Cooked dal (lentils)': 'dal daal dhal', 'Cooked lentils': 'dal daal dhal',
+  'Cooked chickpeas': 'chana garbanzo', 'Roti (whole wheat)': 'chapati chapatti phulka rotli',
+  'Plain yogurt': 'curd dahi yoghurt',
+  'Cucumber with peel (raw)': 'kheera', 'Cauliflower (raw)': 'gobi',
+  'Red bell pepper (raw)': 'capsicum shimla mirch', 'Baked russet potato with skin': 'aloo',
+};
+
+export function foodCatalogMatches(items, query, limit = 8) {
+  const term = String(query).trim().toLowerCase();
+  return items.map(item => {
+    const name = item.name.toLowerCase();
+    const haystack = name + ' ' + (foodAliases[item.name] || '');
+    return {item, rank: !term ? 0 : name === term ? 0 : name.startsWith(term) ? 1
+      : term.split(/\s+/).every(word => haystack.includes(word)) ? 2 : 3};
+  }).filter(result => result.rank < 3).sort((a,b) =>
+    a.rank - b.rank || a.item.name.localeCompare(b.item.name)).slice(0, limit).map(result => result.item);
+}
+
+const recognizedFoods = {
+  banana: 'Banana', 'granny smith': 'Apple', orange: 'Orange (raw)', broccoli: 'Broccoli (raw)',
+  strawberry: 'Strawberries (raw)', cucumber: 'Cucumber with peel (raw)',
+  pineapple: 'Pineapple (raw)', lemon: 'Lemon without peel (raw)', cauliflower: 'Cauliflower (raw)',
+};
+
+export function photoFoodSuggestion(result) {
+  if (!result || !Number.isFinite(result.probability) || result.probability < 0.45) return '';
+  return String(result.className).toLowerCase().split(',').map(label => recognizedFoods[label.trim()]).find(Boolean) || '';
 }

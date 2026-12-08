@@ -95,3 +95,27 @@ def test_decimal_meal_totals_are_order_independent_and_shared_by_log_overview_an
     answer = patient.post("/api/education/chat",json={"question":"How many calories did I log today?","use_records": True})
     assert answer.status_code == 200
     assert "30.1 kcal" in answer.text
+
+
+def test_label_confirmed_liquid_keeps_basis_and_normalizes_printed_sodium(patient, monkeypatch):
+    from backend import files
+
+    label = LABEL.replace("100 g", "100 mL") + "\nSodium 120 mg\nDietary fibre 2 g\nTotal sugars 0 g"
+    preview = food_label.parse_label(label)
+    assert preview["basis"] == "ml" and preview["nutrients"]["sodium"] == 0.12
+    assert preview["nutrients"]["fiber"] == 2 and preview["nutrients"]["sugars"] == 0
+    assert "sodium" not in food_label.parse_label(label + "\nSodium 0.12 g")["nutrients"]
+
+    monkeypatch.setattr(files, "worker", lambda *args: {"pages": [{"text": label, "confidence": 90}]})
+    result = patient.post("/api/health/foods/label", files={"file": ("label.png", b"\x89PNG\r\n\x1a\n", "image/png")})
+    assert result.status_code == 200, result.text
+    draft = result.json()
+    today = patient.get("/api/health/workspace").json()["today"]
+    payload = {"food": "Synthetic liquid label", "preview_token": draft["preview_token"], "unit": "ml", "amount": 250,
+               "meal": "Snack", "day": today, "nutrients": draft["nutrients"]}
+    saved = patient.post("/api/health/foods/label/log", json=payload)
+    assert saved.status_code == 201, saved.text
+    row = next(r for r in patient.get("/api/health/workspace").json()["rows"] if r["id"] == saved.json()["id"])
+    assert row["amount"] == 250 and row["unit"] == row["reference_basis"] == "ml" and "grams" not in row
+    assert row["nutrients"]["sodium"] == 0.3 and row["nutrients"]["fiber"] == 5 and row["nutrients"]["sugars"] == 0
+    assert row["nutrients"]["salt"] is None

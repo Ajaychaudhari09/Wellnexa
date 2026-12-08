@@ -16,7 +16,7 @@ from pydantic import StringConstraints
 from fastapi.responses import JSONResponse
 
 from . import email_service, schemas as S
-from .store import ENVIRONMENT, HOSTED_DEMO, PRODUCTION, SIGNING_KEY, USE_POSTGRES, account_active, audit, connect, local_admin_request, now, reveal, seal, uid
+from .store import ENVIRONMENT, HOSTED_DEMO, PRODUCTION, SIGNING_KEY, USE_POSTGRES, account_active, audit, connect, local_admin_request, now, reveal, seal, set_nexa_provider_choice, uid
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 ph = PasswordHasher(time_cost=3, memory_cost=65536, parallelism=2, type=Type.ID)
@@ -195,7 +195,7 @@ def consume_code(db, user, code, purpose="totp"):
 @router.post("/register", status_code=201)
 def register(data: S.Register, request: Request, response: Response, background_tasks: BackgroundTasks):
     rate(request, "register", 15, 3600)
-    values = data.model_dump()
+    values = data.model_dump(exclude={"nexa_consent"})
     if HOSTED_DEMO:
         alias = CLASSROOM_EMAIL.fullmatch(data.email)
         if data.role != "patient" or data.registration is not None or not alias:
@@ -208,6 +208,8 @@ def register(data: S.Register, request: Request, response: Response, background_
         if db.execute("SELECT 1 FROM users WHERE email=?", (data.email,)).fetchone():
             raise HTTPException(409, "Unable to register with these details.")
         ident = create_user(db, **values)
+        if data.nexa_consent and data.role == "patient" and not HOSTED_DEMO:
+            set_nexa_provider_choice(db, ident, data.nexa_consent)
         audit(db, ident, "created", "account")
         access = fresh(db, response, ident)
         queued = False

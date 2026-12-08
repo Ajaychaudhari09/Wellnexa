@@ -1,7 +1,8 @@
 import re
 import time
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from . import evidence, gemini_provider, local_model, ml, nexa_records, schemas as S
@@ -9,7 +10,7 @@ from .assistant_scope import unrelated_task
 from .auth import attempt, authenticate, transaction
 from .care import patient
 from .health import get_profile, lab_status, owned, save
-from .store import audit, connect, entries, operator_policy
+from .store import audit, connect, entries, nexa_provider_choice, operator_policy, set_nexa_provider_choice
 from .wellness_notes import EXTRA_BY_TOPIC, PRACTICAL_NOTES
 
 router = APIRouter(prefix="/api/education", tags=["Education"])
@@ -78,13 +79,27 @@ def emergency(text):
 
 
 @router.get("/ml-status")
-def ml_status(user=Depends(patient)):
+def ml_status(user=Depends(patient), db=Depends(transaction, scope="function")):
     eligible = gemini_provider.allowed_for(user)
     return {**ml.INTENT_CLASSIFIER.metrics, "gemini_public_wellness_configured": eligible,
-            "gemini_consent_version": GEMINI_CONSENT if eligible else None, "chat_threads": True,
+            "gemini_consent_version": GEMINI_CONSENT if eligible else None,
+            "gemini_choice": nexa_provider_choice(db, user["id"]) if eligible else None,
+            "chat_threads": True,
             "retrieval_version": MODEL,
             "retrieval_method": "Topic and alias normalization; ranked TF-IDF over reviewed summaries",
             "answer_method": "Cited reviewed excerpts; optional Gemini editorial planning or loopback selection"}
+
+
+class GeminiChoice(S.Input):
+    choice: Literal["public-wellness-v1", "regular"]
+
+
+@router.put("/gemini-choice")
+def save_gemini_choice(data: GeminiChoice, user=Depends(patient), db=Depends(transaction, scope="function")):
+    if data.choice == GEMINI_CONSENT and not gemini_provider.allowed_for(user):
+        raise HTTPException(403, "Optional Gemini is only available to invited adults with a verified email.")
+    set_nexa_provider_choice(db, user["id"], data.choice)
+    return {"choice": data.choice}
 
 
 def safety_response(question):
@@ -242,7 +257,8 @@ def chat(data: S.Question, request: Request):
             if not pref or not pref.get("allow_ai_analysis", False):
                 return JSONResponse({"detail": "Enable AI analysis over saved records in your privacy settings."}, 403)
         pilot = (not data.use_records and data.gemini_consent == GEMINI_CONSENT
-                 and gemini_provider.allowed_for(user))
+                 and gemini_provider.allowed_for(user)
+                 and nexa_provider_choice(db, user["id"]) == GEMINI_CONSENT)
         result = restricted or advice(db, user["id"], data.question, data.use_records, deferred if pilot else None)
         permitted = (bool(deferred) and pilot
                      and attempt(db, f"gemini:user:{user['id']}", 5, 3600)

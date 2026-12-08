@@ -17,6 +17,10 @@
     "test:e2e:capstone": "node tests/e2e/capstone-real-workflows.cjs"
   },
   "dependencies": {
+    "@tensorflow-models/mobilenet": "2.1.1",
+    "@tensorflow/tfjs-backend-cpu": "4.22.0",
+    "@tensorflow/tfjs-converter": "4.22.0",
+    "@tensorflow/tfjs-core": "4.22.0",
     "@zxing/browser": "0.2.1",
     "@zxing/library": "0.23.0",
     "lucide-react": "0.577.0",

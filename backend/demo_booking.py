@@ -1,4 +1,4 @@
-"""Synthetic booking fixtures, enabled only with an isolated demo database."""
+"""Isolated demo accounts and virtual, patient-only booking simulations."""
 
 import os
 
@@ -56,3 +56,11 @@ def fixture_allowed(email):
     return (email not in AUTO_DOCTORS and email not in EXTRA_MANUAL or isolated_demo()) and not (
         store.PRODUCTION and email == MANUAL_DOCTOR
     )
+
+# These are display profiles only. They have no accounts, inboxes or access grants.
+PUBLIC_PROFILES = {f"sim-{slug}": (name, specialty) for slug, (_, name, specialty) in MANUAL_PROFILES.items()}
+
+
+def public_profiles():
+    return (PUBLIC_PROFILES if store.PRODUCTION and not store.HOSTED_DEMO
+            and os.getenv("WELLNEXA_PUBLIC_SIMULATION_BOOKINGS") == "1" else {})

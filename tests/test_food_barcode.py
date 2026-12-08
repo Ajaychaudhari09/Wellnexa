@@ -49,7 +49,7 @@ def test_public_catalog_result_does_not_write_until_confirmed(patient, monkeypat
     assert response.status_code == 200, response.text
     preview = response.json()
     assert preview["allergens"] == "gluten"
-    assert preview["serving"] == "40 g"
+    assert preview["serving"] == "40 g" and preview["basis"] == "g"
     assert preview["nutrients"]["sugars"] is None
     assert not any(row["kind"] == "food" for row in patient.get("/api/health/workspace").json()["rows"])
     entry = {"preview_token": preview["preview_token"], "day": day, "meal": "Lunch", "amount": 40, "unit": "g"}
@@ -63,7 +63,7 @@ def test_public_catalog_result_does_not_write_until_confirmed(patient, monkeypat
     snapshot = patient.get("/api/health/workspace").json()
     row = next(row for row in snapshot["rows"] if row["id"] == saved.json()["id"])
     assert row["source"] == "Open Food Facts"
-    assert row["amount"] == 40 and row["unit"] == "g"
+    assert row["amount"] == 40 and row["unit"] == row["reference_basis"] == "g"
     assert row["nutrients"]["kcal"] == 80 and row["nutrients"]["protein"] == 2
     assert row["nutrients"]["fiber"] == 1.2 and row["nutrients"]["sugars"] is None
     assert row["nutrients"]["sodium"] == .0004  # 0.4 mg, not zero
@@ -114,7 +114,8 @@ def test_another_user_forged_preview_future_date_and_unknown_amount_are_rejected
     tomorrow = (date.fromisoformat(valid["day"]) + timedelta(days=1)).isoformat()
     assert patient.post(route, json={**valid, "day": tomorrow}).status_code == 422
     assert patient.post(route, json={**valid, "amount": "nan"}).status_code == 422
-    assert patient.post(route, json=valid).status_code == 201
+    assert patient.post(route, json=valid).status_code == 422
+    assert patient.post(route, json={**valid, "unit": "g"}).status_code == 201
 
 
 def test_lookup_is_rate_limited_before_upstream_call(patient, monkeypatch):
@@ -167,3 +168,30 @@ def test_bundled_portions_use_food_specific_estimates_not_generic_unit_assumptio
     row = next(row for row in patient.get("/api/health/workspace").json()["rows"] if row["id"] == res.json()["id"])
     assert row["grams"] == 59 and row["entered_amount"] == .5 and row["entered_unit"] == "piece"
     assert row["nutrients"]["kcal"] == 52.51
+
+
+@pytest.mark.parametrize(("catalog_fields", "expected"), [
+    ({"serving_size": "", "quantity": "6 x 250 mL", "product_quantity_unit": "ml"}, "ml"),
+    ({"serving_size": "", "quantity": "500g"}, "g"),
+    ({"serving_size": "", "quantity": "1 pack"}, None),
+    ({"serving_size": "30 g", "quantity": "750 mL"}, None),
+    ({"serving_size": "per portion (30 g or 45 mL)"}, None),
+])
+def test_catalog_uses_consistent_declared_basis_never_guesses_grams(patient, monkeypatch, catalog_fields, expected):
+    fixture = product()
+    fixture["product"].update(catalog_fields)
+    monkeypatch.setattr(food_barcode, "_read_product", lambda _: fixture)
+    preview = patient.post("/api/health/foods/barcode", json={"barcode": CODE}).json()
+    assert preview["basis"] == expected
+    assert bool(preview["preview_token"]) == bool(expected)
+    if expected:
+        day = patient.get("/api/health/workspace").json()["today"]
+        params = {"preview_token": preview["preview_token"], "day": day, "meal": "Lunch", "amount": 150}
+        endpoint = "/api/health/foods/barcode/log"
+        wrong = "ml" if expected == "g" else "g"
+        assert patient.post(endpoint, json={**params, "unit": wrong}).status_code == 422
+        saved = patient.post(endpoint, json={**params, "unit": expected})
+        assert saved.status_code == 201, saved.text
+        row = next(row for row in patient.get("/api/health/workspace").json()["rows"] if row["id"] == saved.json()["id"])
+        assert row["unit"] == row["reference_basis"] == expected
+        assert row["amount"] == 150 and row["nutrients"]["kcal"] == 300

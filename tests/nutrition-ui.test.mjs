@@ -40,6 +40,25 @@ test('formats nutrition units distinctly and validates converted portions', asyn
 test('barcode draft uses only an explicitly known serving without claiming it was eaten', async () => {
   const { suggestedBarcodePortion } = await import('../frontend/src/nutrition.mjs');
   assert.deepEqual(suggestedBarcodePortion({ basis: 'ml', units: { serving: 250 } }), { unit: 'ml', portionUnit: 'serving', amount: '1' });
-  assert.deepEqual(suggestedBarcodePortion({ basis: 'g', units: { slice: 15 } }), { unit: '', portionUnit: '', amount: '' });
+  assert.deepEqual(suggestedBarcodePortion({ basis: 'g', units: { slice: 15 } }), { unit: 'g', portionUnit: '', amount: '' });
   assert.deepEqual(suggestedBarcodePortion(null), { unit: '', portionUnit: '', amount: '' });
+  assert.deepEqual(suggestedBarcodePortion({ basis: "g", units: { serving: 30 } }, null), { unit: "", portionUnit: "", amount: "" });
+  assert.deepEqual(suggestedBarcodePortion(null, "ml"), { unit: "ml", portionUnit: "", amount: "" });
+});
+
+test('search finds local aliases and ranks exact catalog matches first', async () => {
+  const {foodCatalogMatches} = await import('../frontend/src/nutrition.mjs');
+  const foods = ['Cooked dal (lentils)', 'Cooked lentils', 'Plain yogurt', 'Roti (whole wheat)', 'Paneer'].map(name => ({name}));
+  assert.equal(foodCatalogMatches(foods, '  DAHI ')[0].name, 'Plain yogurt');
+  assert.equal(foodCatalogMatches(foods, 'whole wheat')[0].name, 'Roti (whole wheat)');
+  assert.equal(foodCatalogMatches(foods, 'paneer')[0].name, 'Paneer');
+  assert.equal(foodCatalogMatches(foods, 'unlisted food').length, 0);
+});
+
+test('photo suggestions use only a supported top label with clear confidence', async () => {
+  const {photoFoodSuggestion} = await import('../frontend/src/nutrition.mjs');
+  assert.equal(photoFoodSuggestion({className:'cucumber, cuke', probability:0.95}), 'Cucumber with peel (raw)');
+  assert.equal(photoFoodSuggestion({className:'banana', probability:0.22}), '');
+  assert.equal(photoFoodSuggestion({className:'plate', probability:0.95}), '');
+  assert.equal(photoFoodSuggestion({className:'banana', probability:NaN}), '');
 });

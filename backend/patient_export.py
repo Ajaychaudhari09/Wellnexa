@@ -54,9 +54,9 @@ def collect(db, user, clock):
 
     def visits():
         for visit in care.appointments(db, user):
-            yield {"time": timestamp(visit.get("when"), zone),
-                   "type": "WellNexa booking" if visit.get("doctor") else "External visit",
-                   "status": visit.get("status")}
+            visit_type = ("Simulation only" if visit.get("demo_booking") == "simulation" else
+                          "WellNexa booking" if visit.get("doctor") else "External visit")
+            yield {"time": timestamp(visit.get("when"), zone), "type": visit_type, "status": visit.get("status")}
 
     def foods():
         for food in by_kind["food"]:

@@ -552,6 +552,19 @@ def entries(db, owner, kinds):
         (owner, *kinds))]
 
 
+NEXA_PROVIDER_CHOICE = "nexa_provider_choice"
+
+
+def nexa_provider_choice(db, owner):
+    return next(iter(entries(db, owner, [NEXA_PROVIDER_CHOICE])), {}).get("choice")
+
+
+def set_nexa_provider_choice(db, owner, choice):
+    # A stable per-account key keeps retries and simultaneous tabs from creating duplicate preferences.
+    ident = hashlib.sha256(f"{NEXA_PROVIDER_CHOICE}:{owner}".encode()).hexdigest()[:32]
+    put(db, owner, NEXA_PROVIDER_CHOICE, {"choice": choice, "changed_at": now()}, ident)
+
+
 OPERATOR_POLICY = "operator_account_policy"
 
 

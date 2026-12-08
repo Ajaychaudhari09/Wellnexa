@@ -28,7 +28,13 @@ _ROWS = {
     "protein": _row("proteins?", "g"),
     "carbs": _row(r"(?:total\s+)?(?:carbohydrates?|carbs)", "g"),
     "fat": _row(r"(?:total\s+)?fat", "g"),
+    "fiber": _row(r"(?:dietary\s+)?fib(?:er|re)", "g"),
+    "sugars": _row(r"(?:(?:total|of which)\s+)?sugars?", "g"),
+    "saturated_fat": _row(r"(?:saturated fat|saturates)", "g"),
+    "salt": _row("salt", "g"),
+    "sodium": _row("sodium", "g"),
 }
+_SODIUM_MG = _row("sodium", "mg")
 
 
 class LabelNutrients(Input):
@@ -36,6 +42,11 @@ class LabelNutrients(Input):
     protein: float = Field(ge=0, le=100, allow_inf_nan=False)
     carbs: float = Field(ge=0, le=100, allow_inf_nan=False)
     fat: float = Field(ge=0, le=100, allow_inf_nan=False)
+    fiber: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+    sugars: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+    saturated_fat: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+    salt: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+    sodium: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
 
 
 class LabelEntry(FoodBarcodeEntry):
@@ -62,6 +73,16 @@ def parse_label(raw_text):
         if value is None:
             raise HTTPException(422, "One label value could not be checked. Compare the original or use the catalog.")
         values[key] = value
+    for key, pattern in _ROWS.items():
+        if key in CORE:
+            continue
+        matches = [(_number((m[1] or m[2]).replace(",", "."), 100), 1.0)
+                   for line in lines if (m := pattern.fullmatch(line))]
+        if key == "sodium":
+            matches += [(_number((m[1] or m[2]).replace(",", "."), 100000), 0.001)
+                        for line in lines if (m := _SODIUM_MG.fullmatch(line))]
+        if len(matches) == 1 and matches[0][0] is not None:
+            values[key] = round(matches[0][0] * matches[0][1], 6)
     return {"basis": basis, "nutrients": values}
 
 

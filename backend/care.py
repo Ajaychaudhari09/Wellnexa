@@ -38,6 +38,12 @@ def verified_doctor(db, ident):
     return row
 
 
+def booking_doctor(db, ident):
+    if ident in demo_booking.public_profiles():
+        return {"id": ident, "simulation": True, "email": None}
+    return dict(verified_doctor(db, ident))
+
+
 def timestamp(value: datetime):
     if value.utcoffset() is None:
         raise HTTPException(422, "Supply a date and time with a timezone.")
@@ -45,10 +51,12 @@ def timestamp(value: datetime):
 
 
 def appt(row):
-    demo_mode = demo_booking.mode_for(row["doctor_email"])
+    details = reveal(row["payload"], f'appointment:{row["id"]}:{row["patient"]}')
+    simulation = demo_booking.PUBLIC_PROFILES.get(details.get("simulation_profile")) if not row["doctor"] else None
+    demo_mode = "simulation" if simulation else demo_booking.mode_for(row["doctor_email"])
     return {"id": row["id"], "doctor": row["doctor"], "patient": row["patient"], "when": row["slot"],
-            "status": row["status"], "doctor_name": row["doctor_name"], "patient_name": row["patient_name"],
-            **reveal(row["payload"], f'appointment:{row["id"]}:{row["patient"]}'),
+            "status": row["status"], "doctor_name": f"Simulated · {simulation[0]}" if simulation else row["doctor_name"],
+            "patient_name": row["patient_name"], **details,
             **({"demo_booking": demo_mode} if demo_mode else {})}
 
 
@@ -71,7 +79,7 @@ BOOKING_HORIZON = 30 * 86400
 
 
 def published_slots(db, clinician_record, clock):
-    if demo_booking.mode_for(clinician_record["email"]):
+    if clinician_record["id"] in demo_booking.PUBLIC_PROFILES or demo_booking.mode_for(clinician_record["email"]):
         # Simulated clinics can be rehearsed at any hour, across time zones.
         first = (clock // VISIT_SECONDS + 1) * VISIT_SECONDS
         return list(range(first, first + 14 * 86400, VISIT_SECONDS))
@@ -106,12 +114,13 @@ def require_published_slot(db, clinician_record, slot, clock):
 @router.get("/doctors/{ident}/slots")
 def doctor_slots(ident: str, reschedule_id: str | None = None,
                  db=Depends(transaction, scope="function"), user=Depends(patient)):
-    record = verified_doctor(db, ident)
+    record = booking_doctor(db, ident)
     current = None
     clock = now()
     if reschedule_id:
         current = visit(db, reschedule_id, user["id"], "patient")
-        if current["doctor"] != ident:
+        details = reveal(current["payload"], f'appointment:{reschedule_id}:{user["id"]}')
+        if (current["doctor"] or details.get("simulation_profile")) != ident:
             raise HTTPException(404, "Appointment unavailable.")
         if current["status"] not in ("requested", "approved") or current["slot"] <= clock:
             raise HTTPException(409, "This appointment cannot be rescheduled.")
@@ -176,6 +185,10 @@ def doctors(db=Depends(transaction, scope="function"), user=Depends(patient)):
             if row["email"] in demo_booking.SPECIALTIES:
                 entry["specialty"] = demo_booking.SPECIALTIES[row["email"]]
         result.append(entry)
+    for ident, (name, specialty) in demo_booking.public_profiles().items():
+        clinic = {"id": ident, "email": None}
+        result.append({"id": ident, "name": name, "specialty": specialty, "demo_booking": "simulation",
+                       "next_available": next(iter(free_slots(db, clinic, now(), user["id"])), None)})
     return result
 
 
@@ -210,9 +223,13 @@ def list_appointments(db=Depends(transaction, scope="function"), user=Depends(me
 def book(data: S.Appointment, db=Depends(transaction, scope="function"), user=Depends(patient)):
     if bool(data.doctor) == bool(data.external):
         raise HTTPException(422, "Select a verified doctor or enter an outside clinician.")
-    clinician_record = verified_doctor(db, data.doctor) if data.doctor else None
+    clinician_record = booking_doctor(db, data.doctor) if data.doctor else None
+    simulation = bool(clinician_record and clinician_record.get("simulation"))
+    if simulation and (not data.simulation_acknowledged or data.reason):
+        raise HTTPException(422, "Acknowledge the simulation and leave the reason empty. No clinic is contacted.")
+    actual_doctor = None if simulation else data.doctor
     auto_demo = bool(clinician_record and demo_booking.mode_for(clinician_record["email"]) == "automatic")
-    status = "approved" if auto_demo else "requested" if clinician_record else "scheduled"
+    status = "approved" if simulation or auto_demo else "requested" if clinician_record else "scheduled"
     slot = timestamp(data.when)
     if not now() < slot <= now() + 366 * 86400:
         raise HTTPException(422, "Choose a time within the next year.")
@@ -225,19 +242,22 @@ def book(data: S.Appointment, db=Depends(transaction, scope="function"), user=De
     if db.execute("""SELECT 1 FROM appointments
                      WHERE patient=? AND slot>? AND slot<?
                        AND status IN ('requested','approved','scheduled') LIMIT 1""",
-                  (user["id"], lower, upper)).fetchone() or (data.doctor and db.execute(
+                  (user["id"], lower, upper)).fetchone() or (actual_doctor and db.execute(
                       """SELECT 1 FROM appointments WHERE doctor=? AND slot>? AND slot<?
                          AND status IN ('requested','approved') LIMIT 1""",
-                      (data.doctor, lower, upper)).fetchone()):
+                      (actual_doctor, lower, upper)).fetchone()):
         raise HTTPException(409, "That time overlaps another appointment.")
     ident = uid()
+    details = {"external": data.external, "reason": data.reason, "reminder_ready_at": now()}
+    if simulation:
+        details["simulation_profile"] = data.doctor
     inserted = db.execute("""INSERT INTO appointments VALUES(?,?,?,?,?,?)
                              ON CONFLICT DO NOTHING""",
-                          (ident, user["id"], data.doctor, slot, status,
-                           seal({"external": data.external, "reason": data.reason, "reminder_ready_at": now()}, f'appointment:{ident}:{user["id"]}')))
+                          (ident, user["id"], actual_doctor, slot, status,
+                           seal(details, f'appointment:{ident}:{user["id"]}')))
     if inserted.rowcount != 1:
         raise HTTPException(409, "That time is already booked.")
-    audit(db, user["id"], "booked", "appointments")
+    audit(db, user["id"], "simulated_booking" if simulation else "booked", "appointments")
     if auto_demo:
         audit(db, clinician_record["id"], "demo_auto_approved", "appointments", user["id"])
     return {"id": ident, "status": status, "when": slot}
@@ -278,7 +298,11 @@ def reschedule(ident: str, data: S.AppointmentReschedule, db=Depends(transaction
         raise HTTPException(422, "Choose a future time within the next year.")
     if slot == row["slot"]:
         return {"id": ident, "status": row["status"], "when": slot}
-    clinician_record = verified_doctor(db, row["doctor"]) if row["doctor"] else None
+    context = f'appointment:{ident}:{row["patient"]}'
+    details = reveal(row["payload"], context)
+    profile = row["doctor"] or details.get("simulation_profile")
+    clinician_record = booking_doctor(db, profile) if profile else None
+    simulation = bool(clinician_record and clinician_record.get("simulation"))
     auto_demo = bool(clinician_record and demo_booking.mode_for(clinician_record["email"]) == "automatic")
     require_published_slot(db, clinician_record, slot, now())
     lower, upper = slot - VISIT_SECONDS, slot + VISIT_SECONDS
@@ -289,9 +313,8 @@ def reschedule(ident: str, data: S.AppointmentReschedule, db=Depends(transaction
                        AND status IN ('requested','approved') LIMIT 1""",
                     (ident, row["doctor"], lower, upper)).fetchone()):
         raise HTTPException(409, "That time overlaps another appointment.")
-    status = "approved" if auto_demo else "requested" if clinician_record else "scheduled"
-    context = f'appointment:{ident}:{row["patient"]}'
-    details = {**reveal(row["payload"], context), "reminder_ready_at": now()}
+    status = "approved" if simulation or auto_demo else "requested" if clinician_record else "scheduled"
+    details["reminder_ready_at"] = now()
     db.execute("UPDATE appointments SET slot=?,status=?,payload=? WHERE id=?", (slot, status, seal(details, context), ident))
     for prior in entries(db, user["id"], ["reminder_state"]):
         if prior.get("source") == f"visit.{ident}":

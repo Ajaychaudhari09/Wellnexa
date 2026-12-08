@@ -503,7 +503,8 @@ def summarize(db, owner, wording):
             visits_upcoming = [v for v in visits if v["when"] >= stamp and v["status"] in {"requested", "approved", "scheduled"}]
             if visits_upcoming:
                 next_visit = visits_upcoming[0]
-                result.append(_line(f"Next upcoming visit: {format_time(next_visit['when'])} ({tz.key}), status: {next_visit['status']}.",
+                visit_type = "simulated visit (no medical care)" if next_visit.get("demo_booking") == "simulation" else "visit"
+                result.append(_line(f"Next upcoming {visit_type}: {format_time(next_visit['when'])} ({tz.key}), status: {next_visit['status']}.",
                                     "Your saved appointments"))
             else:
                 result.append(_line("No upcoming requested or confirmed appointments are saved.", "Your saved appointments"))

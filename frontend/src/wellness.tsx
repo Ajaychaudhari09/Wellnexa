@@ -4,8 +4,10 @@ import { Activity, Apple, Bell, BookOpen, Check, Droplets, Footprints, Gauge, He
 import { Add, Alert, api, Card, Chart, Confirm, count, day, DialogForm, Empty, Emergency, Field, list, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad } from './ui';
 import { labels, metricValue, series } from './patient';
 import { FoodBarcode, FoodLabel, LoggedFoodNutrients } from './food-barcode';
+import { FoodPhoto } from './food-photo';
+import './food-catalog.css';
 import { weeklyCheckins, weeklyFitness } from './wellness-summary.mjs';
-import { foodTotals, measuredAmount, nutrientFields, portionText, servingEstimate } from './nutrition.mjs';
+import { foodCatalogMatches, foodTotals, measuredAmount, nutrientFields, portionText, servingEstimate } from './nutrition.mjs';
 
 function nutrientSummary(nutrients: any) {
   return nutrientFields.map(([key, unit]) =>
@@ -38,27 +40,33 @@ export function Nutrition({ info, change, version, go }: any) {
   const [parseError, setParseError] = useState('');
   const parseRevision = useRef(0);
   const savingFood = useRef(false);
-  const [foodDraft, setFoodDraft] = useState<{ meal: string; day: string; repeat: boolean }>({ meal: 'Breakfast', day: info.today, repeat: false });
+  const [foodDraft, setFoodDraft] = useState<{ meal: string; day: string; repeat: boolean; photoFood?: string }>({ meal: 'Breakfast', day: info.today, repeat: false });
   const [foodName, setFoodName] = useState('');
   const [foodAmount, setFoodAmount] = useState('');
   const [foodUnit, setFoodUnit] = useState('g');
   const catalog = new Map<string, any>((foods.data ?? []).map((item: any) => [item.name, item]));
   const estimates = (nlResult?.items ?? []).map((item: any, i: number) => servingEstimate(catalog.get(item.food), Number(portions[i])));
-  const unitOptions = catalog.get(foodName.trim())?.portions ?? {};
+  const match = (foods.data ?? []).find((item: any) => item.name.toLowerCase() === foodName.trim().toLowerCase());
+  const suggestions = foodCatalogMatches(foods.data ?? [], foodName);
+  const unitOptions = match?.portions ?? {};
   const gramFactor = foodUnit === 'g' ? 1 : unitOptions[foodUnit];
   const converted = measuredAmount(Number(foodAmount), gramFactor);
-  const manualEstimate = servingEstimate(catalog.get(foodName.trim()), converted ?? NaN);
+  const manualEstimate = servingEstimate(match, converted ?? NaN);
   function displayAmount(item: any) {
     const amount = ['g', 'ml'].includes(item.unit) ? portionText(item.amount, item.unit) : portionText(item.grams, 'g');
     return item.entered_unit ? portionText(item.entered_amount, item.entered_unit) + ' (' + amount + ')' : amount;
   }
-  function openFood(item?: any) {
-    setFoodName(item?.food ?? '');
+  function pickFood(name: string) {
+    setFoodName(name);setFoodUnit('g');setFoodAmount('');
+  }
+  function openFood(item?: any, photoFood?: string) {
+    setScanNotice('');
+    setFoodName(photoFood ?? item?.food ?? '');
     const available = catalog.get(item?.food)?.portions ?? {};
     const unit = item?.entered_unit && available[item.entered_unit] ? item.entered_unit : 'g';
     setFoodUnit(unit);
     setFoodAmount(item ? String(unit === 'g' ? item.grams : item.entered_amount) : '');
-    setFoodDraft({ meal: foodMeals.includes(item?.meal) ? item.meal : 'Breakfast', day: item ? info.today : dayFilter, repeat: Boolean(item) });
+    setFoodDraft({ meal: foodMeals.includes(item?.meal) ? item.meal : 'Breakfast', day: item ? info.today : dayFilter, repeat: Boolean(item), photoFood });
     setModal('food');
   }
 
@@ -154,7 +162,7 @@ export function Nutrition({ info, change, version, go }: any) {
     return api('/health/profile','PUT',{...existing,diet:v.diet,activity:v.activity,calories:number(v.calories)});
   }
   return <><PageHead title="Nutrition" description="See what you’ve eaten, set targets and build a daily meal plan.">
-    <button className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('barcode');}}><ScanBarcode size={18}/> Scan barcode</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('food-label');}}>Scan nutrition label</button><Add onClick={() => openFood()}>Log food</Add>
+    <button className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('barcode');}}><ScanBarcode size={18}/> Scan barcode</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('food-label');}}>Scan nutrition label</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('food-photo');}}>Scan food photo</button><Add onClick={() => openFood()}>Log food</Add>
   </PageHead>
   <div className="tabs">{[['log','Food log'],['plan','Meal plan & groceries']].map(([key,text]) => <button className={key===tab ? 'selected' : ''} aria-pressed={key===tab} key={key} disabled={busy} onClick={() => { if (key !== tab) {resetParse();setTab(key);} }}>{text}</button>)}</div>
   {profile.allergies?.length > 0 && <Alert>Recorded allergies: {profile.allergies.join(', ')}. Verify ingredient labels and cross-contact information.</Alert>}
@@ -232,26 +240,35 @@ export function Nutrition({ info, change, version, go }: any) {
     onSaved={savedScan}/>}
   {modal === 'food-label' && <FoodLabel close={close} manual={() => openFood()} today={info.today} day={dayFilter}
     onSaved={savedScan}/>}
-  {modal === 'food' && <DialogForm title={foodDraft.repeat ? 'Repeat food entry' : 'Log food'} close={close} label={foodDraft.repeat ? 'Confirm & log food' : 'Save food entry'} onDone={change}
+  {modal === 'food-photo' && <FoodPhoto close={close} draft={name => openFood(undefined, name)}/>}
+  {modal === 'food' && <DialogForm title={foodDraft.repeat ? 'Repeat food entry' : foodDraft.photoFood !== undefined ? 'Review food entry' : 'Log food'} close={close}
+    label={foodDraft.repeat || foodDraft.photoFood !== undefined ? 'Confirm & log food' : 'Save food entry'} onDone={change}
     onSave={async (v: any) => {
       if (savingFood.current) throw new Error('A food entry is already being saved.');
-      const food = String(v.food).trim();
-      if (!manualEstimate || converted === null || (foodUnit !== 'g' && Number(foodAmount) > 100))
+      const food = match?.name;
+      if (!food || !manualEstimate || converted === null || (foodUnit !== 'g' && Number(foodAmount) > 100))
         throw new Error('Select a catalog food and enter a supported portion size.');
       savingFood.current = true;
       try {
         const measure = foodUnit === 'g' ? { grams: converted } : { portion: { amount: Number(foodAmount), unit: foodUnit } };
         await api('/health/foods','POST',{ food, ...measure, meal: v.meal, day: v.day });
-        setDay(v.day);
+        resetParse();setTab('log');setDay(v.day);
+        setScanNotice('Logged ' + food + ' for ' + day(v.day) + '.');
       } finally { savingFood.current = false; }
     }}>
-    <Field label="Food from catalog" name="food" required list="food-options" value={foodName}
-      onChange={(e: any) => {setFoodName(e.target.value);setFoodUnit('g');setFoodAmount('');}} placeholder="Search or type a food name"/>
-    <datalist id="food-options">{foods.data?.map((item: any) => <option value={item.name} key={item.name}/>)}</datalist>
+    {foodDraft.photoFood !== undefined && <p className="muted">{foodDraft.photoFood ? 'Suggested from the photo: ' + foodDraft.photoFood + '. Change it if needed.' :
+      'No food selected from the photo. Choose a catalog match below.'} Enter what you actually ate. Nutrients are catalog estimates, not measurements from the photo.</p>}
+    <Field label="Food from catalog" name="food" required value={foodName}
+      onChange={(e: React.ChangeEvent<HTMLInputElement>) => pickFood(e.target.value)} placeholder="Search foods, e.g. roti or dahi" autoComplete="off"/>
+    {foods.pending ? <p role="status">Loading the food catalog…</p> : foods.error ? <Alert danger>The food catalog couldn’t load. <button type="button" className="text-button" onClick={() => retryCatalog(n => n + 1)}>Try again</button></Alert> :
+      suggestions.length ? <div className="food-catalog" role="group" aria-label="Food suggestions">
+        {suggestions.map((item: any) => <button key={item.name} type="button" className="button secondary"
+          aria-pressed={match?.name === item.name} onClick={() => pickFood(item.name)}>{item.name}</button>)}
+      </div> : <p className="muted">No catalog matches. Try a shorter food name, or scan a packaged-food label.</p>}
     <div className="form-grid"><Field label="Portion unit" options={[[ 'g', 'Grams (g)'],
       ...Object.entries(unitOptions).map(([key, value]) => [key, key[0].toUpperCase() + key.slice(1) + ' (about ' + value + ' g)'])]}
       value={foodUnit} onChange={(e: any) => {setFoodUnit(e.target.value);setFoodAmount('');}}/>
-    <Field label={foodUnit === 'g' ? 'Quantity (g)' : 'Quantity'} name="quantity" type="number" step="0.001" min="0.001" max={foodUnit === 'g' ? 5000 : 100} required
+    <Field label={foodUnit === 'g' ? 'Quantity (g)' : 'Quantity'} name="quantity" type="number" step="0.001" min={foodUnit === 'g' ? '0.1' : '0.001'} max={foodUnit === 'g' ? 5000 : 100} required
       value={foodAmount} onChange={(e: any) => setFoodAmount(e.target.value)}/>
     <Field label="Meal" name="meal" options={foodMeals} defaultValue={foodDraft.meal}/>
     <Field label="Date" name="day" type="date" defaultValue={foodDraft.day} max={info.today} required/></div>

@@ -118,16 +118,19 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const schedules = (info.rows || []).filter((item: any) => item.kind === "reminder" && ["daily", "weekly"].includes(item.repeat));
   const close = () => setModal('');
   const directory = doctors.error ? [] : (doctors.data || []);
-  const shareDirectory = directory.filter((d: any) => d.demo_booking !== 'automatic');
+  const shareDirectory = directory.filter((d: any) => !['automatic', 'simulation'].includes(d.demo_booking));
   const bookableDoctors = directory.filter((d: any) => d.next_available);
   const hasDoctors = bookableDoctors.length > 0;
   const showsDemo = directory.some((d: any) => d.demo_booking);
-  const doctorLabel = (d: any) => d.demo_booking === 'automatic' ? d.name + ' (auto-confirm)' :
+  const doctorLabel = (d: any) => d.demo_booking === 'simulation' ? d.name + ' (simulated, no care)' :
+    d.demo_booking === 'automatic' ? d.name + ' (auto-confirm)' :
     d.demo_booking === 'manual' ? d.name + ' (demo, manual)' : d.name;
   const opts = [showsDemo ? ['', 'Select a doctor'] : placeholder, ...bookableDoctors.map((d: any) => [d.id, doctorLabel(d)])];
   const shareOpts = [placeholder, ...shareDirectory.map((d: any) => [d.id, doctorLabel(d)])];
   const book = (id = '') => { setSelectedDoctor(id); setModal('book'); };
   const externalBooking = modal === 'outside';
+  const simulatedBooking = !externalBooking && directory.find((d: any) => d.id === selectedDoctor)?.demo_booking === 'simulation';
+  const simulatedReschedule = target?.demo_booking === 'simulation';
   const appointmentAction = 'Book appointment';
   return <>
     <PageHead title={reminderOnly ? 'Reminders' : 'Doctors & visits'} description={reminderOnly ? 'Manage reminders for the things you want to stay on top of.' : 'Book appointments, connect with doctors and manage what you share.'}>
@@ -139,7 +142,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     {section === 'appointments' && <div className="grid columns">
       <Card title="Your appointments" note="Clinicians confirm requests before appointment reminders start. External visits are personal logs, not bookings.">
         {info.appointments.length ? info.appointments.map((item: any) => <AppointmentRow key={item.id} item={item} tz={tz}>
-          {item.demo_booking && <Pill value="Demo only"/>}
+          {item.demo_booking && <Pill value={item.demo_booking === 'simulation' ? "Simulation only" : "Demo only"}/>}
           {item.status === 'requested' && item.when * 1000 > clock && <span className="muted">Awaiting doctor confirmation</span>}
           {item.status === 'requested' && item.when * 1000 <= clock && <span className="muted">Request expired</span>}
           {['requested','approved','scheduled'].includes(item.status) && <>
@@ -152,7 +155,8 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
       <Card title="Available doctors" note={showsDemo ? "Demo doctors are simulated and cannot provide care." : "Only verified doctors can publish booking availability."}>
         {doctors.error && <button type="button" className="button secondary small" onClick={() => retryDirectory(n => n + 1)}>Retry doctor list</button>}
         <State state={doctors}>{(rows: any[]) => rows.length ? rows.map(d => <Row key={d.id} Icon={Stethoscope} title={d.name}
-          note={d.demo_booking === 'automatic' ? "Demo only · automatically confirms test bookings" :
+          note={d.demo_booking === 'simulation' ? d.specialty + " · Simulation only; no medical care" :
+            d.demo_booking === 'automatic' ? "Demo only · automatically confirms test bookings" :
             d.demo_booking === 'manual' ? [d.specialty, "Demo only · choose this profile to confirm"].filter(Boolean).join(" · ") : "Verified clinician"}>
           {d.next_available ? <button type="button" className="button secondary small" onClick={() => book(d.id)}>See times</button> : <Pill value="No open times"/>}</Row>) : <Empty Icon={Stethoscope}>No verified doctors are listed yet. Logging an outside visit does not book it.</Empty>}</State>
       </Card>
@@ -209,12 +213,14 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     {modal === 'stop-reminder' && <Confirm title="Stop this repeating reminder?" close={close} label="Stop repeating" onDone={change}
       onSave={() => api('/health/record/' + target.id, 'DELETE')}>Future alerts for this schedule will be removed.</Confirm>}
     {(modal === 'book' || externalBooking) && <DialogForm title={externalBooking ? "Log an outside visit" : "Book an appointment"} close={close}
-      label={externalBooking ? 'Save personal reminder' : 'Request appointment'} onDone={change}
+      label={externalBooking ? 'Save personal reminder' : simulatedBooking ? 'Book simulated visit' : 'Request appointment'} onDone={change}
       onSave={async (values: any) => {
         try {
           return await api('/appointments', 'POST', {doctor: externalBooking ? null : values.doctor,
             external: externalBooking ? values.external : null,
-            when: externalBooking ? dateTime(values.when) : bookingTime(values.slot), reason: values.reason});
+            when: externalBooking ? dateTime(values.when) : bookingTime(values.slot),
+            reason: simulatedBooking ? '' : values.reason,
+            ...(simulatedBooking ? {simulation_acknowledged: values.simulationAcknowledged === 'yes'} : {})});
         } catch (error) {
           retryDirectory(n => n + 1);
           throw error;
@@ -229,8 +235,11 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         <Field label="Doctor" name="doctor" options={opts} value={selectedDoctor}
           onChange={(e: any) => setSelectedDoctor(e.target.value)} required/>
         <SlotPicker key={selectedDoctor} doctor={selectedDoctor} version={version + directoryVersion} tz={tz}/>
-        <p className="muted">{directory.find((d: any) => d.id === selectedDoctor)?.demo_booking === 'automatic' ?
-          'This simulated doctor confirms test visits automatically.' : 'This time is reserved when you request it. The doctor must confirm the visit.'}</p>
+        {simulatedBooking ? <>
+          <Alert>This is a test booking. It confirms automatically, but no clinician is contacted and no medical care is booked. Do not enter health information.</Alert>
+          <label className="check"><input type="checkbox" name="simulationAcknowledged" value="yes" required/>I understand this is a simulation only.</label>
+        </> : <p className="muted">{directory.find((d: any) => d.id === selectedDoctor)?.demo_booking === 'automatic' ?
+          'This simulated doctor confirms test visits automatically.' : 'This time is reserved when you request it. The doctor must confirm the visit.'}</p>}
         {reminderPreferences.data && <p className="muted">In-app reminders start after confirmation.
           {reminderPreferences.data.email_enabled ? ' Email reminders are on.' : reminderPreferences.data.email_available &&
           reminderPreferences.data.email_verified ? <> Email reminders are off.{' '}
@@ -238,7 +247,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
               onClick={() => run('/health/reminder-preferences', 'PUT', {email_enabled:true}, 'Appointment reminder emails turned on')}>Turn on email reminders</button>
           </> : ' Email reminders are unavailable for this account.'}</p>}
       </>}
-      <Field label="Reason for visit" name="reason" area/>
+      {!simulatedBooking && <Field label="Reason for visit" name="reason" area/>}
     </DialogForm>}
     {modal === 'share' && <DialogForm title="Share selected records" close={close} label="Grant access" onDone={change}
       onSave={(_: any, form: FormData) => {
@@ -264,16 +273,16 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     {modal === 'reschedule' && <DialogForm title="Reschedule appointment" close={close} label="Save new time" onDone={change}
       onSave={async (values: any) => {
         try {
-          return await api('/appointments/' + target.id + '/time', 'PATCH', {when: target.doctor ? bookingTime(values.slot) : dateTime(values.when)});
+          return await api('/appointments/' + target.id + '/time', 'PATCH', {when: target.doctor || simulatedReschedule ? bookingTime(values.slot) : dateTime(values.when)});
         } catch (error) {
           retryDirectory(n => n + 1);
           throw error;
         }
       }}>
-      {target.doctor && <p className="muted">{target.demo_booking === 'automatic' ?
+      {(target.doctor || simulatedReschedule) && <p className="muted">{simulatedReschedule || target.demo_booking === 'automatic' ?
         'This test visit automatically confirms the new time.' :
         'Your doctor must confirm the new time before appointment reminders resume.'}</p>}
-      {target.doctor ? <SlotPicker doctor={target.doctor} visit={target.id} version={version + directoryVersion} tz={tz}/> :
+      {target.doctor || simulatedReschedule ? <SlotPicker doctor={target.doctor || target.simulation_profile} visit={target.id} version={version + directoryVersion} tz={tz}/> :
         <Field label="New date and time" name="when" type="datetime-local" min={nextMinute(clock)}
           defaultValue={nextMinute(target.when * 1000 - 60000)} required/>}
     </DialogForm>}

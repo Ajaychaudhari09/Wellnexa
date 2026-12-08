@@ -42,7 +42,7 @@ def verify(client, account):
     result(client.post('/api/auth/verify-email/confirm', json={'token': sent[account['email']][0]}))
     assert result(client.get('/api/auth/me'))['email_verified'] is True
 def catalog(code):
-    return {'status': 1, 'product': {'code': code, 'product_name': 'Synthetic packaged food',
+    return {'status': 1, 'product': {'code': code, 'product_name': 'Synthetic packaged food', 'serving_size': '40 g',
         'nutriments': {'energy-kcal_100g': 200, 'proteins_100g': 5, 'carbohydrates_100g': 25, 'fat_100g': 8}}}
 with patch.object(email_service, 'send_account_mail', send), patch.object(food_barcode, '_read_product', catalog):
     proposal_flows(app, verify=verify, packaged_food=True)

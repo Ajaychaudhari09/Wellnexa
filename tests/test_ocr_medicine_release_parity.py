@@ -1,8 +1,12 @@
+import shutil
+from datetime import date, timedelta
+from io import BytesIO
 from uuid import uuid4
 
 import fitz
 import httpx
 import pytest
+from PIL import Image, ImageDraw, ImageFont
 from fastapi.testclient import TestClient
 
 from backend import files
@@ -93,6 +97,52 @@ def medicine(client, quantity=1, dosage=2):
 
 def stock(client, ident):
     return next(row["quantity"] for row in client.get("/api/health/workspace").json()["rows"] if row["id"] == ident)
+
+
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="Tesseract is required for OCR integration")
+def test_real_prescription_scan_confirmation_can_schedule_without_guessing_stock(patient):
+    client, _ = patient
+    image = Image.new("RGB", (1810, 280), "white")
+    draw = ImageDraw.Draw(image)
+    font = ImageFont.load_default(size=41)
+    draw.text((45, 36), "TRAINING PRESCRIPTION SAMPLE", fill="black", font=font)
+    draw.text((45, 126), "TrainingDrops eye drops: 1 drop twice daily at 08:00 and 20:00 for 5 days", fill="black", font=font)
+    png = BytesIO()
+    image.save(png, "PNG")
+    response = client.post("/api/health/documents", data={"category": "prescription"},
+                           files={"file": ("synthetic-rx.png", png.getvalue(), "image/png")})
+    assert response.status_code == 202, response.text
+    path = f"/api/health/documents/{response.json()['id']}"
+    assert files.run_one()
+    doc = client.get(path).json()
+    c = doc["candidates"][0]
+    assert c["dose"] == "1 drop" and c["frequency"] == "twice daily at 08:00 and 20:00" and c["duration"] == "5 days"
+    assert not [r for r in client.get("/api/health/workspace").json()["rows"] if r["kind"] in {"medicine", "prescription"}]
+    drug = {k:c[k] for k in ("name", "dose", "frequency", "duration")}
+    drug["name"] = "TrainingDrops QA"
+    saved = client.post(f"{path}/confirm", json={"idempotency_key":"qa-prescription-confirm", "items":[
+        {"candidate_id":c["candidate_id"], "prescription":{"medicines":[drug]}},
+    ]})
+    assert saved.status_code == 200, saved.text
+    rx = saved.json()["items"][0]["linked_record_id"]
+    ws = client.get("/api/health/workspace").json()
+    assert not any(r["kind"]=="medicine" for r in ws["rows"])
+    assert next(r for r in ws["rows"] if r["id"] == rx)["medicines"][0] == drug
+    today = date.fromisoformat(ws["today"])
+    schedule = client.post("/api/health/medicines", json={
+        **{k:drug[k] for k in ("name", "dose", "frequency")}, "start":today.isoformat(),
+        "end":(today + timedelta(days=4)).isoformat(), "times":["08:00","20:00"], "prescription":rx,
+        "quantity":None, "dosage_quantity":None, "dosage_unit":None,
+    })
+    assert schedule.status_code == 201, schedule.text
+    ident = schedule.json()["id"]
+    med = next(r for r in client.get("/api/health/workspace").json()["rows"] if r["id"] == ident)
+    assert med["prescription"] == rx and med["quantity"] is med["dosage_quantity"] is med["dosage_unit"] is None
+    assert client.patch(f"/api/health/medicines/{ident}/stock",json={"quantity":12}).status_code == 422
+    stocked = client.patch(f"/api/health/medicines/{ident}/stock",json={"quantity":12,"dosage_quantity":1,"dosage_unit":"drop"})
+    assert stocked.status_code == 200, stocked.text
+    stored = next(r for r in client.get("/api/health/workspace").json()["rows"] if r["id"] == ident)
+    assert stored["quantity"] == 12 and stored["dosage_unit"] == "drop"
 
 
 @pytest.mark.parametrize("legacy", [False, True])

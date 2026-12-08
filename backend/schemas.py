@@ -46,6 +46,7 @@ class Register(Input):
     password: Password
     role: Literal["patient", "doctor"] = "patient"
     registration: Text | None = None
+    nexa_consent: Literal["public-wellness-v1"] | None = None
 
 
 class Login(Input):
@@ -111,8 +112,8 @@ class Medicine(Input):
     quantity: int | None = Field(None, ge=0, le=100000)
     threshold: int = Field(5, ge=0, le=10000)
     prescription: str | None = Field(None, max_length=32)
-    dosage_quantity: float = Field(1.0, gt=0, le=100)
-    dosage_unit: Text = "unit"
+    dosage_quantity: float | None = Field(1.0, gt=0, le=100)
+    dosage_unit: Text | None = "unit"
     status: Literal["active", "stopped"] = "active"
     stopped_at: int | None = None
 
@@ -122,6 +123,8 @@ class Medicine(Input):
             raise ValueError("Choose an end date within two years of the start date.")
         if any(t.tzinfo or t.second or t.microsecond for t in self.times) or len(set(self.times)) != len(self.times):
             raise ValueError("Choose distinct local reminder times to the minute.")
+        if self.quantity is not None and (self.dosage_quantity is None or self.dosage_unit is None):
+            raise ValueError("Enter the stock units used per dose before tracking quantity.")
         return self
 
 
@@ -151,6 +154,8 @@ class Dose(Input):
 
 class Stock(Input):
     quantity: int = Field(ge=0, le=100000)
+    dosage_quantity: float | None = Field(None, gt=0, le=100)
+    dosage_unit: Text | None = None
 
 
 class Mood(Input):
@@ -249,6 +254,7 @@ class Appointment(Input):
     external: Text | None = None
     when: datetime
     reason: Note = ""
+    simulation_acknowledged: bool = Field(False, strict=True)
 
 
 class AvailabilitySlot(Input):

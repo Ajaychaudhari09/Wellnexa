@@ -40,6 +40,7 @@ export function LoggedFoodNutrients({ barcode, nutrients }: {
 type Product = {
   food: string; barcode: string; brand: string; serving: string; nutrients: Record<string, number | null>;
   ingredients: string; allergens: string; source_url: string; preview_token: string | null;
+  basis?: 'g' | 'ml' | null;
   portions?: { basis: 'g' | 'ml'; units: Record<string, number> } | null;
 };
 
@@ -50,12 +51,14 @@ async function decodeBarcode(file: File) {
   const [{ BrowserMultiFormatReader }, { BarcodeFormat, DecodeHintType }] = await Promise.all([
     import('@zxing/browser'), import('@zxing/library'),
   ]);
-  let bitmap: ImageBitmap;
+  const source = URL.createObjectURL(file);
+  const bitmap = new Image();
   try {
-    bitmap = await createImageBitmap(file);
+    bitmap.src = source;
+    await bitmap.decode();
   } catch {
     throw new Error('This browser couldn’t open that photo. Try JPEG or PNG, or enter the barcode digits.');
-  }
+  } finally {URL.revokeObjectURL(source);}
   const canvas = document.createElement('canvas');
   try {
     const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
@@ -63,6 +66,7 @@ async function decodeBarcode(file: File) {
     canvas.height = Math.max(1, Math.round(bitmap.height * scale));
     const context = canvas.getContext('2d', { willReadFrequently: true });
     if (!context) throw new Error('Image reading is unavailable. Enter the barcode digits.');
+    // UPC-E is compressed UPC-A, not EAN-8. Do not accept it through this decoder.
     const hints = new Map([
       [DecodeHintType.POSSIBLE_FORMATS, [BarcodeFormat.EAN_13, BarcodeFormat.EAN_8, BarcodeFormat.UPC_A, BarcodeFormat.ITF]],
     ]);
@@ -73,11 +77,10 @@ async function decodeBarcode(file: File) {
       context.translate(canvas.width / 2, canvas.height / 2);
       context.rotate(turn * Math.PI / 2);
       context.drawImage(bitmap, -bitmap.width * scale / 2, -bitmap.height * scale / 2, bitmap.width * scale, bitmap.height * scale);
-      try { return reader.decodeFromCanvas(canvas).getText(); } catch { /* try another orientation */ }
+      try {return reader.decodeFromCanvas(canvas).getText();} catch { /* try another orientation */ }
     }
     throw new Error('No supported barcode was readable. Take a close, well-lit picture or enter the printed digits.');
   } finally {
-    bitmap.close();
     canvas.width = canvas.height = 0;
   }
 }
@@ -90,7 +93,7 @@ export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
   const [error, setError] = useState('');
   const [product, setProduct] = useState<Product | null>(null);
   const [amount, setAmount] = useState('');
-  const [unit, setUnit] = useState('');
+  const unit = product?.basis ?? '';
   const [portionUnit, setPortionUnit] = useState('');
   const phoneCamera = usePhoneCamera();
   const cameraFile = useRef<HTMLInputElement>(null);
@@ -100,17 +103,18 @@ export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
   useEffect(() => () => { revision.current++; }, []);
 
   async function lookup(raw: string, id: number) {
+    const barcode = raw.trim();
+    if (!/^(?:[0-9]{8}|[0-9]{12,14})$/.test(barcode)) throw new Error('Enter all 8, 12, 13, or 14 barcode digits.');
     setPending('Looking up food…');
-    const next = await api('/health/foods/barcode', 'POST', { barcode: raw.trim() });
+    const next = await api('/health/foods/barcode', 'POST', { barcode });
     if (id !== revision.current) return;
     setProduct(next);
-    const suggested = suggestedBarcodePortion(next.portions);
-    setUnit(suggested.unit);
+    const suggested = suggestedBarcodePortion(next.portions, next.basis ?? null);
     setPortionUnit(suggested.portionUnit);
     setAmount(suggested.amount);
   }
   function reset() {
-    setError(''); setProduct(null); setAmount(''); setUnit(''); setPortionUnit('');
+    setError(''); setProduct(null); setAmount(''); setPortionUnit('');
     return ++revision.current;
   }
   async function start(file?: File) {
@@ -152,7 +156,8 @@ export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
         </button>
       </>}
       <Field label="Upload barcode image" type="file" accept="image/jpeg,image/png,image/webp" disabled={saving || Boolean(pending)} onChange={imageChosen}/>
-      <Field label="Barcode digits" inputMode="numeric" autoComplete="off" maxLength={14} value={code} disabled={saving}
+      <Field label="Barcode digits" inputMode="numeric" autoComplete="off" maxLength={24} value={code} disabled={saving}
+        hint="Enter the full code. For a compressed UPC-E code, scan the printed nutrition label instead."
         onChange={(e: React.ChangeEvent<HTMLInputElement>) => { reset(); setPending(''); setCode(e.target.value); }}/>
       <button type="submit" className="button secondary" disabled={saving || Boolean(pending) || !code.trim()}>Find product</button>
     </form>
@@ -163,12 +168,11 @@ export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
       <p className="muted">{[product.brand, product.barcode, product.serving && 'Listed serving: ' + product.serving].filter(Boolean).join(' · ')}</p>
       <p><a href={product.source_url} target="_blank" rel="noreferrer">Source: Open Food Facts</a>. Compare this with your package. Catalog data can be incomplete; missing allergen information does not mean allergen-free.</p>
       <p><strong>Ingredients:</strong> {product.ingredients || 'Not listed'}<br/><strong>Allergens:</strong> {product.allergens || 'Not listed'}</p>
-      <details><summary>Nutrition label per 100 {unit === 'ml' ? 'mL' : unit === 'g' ? 'g' : 'g or 100 mL'}*</summary>
+      {!!unit && <details><summary>Nutrition per 100 {unit === 'ml' ? 'mL' : 'g'}</summary>
         <FoodNutrients values={product.nutrients}/>
-      </details>
-      <p className="muted">*Use the same unit as the nutrition panel on your package. Do not substitute milliliters for grams.</p>
-      {product.portions?.units?.serving && <p className="muted">Started with one listed serving. Change it to match how much you actually ate before saving.</p>}
-      {product.preview_token ? <Form label="Confirm & log packaged food" onSave={async (data: Record<string,string>) => {
+      </details>}
+      {product.preview_token && unit && product.portions?.units?.serving && <p className="muted">Started with one listed serving. Change it to match how much you actually ate before saving.</p>}
+      {product.preview_token && unit ? <Form label="Confirm & log packaged food" onSave={async (data: Record<string,string>) => {
         if (!canScale) throw new Error('Check the package unit and enter an amount from 0.1 to 5000.');
         if (savingRef.current) return;
         savingRef.current = true; setSaving(true);
@@ -180,8 +184,7 @@ export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
         } finally { savingRef.current = false; setSaving(false); }
       }}>
         <div className="form-grid">
-          <Field label="Nutrition label basis" required options={[[ '', 'Choose from the package'], ['g','Per 100 g'], ['ml','Per 100 mL']]} value={unit}
-            onChange={(e: React.ChangeEvent<HTMLSelectElement>) => {setUnit(e.target.value);setPortionUnit('');setAmount('');}}/>
+          <p>Label basis: <strong>per 100 {unit === 'ml' ? 'mL' : 'g'}</strong>. If the package differs, scan the printed label instead.</p>
           <Field label="Portion unit" options={[[ '', unit === 'ml' ? 'Milliliters (mL)' : unit === 'g' ? 'Grams (g)' : 'Choose label basis first'],
               ...Object.entries(choices).map(([name, value]) => [name, name[0].toUpperCase() + name.slice(1) + ' (' + portionText(value,unit) + ')'])]}
             disabled={!unit || saving} value={portionUnit}
@@ -194,14 +197,15 @@ export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
         {canScale && <details><summary>Your portion: {portionText(baseAmount, unit)} · {labelValue(product.nutrients, 'kcal', 'kcal', baseAmount / 100)}</summary>
           <FoodNutrients values={product.nutrients} portion={baseAmount / 100}/>
         </details>}
-      </Form> : <Alert>This match is missing one or more core nutrition values. Scan the printed nutrition label instead to fill the missing values.</Alert>}
+      </Form> : <Alert>{!unit ? 'The catalog did not verify whether this product is measured in grams or milliliters.' :
+        'The catalog is missing one or more core nutrition values.'} Scan the printed nutrition label instead.</Alert>}
     </div>}
     <div className="action-row"><button type="button" className="text-button" disabled={saving} onClick={scanLabel}>Scan the printed nutrition label instead</button>
     <button type="button" className="text-button" disabled={saving} onClick={manual}>Use the regular food log instead</button></div>
   </Modal>;
 }
 
-function usePhoneCamera() {
+export function usePhoneCamera() {
   const [available, setAvailable] = useState(false);
   useEffect(() => {
     const touch = window.matchMedia('(max-width: 1100px) and (pointer: coarse)');
@@ -213,8 +217,7 @@ function usePhoneCamera() {
   return available;
 }
 
-type LabelDraft = { basis: 'g' | 'ml'; nutrients: Record<'kcal' | 'protein' | 'carbs' | 'fat', number>; preview_token: string };
-const labelCore = facts.slice(0, 4) as readonly (readonly ['kcal' | 'protein' | 'carbs' | 'fat', string, string])[];
+type LabelDraft = { basis: 'g' | 'ml'; nutrients: Partial<Record<(typeof facts)[number][0], number>>; preview_token: string };
 
 export function FoodLabel({ close, onSaved, today, day, manual }: {
   close: () => void; onSaved: (day: string) => void; today: string; day: string; manual: () => void;
@@ -263,16 +266,22 @@ export function FoodLabel({ close, onSaved, today, day, manual }: {
         await api('/health/foods/label/log', 'POST', {
           food: values.food.trim(), preview_token: draft.preview_token, unit: draft.basis,
           amount: Number(values.amount), meal: values.meal, day: values.day,
-          nutrients: Object.fromEntries(labelCore.map(([key]) => [key, Number(values[key])]))
+          nutrients: Object.fromEntries(facts.filter(([key]) => values[key] !== '').map(([key]) =>
+            [key, Number(values[key]) / (key === 'sodium' ? 1000 : 1)]))
         });
         onSaved(values.day);
       } finally { saving.current = false; }
     }}>
-      <p role="status">Compare these editable values per 100 {unit} with the original. Enter the amount you actually ate.</p>
+      <p role="status">Compare these editable values per 100 {unit} with the original. Enter the amount you actually ate. Leave values that aren’t printed blank.</p>
       <Field label="Packaged food name" name="food" maxLength={200} required/>
       <div className="form-grid">
-        {labelCore.map(([key, label, measure]) => <Field key={key} label={label + ' (' + measure + ')'} name={key} type="number"
-          min={0} max={key === 'kcal' ? 1000 : 100} step="any" required defaultValue={String(draft.nutrients[key])}/>)}
+        {facts.map(([key, label, measure], i) => {
+          const value = draft.nutrients[key];
+          return <Field key={key} label={label + ' (' + measure + ')'} name={key} type="number" min={0}
+            max={key === 'kcal' ? 1000 : key === 'sodium' ? 100000 : 100}
+            step="any" inputMode="decimal" required={i < 4}
+            defaultValue={value == null ? '' : String(key === 'sodium' ? Number((value * 1000).toFixed(3)) : value)}/>;
+        })}
         <Field label={`Amount eaten (${unit})`} name="amount" type="number" min="0.1" max="5000" step="any" required/>
         <Field label="Meal" name="meal" options={meals} defaultValue="Lunch"/>
         <Field label="Date" name="day" type="date" defaultValue={day} max={today} required/>

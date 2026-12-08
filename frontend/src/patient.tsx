@@ -3,7 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Bell, CalendarDays, Check, ChevronRight, ClipboardList, Clock3, Droplets, FileText, Footprints, Heart, Moon, Pill as PillIcon, ScanLine, Sparkles, Stethoscope, UploadCloud, Utensils, X } from 'lucide-react';
 import { Add, after, Alert, api, AppointmentRow, Card, Chart, Confirm, count, day, DialogForm, downloadBlob, Empty, Field, Form, LinkButton, Modal, number, PageHead, Pill, Progress, readOriginalDocument, Row, State, title, units, useLoad, when } from './ui';
 import { prescriptionInput, PrescriptionFields } from './care';
-import { writtenDurationEnd, writtenStockUnits } from './prescription-draft.mjs';
+import { writtenDurationEnd, writtenReminderDraft, writtenStockUnits } from './prescription-draft.mjs';
 
 export function metricValue(items: any[], metric: string, d: string) {
   const values = items.filter(item => item.metric === metric && item.day === d);
@@ -122,38 +122,40 @@ export function Dashboard({ info, user, go, run }: any) {
 
 function MedicineFields({ initial = {}, today }: any) {
   const linked = Boolean(initial.prescription);
-  const [extraTimes, setExtraTimes] = useState<number[]>([]);
-  const nextTime = useRef(1);
+  const draftTimes = linked ? writtenReminderDraft(initial.frequency) : [''];
+  const [extraTimes, setExtraTimes] = useState<number[]>(() => draftTimes.slice(1).map((_, i) => i + 1));
+  const nextTime = useRef(draftTimes.length);
   const [start, setStart] = useState(linked ? '' : today);
-  const [end, setEnd] = useState('');
-  const [usedSuggestion, setUsedSuggestion] = useState(false);
+  const [manualEnd, setManualEnd] = useState<string | null>(null);
+  const [quantity, setQuantity] = useState('');
   const stock = linked ? writtenStockUnits(initial.dose) : null;
-  const suggestedEnd = linked ? writtenDurationEnd(start, initial.duration) : null;
+  const suggestedEnd = writtenDurationEnd(start, initial.duration);
+  const end = manualEnd ?? suggestedEnd ?? '';
+  const stockRequired = quantity !== '';
   return <>
-    {linked && <Alert>Draft from a saved prescription. Check the details and choose reminder times before saving.
+    {linked && <Alert>Draft from a saved prescription. Confirm the start date and check every reminder time before saving.
       {initial.duration && <> Written duration: {initial.duration}.</>}</Alert>}
     <div className="form-grid">
       <Field label="Medicine name" name="name" defaultValue={initial.name || ''} required maxLength={200}/>
       <Field label="Dose as prescribed" name="dose" defaultValue={initial.dose || ''} required maxLength={200}/>
       <Field label="Frequency from prescription" name="frequency" defaultValue={initial.frequency || ''} required maxLength={200}/>
-      <Field label="First reminder time" name="first" type="time" step={60} required/>
-      <Field label="Start date" name="start" type="date" value={start} onChange={(e: React.ChangeEvent<HTMLInputElement>) => {
-        setStart(e.target.value);
-        if (usedSuggestion) { setEnd(''); setUsedSuggestion(false); }
-      }} required/>
+      <Field label="First reminder time" name="first" type="time" step={60} defaultValue={draftTimes[0]} required/>
+      <Field label="Start date" name="start" type="date" value={start} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setStart(e.target.value)} required/>
       <Field label="End date" name="end" type="date" min={start || undefined} value={end}
-        onChange={(e: React.ChangeEvent<HTMLInputElement>) => { setEnd(e.target.value); setUsedSuggestion(false); }} required/>
-      {suggestedEnd && !end && <button className="button secondary small" type="button"
-        onClick={() => { setEnd(suggestedEnd); setUsedSuggestion(true); }}>Use written duration</button>}
-      <Field label="Quantity remaining" name="quantity" type="number" min="0" max="100000"/>
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setManualEnd(e.target.value)} required
+        hint={suggestedEnd && manualEnd === null ? 'Prefilled from the written duration; review or edit it.' : undefined}/>
+      {suggestedEnd && manualEnd !== null && manualEnd !== suggestedEnd && <button className="button secondary small" type="button"
+        onClick={() => setManualEnd(null)}>Use written duration</button>}
+      <Field label="Quantity remaining" name="quantity" type="number" min="0" max="100000" value={quantity}
+        onChange={(e: React.ChangeEvent<HTMLInputElement>) => setQuantity(e.target.value)} hint="Optional. Leave blank if you don’t track stock."/>
       <Field label="Refill alert at (units)" name="threshold" type="number" defaultValue="5" min="0" max="10000" required/>
       <Field label="Stock used per dose" name="dosage_quantity" type="number" step="any" min="0.1" max="100"
-        defaultValue={stock?.quantity ?? (linked ? undefined : 1)} required
-        hint={linked && !stock ? 'Enter the inventory units used for a dose. Do not enter the medicine strength.' : undefined}/>
-      <Field label="Stock unit" name="dosage_unit" defaultValue={stock?.unit ?? (linked ? undefined : 'unit')} required maxLength={200}/>
+        defaultValue={stock?.quantity ?? (linked ? undefined : 1)} required={stockRequired}
+        hint={linked && !stock ? 'Required only when tracking stock. Do not enter the medicine strength.' : undefined}/>
+      <Field label="Stock unit" name="dosage_unit" defaultValue={stock?.unit ?? (linked ? undefined : 'unit')} required={stockRequired} maxLength={200}/>
     </div>
     {extraTimes.map((id, index) => <div key={id} className="form-grid">
-      <Field label={`Reminder time ${index + 2}`} name={`reminder_${id}`} type="time" step={60} required/>
+      <Field label={`Reminder time ${index + 2}`} name={`reminder_${id}`} type="time" step={60} defaultValue={draftTimes[id] || ''} required/>
       <button className="button secondary small" type="button"
         aria-label={`Remove reminder time ${index + 2}`}
         onClick={() => setExtraTimes(times => times.filter(time => time !== id))}>Remove</button>
@@ -201,6 +203,9 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
   const close = () => setModal('');
   const historyState = useLoad(modal === 'history' && target ? '/health/medicines/' + target.id + '/history' : null, version);
   const isToday = (m: any) => m.status !== 'stopped' && m.start <= info.today && m.end >= info.today;
+  const openSchedule = (prescription: string, medicine: any) => {
+    setTarget({...medicine, prescription}); setModal('medicine');
+  };
   const log = (values: any) => {
     const times = [values.first, ...Object.entries(values)
       .filter(([key]) => key.startsWith('reminder_')).map(([, value]) => value)];
@@ -212,7 +217,7 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
     return api('/health/medicines', 'POST', {
       name:values.name, dose:values.dose, frequency:values.frequency, start:values.start, end:values.end,
       times, quantity:number(values.quantity), threshold:Number(values.threshold),
-      dosage_quantity:Number(values.dosage_quantity), dosage_unit:values.dosage_unit,
+      dosage_quantity:number(values.dosage_quantity), dosage_unit:values.dosage_unit.trim() || null,
       prescription:target?.prescription || null
     });
   };
@@ -253,11 +258,15 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
         </div>
       </Card>
     </div>}
-    {modal === 'medicine' && <DialogForm title="Add medicine schedule" close={close} label="Save schedule" onSave={log} onDone={change}>
+    {modal === 'medicine' && <DialogForm title="Add medicine schedule" close={close} label="Save schedule" onSave={log} onDone={() => {setTab('list'); change();}}>
       <MedicineFields initial={target || {}} today={info.today}/></DialogForm>}
     {modal === 'stock' && <DialogForm title={'Refill stock for ' + target.name} close={close} label="Update stock" onDone={change}
-      onSave={(values: any) => api('/health/medicines/' + target.id + '/stock','PATCH',{quantity:Number(values.quantity)})}>
+      onSave={(values: any) => api('/health/medicines/' + target.id + '/stock','PATCH',{
+        quantity:Number(values.quantity), dosage_quantity:Number(values.dosage_quantity), dosage_unit:values.dosage_unit,
+      })}>
       <Field label="New quantity remaining" name="quantity" type="number" defaultValue={target.quantity ?? ''} min="0" max="100000" required/>
+      <Field label="Stock used per dose" name="dosage_quantity" type="number" defaultValue={target.dosage_quantity ?? ''} min="0.1" max="100" step="any" required/>
+      <Field label="Stock unit" name="dosage_unit" defaultValue={target.dosage_unit ?? ''} maxLength={200} required/>
     </DialogForm>}
     {modal === 'dose' && <DoseDialog medicines={medicines} today={info.today} close={close} change={change}/>}
     {modal === 'remove' && <Confirm title="Delete this record?" close={close} label="Delete record" onDone={change}
@@ -265,7 +274,7 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
     {modal === 'rx' && <DialogForm title="Add a prescription" close={close} label="Save prescription" onDone={change}
       onSave={(values: any) => api('/health/prescriptions','POST',prescriptionInput(values))}><PrescriptionFields/></DialogForm>}
     {modal === 'upload' && <UploadDialog category="prescription" close={close} onUploaded={(document: any) => { setTarget(document); setModal('document'); change(); }}/>}
-    {modal === 'document' && <DocumentReview doc={target} today={info.today} close={close} change={change}/>}
+    {modal === 'document' && <DocumentReview doc={target} today={info.today} close={close} change={change} onSchedule={openSchedule}/>}
     {modal === 'history' && target && <Modal title={'Dose history · ' + target.name} close={close}>
       <State state={historyState}>{(events: any[]) => events.length ? events.map((ev: any) =>
         <Row key={ev.id} Icon={Clock3} title={day(ev.day) + ' · ' + ev.time.slice(0,5)} note={(ev.previous ? ev.previous + ' → ' : '') + ev.status + ' · ' + when(ev.changed, info.profile.timezone)}/>)
@@ -274,7 +283,7 @@ export function Medicines({ info, change, run, version, withDocumentAccess }: an
     {modal === 'view' && <Modal title="Prescription details" close={close}>
       <p className="muted">By {target.author} · {when(target.created, info.profile.timezone)}</p>
       {target.medicines.map((d: any, i: number) => <Row key={i} Icon={PillIcon} title={d.name} note={[d.dose,d.frequency,d.duration].join(' · ')}>
-        <button className="button small secondary" onClick={() => {setTarget({...d,prescription:target.id});setModal('medicine');}}>Create schedule</button>
+        <button className="button small secondary" onClick={() => openSchedule(target.id, d)}>Create schedule</button>
       </Row>)}{target.instructions && <p>{target.instructions}</p>}
     </Modal>}
   </>;
@@ -459,7 +468,7 @@ function sourceNoteDraft(item: any) {
   return result;
 }
 
-function DocumentReview({ doc, today, close, change }: any) {
+function DocumentReview({ doc, today, close, change, onSchedule }: any) {
   const [revision, setRevision] = useState(0);
   const [added, setAdded] = useState<any>({});
   const [preview, setPreview] = useState(false);
@@ -577,10 +586,15 @@ function DocumentReview({ doc, today, close, change }: any) {
         <h3>{isLab ? 'Lab results' : 'Prescription medicines'}</h3>
         {[...(!isLab ? item.candidates || [] : []), {}].map((candidate, i) => {
         const saved = added[i] || (candidate.status === 'confirmed' ? {outcome: 'confirmed', linked_record_id: candidate.linked_record_id} : null);
+        const medication = saved?.medication || candidate.confirmed?.medicines?.[0];
         return <details key={candidate.candidate_id || i} open={i === 0 && !!candidate.candidate_id || undefined}>
           <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : (isLab ? 'Enter a lab result manually' : 'Enter a prescription manually')}{saved ? ' · Saved' : ''}</summary>
           {candidate.source_page > 0 && <p className="muted">Page {candidate.source_page}{candidate.source_text ? <>: <q>{candidate.source_text}</q></> : ''}. Compare with the original before confirming.</p>}
-          {saved ? <p className="muted">Confirmed ({saved.outcome}){saved.linked_record_id ? ' · Record ' + saved.linked_record_id : ''}.</p> : <Form onSave={async (v: any) => {
+          {saved ? <>
+            <p className="muted">{isLab ? 'Confirmed lab result.' : 'Confirmed prescription. A reminder schedule is saved separately.'}</p>
+            {!isLab && onSchedule && saved.linked_record_id && medication && <button type="button" className="button small secondary"
+              onClick={() => onSchedule(saved.linked_record_id, medication)}>Review reminder schedule</button>}
+          </> : <Form onSave={async (v: any) => {
             const payload = isLab
               ? {candidate_id: candidate.candidate_id || null, lab: labInput(v)}
               : {candidate_id: candidate.candidate_id || null, prescription: prescriptionInput(v)};
@@ -591,7 +605,7 @@ function DocumentReview({ doc, today, close, change }: any) {
             const key = candidate.candidate_id ? 'confirm-' + item.id + '-' + candidate.candidate_id : manualDraft.current!.key;
             const res = await api('/health/documents/' + item.id + '/confirm', 'POST', {idempotency_key: key, items: [payload]});
             const outcome = res.items?.[0] || {outcome: 'confirmed'};
-            setAdded((current: any) => ({...current, [i]: outcome}));
+            setAdded((current: any) => ({...current, [i]: {...outcome, medication:payload.prescription?.medicines[0]}}));
             setRevision(n => n + 1);
             change();
           }} label={isLab ? 'Confirm lab result' : 'Confirm prescription'}>

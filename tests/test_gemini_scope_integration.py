@@ -84,13 +84,14 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
         with connect() as db:
             db.execute("UPDATE users SET email_verified=1 WHERE id=?", (uid,))
         assert client.get("/api/education/ml-status").json()["gemini_consent_version"] == "public-wellness-v1"
-        assert chat({"question": question["question"]})["provider_mode"] == "deterministic_extractive"
+        assert client.get("/api/education/ml-status").json()["gemini_choice"] is None
+        assert chat(question)["provider_mode"] == "deterministic_extractive"
         assert not sent
         assert client.post("/api/education/chat", json={**question, "gemini_consent": "previous"}).status_code == 422
         other = TestClient(app, headers={"X-WellNexa-Request": "1"})
         outsider = other.post("/api/auth/register", json={
             "name": "Other test patient", "email": f"other-{uuid.uuid4().hex}@example.invalid",
-            "password": "Example-qA-Only!123",
+            "password": "Example-qA-Only!123", "nexa_consent": "public-wellness-v1",
         })
         assert outsider.status_code == 201
         with connect() as db:
@@ -103,6 +104,12 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
         assert chat({"question": "Show my sleep", "use_records": True}, 403)
         assert not sent
         assert chat({"question": "What does HbA1c measure?"})["provider_mode"] == "deterministic_extractive"
+        assert not sent
+        assert client.put("/api/education/gemini-choice", json={"choice": "public-wellness-v1"}).status_code == 200
+        assert client.post("/api/auth/logout").status_code in (200, 204)
+        assert client.post("/api/auth/login", json={"email": email, "password": "Example-qA-Only!123"}).status_code == 200
+        assert client.get("/api/education/ml-status").json()["gemini_choice"] == "public-wellness-v1"
+        assert chat({"question": question["question"]})["provider_mode"] == "deterministic_extractive"
         assert not sent
         result = chat(question)
         assert result["provider_mode"] == "gemini_grounded" and result["sources"][0]["title"] == "About sleep"
@@ -135,9 +142,14 @@ def test_live_request_adapter_only_sends_public_content_and_fails_closed(monkeyp
         assert not other.get("/api/education/ml-status").json()["gemini_public_wellness_configured"]
         monkeypatch.setenv("WELLNEXA_GEMINI_ADULT_BETA_ENABLED", "1")
         assert other.get("/api/education/ml-status").json()["gemini_public_wellness_configured"]
+        assert other.get("/api/education/ml-status").json()["gemini_choice"] == "public-wellness-v1"
         assert other.post("/api/education/chat", json=question).json()["provider_mode"] == "gemini_grounded"
         assert len(sent) == 6
         assert outsider.json()["id"] not in json.dumps(sent[-1])
+        assert other.put("/api/education/gemini-choice", json={"choice": "regular"}).status_code == 200
+        assert other.get("/api/education/ml-status").json()["gemini_choice"] == "regular"
+        assert other.post("/api/education/chat", json=question).json()["provider_mode"] == "deterministic_extractive"
+        assert client.get("/api/education/ml-status").json()["gemini_choice"] == "public-wellness-v1"
         monkeypatch.delenv("WELLNEXA_GEMINI_ADULT_BETA_USER_IDS")
         assert other.post("/api/education/chat", json=question).json()["provider_mode"] == "deterministic_extractive"
         assert len(sent) == 6

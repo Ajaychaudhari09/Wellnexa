@@ -14,7 +14,8 @@ from .store import SIGNING_KEY, now, uid
 
 SOURCE = 'Open Food Facts'
 _BASE = 'https://world.openfoodfacts.org/api/v2/product/'
-_FIELDS = 'code,product_name,brands,serving_size,ingredients_text,allergens,allergens_tags,nutriments'
+_FIELDS = ('code,product_name,brands,quantity,product_quantity_unit,serving_size,'
+           'serving_quantity_unit,ingredients_text,allergens,allergens_tags,nutriments')
 _AUDIENCE = 'wellnexa-food-barcode'
 _MAX_BYTES = 262_144
 NUTRIENTS = {
@@ -73,6 +74,21 @@ def _read_product(code):
         return json.loads(body)
 
 
+def _basis(product, serving, portions):
+    # OFF normalizes both per-100-g and per-100-mL values to the same _100g keys.
+    # A serving of 30 g and a 1 L package do not establish a valid conversion.
+    def units(text):
+        found = re.findall(r"[0-9]\s*(kg|g|cl|dl|ml|l)\b", text.casefold())
+        return {"g" if unit in {"kg", "g"} else "ml" for unit in found}
+
+    candidates = units(serving) | units(_text(product.get("quantity")))
+    candidates |= {unit for key in ("product_quantity_unit", "serving_quantity_unit")
+                   if (unit := _text(product.get(key)).lower()) in {"g", "ml"}}
+    if portions:
+        candidates.add(portions["basis"])
+    return next(iter(candidates)) if len(candidates) == 1 else None
+
+
 def lookup(raw):
     code = gtin(raw)
     try:
@@ -96,9 +112,11 @@ def lookup(raw):
     tagged = ', '.join(_text(value, 60).removeprefix('en:') for value in tags[:20] if isinstance(value, str)) if isinstance(tags, list) else ''
     nutrients = {name: _number(values.get(field), cap) for name, (field, cap) in NUTRIENTS.items()}
     serving = _text(product.get('serving_size'))
+    portions = label_portions(serving)
+    basis = _basis(product, serving, portions)
     return {
         'barcode': code, 'food': name, 'brand': _text(product.get('brands')),
-        'serving': serving, 'portions': label_portions(serving),
+        'serving': serving, 'basis': basis, 'portions': portions if basis else None,
         'ingredients': _text(product.get('ingredients_text'), 2000),
         'allergens': _text(product.get('allergens'), 600) or tagged,
         'nutrients': nutrients, 'source': SOURCE,
@@ -111,9 +129,9 @@ def _key():
 
 
 def issue_preview(product, owner):
-    if any(product['nutrients'][key] is None for key in CORE):
+    if not product['basis'] or any(product['nutrients'][key] is None for key in CORE):
         return None
-    entry = {key: product[key] for key in ('food', 'barcode', 'nutrients', 'portions')}
+    entry = {key: product[key] for key in ('food', 'barcode', 'nutrients', 'portions', 'basis')}
     return jwt.encode({'sub': owner, 'aud': _AUDIENCE, 'exp': now() + 900, 'jti': uid(), 'entry': entry},
                       _key(), algorithm='HS256')
 

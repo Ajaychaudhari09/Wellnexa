@@ -92,7 +92,12 @@ def lab_candidate(line, day):
     return result, repaired
 
 
-FREQUENCY = re.compile(r"\b(?:once daily|twice daily|three times daily|four times daily|once a day|every \d+ hours?|[01]-[01]-[01]|at bedtime|as needed)\b", re.I)
+CLOCK = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
+FREQUENCY = re.compile(
+    rf"\b(?:(?:once daily|twice daily|(?:two|three|four|[234]) times daily|once a day|twice a day|daily)"
+    rf"(?:\s+at\s+{CLOCK}(?:\s*(?:,|\band\b)\s*{CLOCK}){{0,3}})?|"
+    r"every \d+ hours?|[01]-[01]-[01]|at bedtime|as needed)\b", re.I,
+)
 DURATION = re.compile(r"\b(?:for\s+)?(\d+\s+(?:days?|weeks?|months?))\b", re.I)
 STRENGTH = re.compile(r"\b\d+(?:\.\d+)?\s*(?:mg\s*/\s*m[lL]|mcg|[µμ]g|mg|g|mL|IU|%)" r"(?![\w.])", re.I)
 FORM = re.compile(r"\b(?:eye drops?|ear drops?|nasal (?:spray|drops?)|tablets?|capsules?|ointment|cream|gel|syrup|solution|suspension|injection)\b", re.I)
@@ -232,9 +237,13 @@ def medicine_line(line):
         r"\b(?:weight|height|allerg(?:y|ies)|follow[- ]?up|diagnosis|patient|signature|quantity|dispense|instructions|recommended|recheck|continue|review|stop)\b", name, re.I
     ):
         return None
+    # Preserve qualifiers after the recognized frequency (for example “if needed”);
+    # do not shorten a conditional instruction to a seemingly fixed schedule.
+    freq_end = duration.start() if frequency and duration and duration.start() >= frequency.end() else len(content)
+    printed_frequency = content[frequency.start():freq_end].strip(" \t:;,|–—-") if frequency else ""
     return {"name": name, "strength": strength[0] if strength else "",
             "form": form[0] if form else prefixed_form[1] if prefixed_form else "",
-            "dose": dose[0] if dose else "", "frequency": frequency[0] if frequency else "",
+            "dose": dose[0] if dose else "", "frequency": printed_frequency,
             "duration": duration[1] if duration else ""}
 
 
