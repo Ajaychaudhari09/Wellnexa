@@ -90,7 +90,10 @@ def claim(owner, expected_provider, clock):
         if not user or not account_active(db, owner) or provider() != expected_provider:
             return None
         rows = entries(db, owner, ["reminder", "reminder_state", "medicine", "dose"])
-        for item in schedule(db, user, rows, appointments(db, user), get_profile(db, owner), stamp=clock):
+        occurrences = schedule(db, user, rows, appointments(db, user), get_profile(db, owner), stamp=clock)
+        # An appointment expires at its start time. Other due reminders should
+        # not delay it when several items become eligible on the same pass.
+        for item in sorted(occurrences, key=lambda item: ("appointment_at" not in item, item.get("appointment_at", item["when"]))):
             due_at = email_due_at(item, user["enabled_since"], clock)
             if due_at is None:
                 continue

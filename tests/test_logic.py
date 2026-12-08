@@ -86,7 +86,7 @@ def make_verified_doctor():
 # --- 1. Care / Appointment date, timezone, and state transition tests ---
 
 def test_appointment_booking_date_and_timezone_boundaries(patient_client):
-    _, doc = make_verified_doctor()
+    doc_client, doc = make_verified_doctor()
     doc_id = doc["id"]
 
     # Naive datetime rejected
@@ -108,6 +108,7 @@ def test_appointment_booking_date_and_timezone_boundaries(patient_client):
     # Offset crossing UTC midnight stores exact UTC epoch
     ist = ZoneInfo("Asia/Kolkata")
     ist_dt = (datetime.now(ist) + timedelta(days=2)).replace(hour=0, minute=30, second=45, microsecond=0)
+    assert doc_client.post("/api/doctor/availability", json={"when": ist_dt.isoformat()}).status_code == 200
     res = patient_client.post("/api/appointments", json={"doctor": doc_id, "when": ist_dt.isoformat()})
     assert res.status_code == 201, res.text
     appt_id = res.json()["id"]
@@ -133,6 +134,7 @@ def test_appointment_state_transitions_and_authorization(patient_client):
     doc_id = doc["id"]
 
     future = (datetime.now(timezone.utc) + timedelta(days=2)).replace(second=0, microsecond=0).isoformat()
+    assert doc_client.post("/api/doctor/availability", json={"when": future}).status_code == 200
     appt_id = patient_client.post("/api/appointments", json={"doctor": doc_id, "when": future}).json()["id"]
 
     # Unauthorized other patient cannot cancel or view
@@ -169,6 +171,7 @@ def test_appointment_state_transitions_and_authorization(patient_client):
 
     # Expired approval (slot <= now() while still requested) rejected
     future2 = (datetime.now(timezone.utc) + timedelta(days=3)).replace(second=0, microsecond=0).isoformat()
+    assert doc_client.post("/api/doctor/availability", json={"when": future2}).status_code == 200
     appt2_id = patient_client.post("/api/appointments", json={"doctor": doc_id, "when": future2}).json()["id"]
     with connect() as db:
         db.execute("UPDATE appointments SET slot=? WHERE id=?", (now() - 10, appt2_id))
@@ -181,6 +184,38 @@ def test_appointment_state_transitions_and_authorization(patient_client):
     with connect() as db:
         db.execute("UPDATE appointments SET slot=? WHERE id=?", (now() - 120, ext_id))
     assert patient_client.patch(f"/api/appointments/{ext_id}", json={"status": "completed"}).status_code == 200
+
+
+def test_only_published_availability_can_be_booked_or_rescheduled(patient_client):
+    clinician, doc = make_verified_doctor()
+    doctor_id = doc["id"]
+    availability = f"/api/doctors/{doctor_id}/slots"
+    target = (datetime.now(timezone.utc) + timedelta(days=1)).replace(second=0, microsecond=0)
+    later = target + timedelta(hours=30)
+    payload = {"doctor": doctor_id, "when": target.isoformat()}
+    assert patient_client.get(availability).json() == {"slots": [], "duration_minutes": 30}
+    assert patient_client.post("/api/appointments", json=payload).status_code == 409
+    assert patient_client.post("/api/doctor/availability", json=payload).status_code == 403
+    for opened in (target, later):
+        assert clinician.post("/api/doctor/availability", json={"when": opened.isoformat()}).status_code == 200
+    assert clinician.post("/api/doctor/availability", json={"when": (target + timedelta(minutes=15)).isoformat()}).status_code == 409
+    assert patient_client.get(availability).json()["slots"] == [target.timestamp(), later.timestamp()]
+    confirmed_request = patient_client.post("/api/appointments", json=payload)
+    assert confirmed_request.status_code == 201
+    assert confirmed_request.json()["status"] == "requested"
+    ident = confirmed_request.json()["id"]
+    assert patient_client.get(availability).json()["slots"] == [later.timestamp()]
+    assert not any(it["id"] == "visit." + ident for it in patient_client.get("/api/health/workspace").json()["reminders"])
+    assert clinician.patch("/api/appointments/" + ident, json={"status": "approved"}).status_code == 200
+    reminder = next(it for it in patient_client.get("/api/health/workspace").json()["reminders"] if it["id"] == "visit." + ident)
+    assert reminder["when"] == int(target.timestamp()) - 3600
+    assert patient_client.patch("/api/appointments/" + ident + "/time", json={"when": (target + timedelta(hours=9)).isoformat()}).status_code == 409
+    moved = patient_client.patch("/api/appointments/" + ident + "/time", json={"when": later.isoformat()})
+    assert moved.json()["status"] == "requested"
+    assert not any(it["id"] == "visit." + ident for it in patient_client.get("/api/health/workspace").json()["reminders"])
+    assert patient_client.get(availability).json()["slots"] == [target.timestamp()]
+    assert clinician.delete("/api/doctor/availability/" + str(int(target.timestamp()))).status_code == 200
+    assert patient_client.get(availability).json()["slots"] == []
 
 
 # --- 2. Future-dose guard, measurements, patient-local dates, DST ---

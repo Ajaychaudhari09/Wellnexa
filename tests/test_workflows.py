@@ -64,9 +64,6 @@ def lab(browser, document=None):
     return response.json()["id"]
 
 
-def book(browser, doctor, hours=48):
-    return browser.post("/api/appointments", json={"doctor": doctor, "when": (datetime.now(timezone.utc) + timedelta(hours=hours)).replace(second=0, microsecond=0).isoformat(), "reason": "Synthetic review"})
-
 
 def test_admin_account_activity(guest):
     admin = administrator()
@@ -99,14 +96,17 @@ def test_patient_doctor_admin_and_consent(guest):
     assert guest.get("/api/doctors").json()[0]["id"] == doctor["id"]
 
     row = lab(guest)
-    visit = book(guest, doctor["id"])
+    slot = (datetime.now(timezone.utc) + timedelta(hours=4)).replace(second=0, microsecond=0)
+    assert clinician.post("/api/doctor/availability", json={"when": slot.isoformat()}).status_code == 200
+    visit = guest.post("/api/appointments", json={"doctor": doctor["id"], "when": slot.isoformat()})
     assert visit.status_code == 201, visit.text
     ident = visit.json()["id"]
-    assert book(other, doctor["id"]).status_code == 409
+    assert other.post("/api/appointments", json={"doctor": doctor["id"], "when": slot.isoformat()}).status_code == 409
     next_slot = datetime.fromtimestamp(guest.get("/api/appointments").json()[0]["when"], timezone.utc)
     overlaps = {"doctor": doctor["id"], "when": (next_slot + timedelta(minutes=15)).isoformat()}
     assert other.post("/api/appointments", json=overlaps).status_code == 409
     after_slot = {**overlaps, "when": (next_slot + timedelta(minutes=30)).isoformat()}
+    assert clinician.post("/api/doctor/availability", json={"when": after_slot["when"]}).status_code == 200
     assert other.post("/api/appointments", json=after_slot).status_code == 201
     assert other.patch(f"/api/appointments/{ident}", json={"status": "cancelled"}).status_code == 404
     assert guest.patch(f"/api/appointments/{ident}", json={"status": "approved"}).status_code == 409

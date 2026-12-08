@@ -130,23 +130,28 @@ const clip = text => text.replace(/\s+/g,' ').trim();
       await button(p.getByRole('dialog'),/^close(?: dialog)?$/i).last().click();
     });
     await step('Doctor alerts, pending status, early date rejection, approve, decline and clinician-issued prescription',async()=>{
-      await go(p,'Doctors & visits'); await shown(p.getByText('Booking directory',{exact:true}));
+      await go(p,'Doctors & visits'); await shown(p.getByText('Available doctors',{exact:true}));
       const request=async(minutes,reason)=>{
-        await button(p,'Request appointment').first().click();
-        const visit=dialog(p,'Request an appointment');
+        await button(p,'Book appointment').first().click();
+        const visit=dialog(p,'Book an appointment');
         assert.equal(await field(visit,'doctor').locator('option').count(),11,
           'Expected ten demo clinicians plus the unselected placeholder');
         await field(visit,'doctor').selectOption({label:'Dr. Arjun Mehta (demo, manual)'});
-        await field(visit,'when').fill(utcLocal(-10));
-        assert.equal(await field(visit,'when').evaluate(e=>e.validity.rangeUnderflow),true);
-        await field(visit,'when').fill(utcLocal(minutes)); await field(visit,'reason').fill(reason);
+        const id=await field(visit,'doctor').inputValue();
+        const {slots}=await read(p,'/doctors/'+id+'/slots');
+        const target=slots.find(t=>t*1000>=Date.now()+minutes*60000);
+        assert(Number.isFinite(target));
+        const selectedDate=new Date(target*1000).toISOString().slice(0,10);
+        await field(visit,'bookingDate').selectOption(selectedDate);
+        await field(visit,'slot').selectOption(String(target));
+        await field(visit,'reason').fill(reason);
         await save(visit,'Request appointment');
         const latest=(await read(p,'/appointments')).find(r=>r.reason===reason);
         assert.equal(latest.status,'requested');
         assert(!(await workspace(p)).reminders.some(r=>r.id==='visit.'+latest.id));
         return latest;
       };
-      approved=await request(46,approvedReason); declined=await request(165,declinedReason);
+      approved=await request(0,approvedReason); declined=await request(165,declinedReason);
       await d.goto(pageUrl);await button(d,'Doctor demo').click();
       await shown(d.getByText(/\d+ appointment requests awaiting your decision/));
       await button(d,'Review requests').click();

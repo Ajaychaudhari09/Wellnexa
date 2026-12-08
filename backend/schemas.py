@@ -251,6 +251,10 @@ class Appointment(Input):
     reason: Note = ""
 
 
+class AvailabilitySlot(Input):
+    when: datetime
+
+
 class Decision(Input):
     status: Literal["approved", "declined", "completed", "cancelled"]
 

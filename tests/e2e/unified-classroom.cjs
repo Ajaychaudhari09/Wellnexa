@@ -50,11 +50,12 @@ const alias='qa-'+randomBytes(5).toString('hex'), password='Classroom-test-7493!
   assert.notEqual(account.id,(await get(outsider,'/auth/me')).id);
   assert.equal((await get(patient,'/doctors')).length,10);
   await nav(patient,'Doctors & visits').click();
-  await patient.getByRole('heading',{name:'Booking directory',exact:true}).waitFor();
-  await patient.getByRole('button',{name:'Request appointment',exact:true}).first().click();
-  const form=patient.getByRole('dialog',{name:'Request an appointment'});
+  await patient.getByRole('heading',{name:'Available doctors',exact:true}).waitFor();
+  await patient.getByRole('button',{name:'Book appointment',exact:true}).first().click();
+  const form=patient.getByRole('dialog',{name:'Book an appointment'});
   await form.locator('select[name=doctor]').selectOption({label:'Dr. Ishita Desai (demo, manual)'});
-  await form.locator('input[name=when]').fill(new Date(Date.now()+45*60000).toISOString().slice(0,16));
+  await form.getByLabel('Available date',{exact:true}).selectOption({index:1});
+  await form.getByLabel('Available time',{exact:true}).selectOption({index:1});
   const reason='Synthetic scheduling '+alias;
   await form.locator('[name=reason]').fill(reason);
   const booked=patient.waitForResponse(r=>new URL(r.url()).pathname==='/api/appointments'&&r.request().method()==='POST');

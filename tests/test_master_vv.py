@@ -66,6 +66,7 @@ def test_mandatory_negative_scenarios_and_abnormal_preservation():
         assert p1.post("/api/appointments", json={"doctor": d_unv["id"], "when": fut}).status_code == 404
 
         # 7 & 8. Patient or unverified doctor issuing official prescription rejected (403)
+        assert dc.post("/api/doctor/availability", json={"when": fut}).status_code == 200
         appt_id = p1.post("/api/appointments", json={"doctor": doc["id"], "when": fut}).json()["id"]
         assert dc.patch(f"/api/appointments/{appt_id}", json={"status": "approved"}).status_code == 200
         rx = {"medicines": [{"name": "Amoxicillin", "dose": "500mg", "frequency": "Twice daily", "duration": "5 days"}]}
@@ -114,6 +115,7 @@ def test_concurrent_exclusive_slot_booking_only_one_succeeds():
     dc, doc = verified_doctor()
     slot = (datetime.now(timezone.utc) + timedelta(days=5)).replace(second=0, microsecond=0).isoformat()
 
+    assert dc.post("/api/doctor/availability", json={"when": slot}).status_code == 200
     with TestClient(app, headers=HEAD) as p1, TestClient(app, headers=HEAD) as p2:
         reg(p1, "patient")
         reg(p2, "patient")

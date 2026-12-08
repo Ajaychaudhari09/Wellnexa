@@ -110,6 +110,7 @@ def proposal_flows(app, verify=None, packaged_food=False):
         review_local_doctor(admin, doc_account)
         assert any(d["id"] == doc_account["id"] for d in result(patient.get("/api/doctors")))
         slot = (datetime.now(timezone.utc) + timedelta(days=2)).replace(second=0, microsecond=0)
+        result(doctor.post("/api/doctor/availability", json={"when": slot.isoformat()}))
         visit = result(patient.post("/api/appointments", json={"doctor": doc_account["id"], "when": slot.isoformat()}), 201)
         result(doctor.patch(f"/api/appointments/{visit['id']}", json={"status": "approved"}))
         assert result(patient.get("/api/appointments"))[0]["status"] == "approved"

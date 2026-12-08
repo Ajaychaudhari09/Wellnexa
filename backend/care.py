@@ -1,4 +1,5 @@
 import os
+from bisect import bisect_right
 from datetime import datetime
 from hashlib import sha256
 
@@ -65,6 +66,93 @@ def visit(db, ident, owner, column):
     return row
 
 
+AVAILABILITY = "doctor_availability"
+BOOKING_HORIZON = 30 * 86400
+
+
+def published_slots(db, clinician_record, clock):
+    if demo_booking.mode_for(clinician_record["email"]):
+        # Simulated clinics can be rehearsed at any hour, across time zones.
+        first = (clock // VISIT_SECONDS + 1) * VISIT_SECONDS
+        return list(range(first, first + 14 * 86400, VISIT_SECONDS))
+    rows = entries(db, clinician_record["id"], [AVAILABILITY])
+    return [slot for slot in (rows[0]["slots"] if rows else []) if clock < slot <= clock + BOOKING_HORIZON]
+
+
+def free_slots(db, clinician_record, clock, owner=None, ignore=None):
+    slots = published_slots(db, clinician_record, clock)
+    if not slots:
+        return []
+    booked = db.execute("""SELECT id,slot FROM appointments
+        WHERE slot>? AND slot<? AND ((doctor=? AND status IN ('requested','approved'))
+          OR (patient=? AND status IN ('requested','approved','scheduled')))""",
+        (slots[0] - VISIT_SECONDS, slots[-1] + VISIT_SECONDS, clinician_record["id"], owner)).fetchall()
+    occupied = sorted(row["slot"] for row in booked if row["id"] != ignore)
+
+    def available(slot):
+        i = bisect_right(occupied, slot - VISIT_SECONDS)
+        return i == len(occupied) or occupied[i] >= slot + VISIT_SECONDS
+
+    return [slot for slot in slots if available(slot)]
+
+
+def require_published_slot(db, clinician_record, slot, clock):
+    if not clinician_record:
+        return  # explicitly logged outside visits do not book a clinic
+    if slot not in published_slots(db, clinician_record, clock):
+        raise HTTPException(409, "This doctor has not published that time. Choose an available slot.")
+
+
+@router.get("/doctors/{ident}/slots")
+def doctor_slots(ident: str, reschedule_id: str | None = None,
+                 db=Depends(transaction, scope="function"), user=Depends(patient)):
+    record = verified_doctor(db, ident)
+    if reschedule_id and visit(db, reschedule_id, user["id"], "patient")["doctor"] != ident:
+        raise HTTPException(404, "Appointment unavailable.")
+    return {"slots": free_slots(db, record, now(), user["id"], reschedule_id), "duration_minutes": 30}
+
+
+@router.get("/doctor/availability")
+def doctor_availability(db=Depends(transaction, scope="function"), user=Depends(doctor)):
+    record = verified_doctor(db, user["id"])
+    simulated = bool(demo_booking.mode_for(record["email"]))
+    return {"simulated": simulated, "slots": [] if simulated else published_slots(db, record, now())}
+
+
+def edit_availability(db, user, slot, adding):
+    record = verified_doctor(db, user["id"])
+    if demo_booking.mode_for(record["email"]):
+        raise HTTPException(409, "The classroom schedule is generated automatically.")
+    clock = now()
+    if not clock < slot <= clock + BOOKING_HORIZON:
+        raise HTTPException(422, "Publish a future time in the next 30 days.")
+    rows = entries(db, user["id"], [AVAILABILITY])
+    slots = published_slots(db, record, clock)
+    if adding:
+        if slot in slots:
+            return {"slots": slots}
+        if len(slots) >= 120 or any(abs(slot - other) < VISIT_SECONDS for other in slots):
+            raise HTTPException(409, "Choose a non-overlapping start time (up to 120 future slots).")
+        slots.append(slot)
+    else:
+        # Withdrawing a published slot never silently cancels a booking.
+        slots = [other for other in slots if other != slot]
+    slots.sort()
+    put(db, user["id"], AVAILABILITY, {"slots": slots}, rows[0]["id"] if rows else None)
+    audit(db, user["id"], "published" if adding else "withdrew", "appointment_availability")
+    return {"slots": slots}
+
+
+@router.post("/doctor/availability")
+def add_availability(data: S.AvailabilitySlot, db=Depends(transaction, scope="function"), user=Depends(doctor)):
+    return edit_availability(db, user, timestamp(data.when) // 60 * 60, True)
+
+
+@router.delete("/doctor/availability/{slot}")
+def remove_availability(slot: int, db=Depends(transaction, scope="function"), user=Depends(doctor)):
+    return edit_availability(db, user, slot, False)
+
+
 @router.get("/doctors")
 def doctors(db=Depends(transaction, scope="function"), user=Depends(patient)):
     result = []
@@ -72,7 +160,8 @@ def doctors(db=Depends(transaction, scope="function"), user=Depends(patient)):
         if not demo_booking.fixture_allowed(row["email"]) or not account_active(db, row["id"]):
             continue
         mode = demo_booking.mode_for(row["email"])
-        entry = {"id": row["id"], "name": row["name"]}
+        entry = {"id": row["id"], "name": row["name"],
+                 "next_available": next(iter(free_slots(db, row, now(), user["id"])), None)}
         if mode:
             entry["demo_booking"] = mode
             if row["email"] in demo_booking.SPECIALTIES:
@@ -121,6 +210,7 @@ def book(data: S.Appointment, db=Depends(transaction, scope="function"), user=De
     slot = slot // 60 * 60
     if slot <= now():
         raise HTTPException(422, "Choose a future appointment time.")
+    require_published_slot(db, clinician_record, slot, now())
     # The write transaction serializes this interval check and insert.
     lower, upper = slot - VISIT_SECONDS, slot + VISIT_SECONDS
     if db.execute("""SELECT 1 FROM appointments
@@ -141,7 +231,7 @@ def book(data: S.Appointment, db=Depends(transaction, scope="function"), user=De
     audit(db, user["id"], "booked", "appointments")
     if auto_demo:
         audit(db, clinician_record["id"], "demo_auto_approved", "appointments", user["id"])
-    return {"id": ident}
+    return {"id": ident, "status": status, "when": slot}
 
 
 @router.patch("/appointments/{ident}")
@@ -181,6 +271,7 @@ def reschedule(ident: str, data: S.AppointmentReschedule, db=Depends(transaction
         return {"id": ident, "status": row["status"], "when": slot}
     clinician_record = verified_doctor(db, row["doctor"]) if row["doctor"] else None
     auto_demo = bool(clinician_record and demo_booking.mode_for(clinician_record["email"]) == "automatic")
+    require_published_slot(db, clinician_record, slot, now())
     lower, upper = slot - VISIT_SECONDS, slot + VISIT_SECONDS
     if db.execute("""SELECT 1 FROM appointments WHERE id<>? AND patient=? AND slot>? AND slot<?
                      AND status IN ('requested','approved','scheduled') LIMIT 1""",

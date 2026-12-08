@@ -105,8 +105,10 @@ def test_doctor_role_without_grant_appointment_release_revoke_and_demo_absence()
                            "unit": "mg/dL", "day": "2026-01-02"})
         assert lab.status_code == 201
         assert patient.post("/api/health/journal", json={"body": "Non-shareable journal marker", "day": "2026-01-02"}).status_code == 201
+        when = (datetime.now(timezone.utc) + timedelta(hours=48)).replace(second=0, microsecond=0).isoformat()
+        assert clinician.post("/api/doctor/availability", json={"when": when}).status_code == 200
         booking = patient.post("/api/appointments", json={"doctor": clinician_id,
-            "when": (datetime.now(timezone.utc) + timedelta(hours=48)).replace(second=0, microsecond=0).isoformat(),
+            "when": when,
             "reason": "Synthetic review"})
         assert booking.status_code == 201, booking.text
         visit = booking.json()["id"]

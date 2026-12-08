@@ -80,7 +80,7 @@ def test_demo_booking_updates_priority_and_delivers_one_private_email(monkeypatc
                     db.execute("DELETE FROM entries WHERE owner=? AND kind IN ('medicine','dose')", (account["id"],))
                 assert patient.post("/api/grants", json={"doctor": auto[0]["id"], "categories": ["labs"],
                                                         "days": 3}).status_code == 422
-                due = (store.now() // 60 + 60 * 26) * 60
+                due = (store.now() // 1800 + 52) * 1800
                 new = patient.post("/api/appointments", json={"doctor": auto[0]["id"], "when": at(due),
                                                                "reason": "Synthetic private booking reason"})
                 assert new.status_code == 201, new.text
@@ -137,6 +137,12 @@ def test_demo_booking_updates_priority_and_delivers_one_private_email(monkeypatc
                 assert doctor.patch(f"/api/appointments/{ident}", json={"status": "approved"}).status_code == 200
                 assert doctor.get(notices).json() == baseline_notice
                 assert current_reminder(due - 7200)["appointment_at"] == due
+                assert current_reminder(due - 3600)["due"]
+                assert reminders.dispatch_one(account["id"], "mailpit", due - 86400)
+                approved_mail = server.messages.get(timeout=4)
+                assert approved_mail["To"] == account["email"]
+                assert manual["name"] not in approved_mail.get_body(preferencelist=("plain",)).get_content()
+                assert not reminders.dispatch_one(account["id"], "mailpit", due - 3600)
 
                 rejected = patient.post("/api/appointments", json={"doctor": manual["id"], "when": at(due + 7200)})
                 assert rejected.status_code == 201, rejected.text
@@ -166,7 +172,7 @@ def test_new_named_doctor_has_an_independent_approval_queue(monkeypatch, tmp_pat
         assert named["demo_booking"] == "manual" and named["specialty"] == "Eye care"
         assert doctor.post("/api/demo/doctor", json={"profile": "ishita-desai"}).json()["id"] == named["id"]
         assert other.post("/api/demo/doctor").json()["name"] == "Dr. Arjun Mehta"
-        slot = ((store.now() + 2700) // 60) * 60
+        slot = patient.get(f"/api/doctors/{named['id']}/slots").json()["slots"][0]
         booking = patient.post("/api/appointments", json={"doctor": named["id"], "when": at(slot)})
         assert booking.status_code == 201, booking.text
         ident = booking.json()["id"]

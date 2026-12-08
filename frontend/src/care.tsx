@@ -53,6 +53,43 @@ function nextMinute(now: number) {
   return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
 }
 
+function SlotPicker({ doctor, visit, version, tz }: {doctor: string; visit?: string; version: number; tz?: string}) {
+  const clock = useClock(true, 15000);
+  const [date, setDate] = useState('');
+  const [retry, setRetry] = useState(0);
+  const slots = useLoad(doctor ? '/doctors/' + encodeURIComponent(doctor) + '/slots' +
+    (visit ? '?reschedule_id=' + encodeURIComponent(visit) : '') : null, version + retry, false, true);
+  if (!doctor) return <p className="muted">Choose a doctor to see available dates.</p>;
+  const zone = tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const formatDay = new Intl.DateTimeFormat('sv-SE', {year:'numeric', month:'2-digit', day:'2-digit', timeZone:zone});
+  const formatTime = new Intl.DateTimeFormat('en-IN', {timeStyle:'short', timeZone:zone});
+  return <>
+    {slots.error && <button type="button" className="button secondary small" onClick={() => setRetry(n => n + 1)}>Reload available times</button>}
+    <State state={slots}>{({slots: values}: {slots: number[]}) => {
+      const grouped = new Map<string,number[]>();
+      for (const slot of values.filter(slot => slot * 1000 > clock)) {
+        const key = formatDay.format(slot * 1000);
+        grouped.set(key, [...(grouped.get(key) || []), slot]);
+      }
+      const selected = grouped.has(date) ? date : '';
+      if (!grouped.size) return <p role="status">This doctor has no open times. Choose another doctor or check back later.</p>;
+      return <>
+        <Field label="Available date" name="bookingDate" value={selected} required
+          onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setDate(event.target.value)}
+          options={ [['', 'Choose a date'], ...Array.from(grouped.keys()).map(key => [key, day(key)])]}/>
+        <Field key={selected} label="Available time" name="slot" required disabled={!selected}
+          hint={'30-minute visit · ' + zone} options={ [['', 'Choose a time'], ...(grouped.get(selected) || []).map(slot =>
+            [String(slot), formatTime.format(slot * 1000)])]}/>
+      </>;
+    }}</State>
+  </>;
+}
+
+function bookingTime(value: string) {
+  if (!/^\d+$/.test(value || '') || Number(value) * 1000 <= Date.now()) throw new Error('Choose an available date and time.');
+  return new Date(Number(value) * 1000).toISOString();
+}
+
 const reminderPresets: Record<string, {title: string, category: string}> = {
   food: {title:'Meal reminder', category:'food'},
   exercise: {title:'Exercise reminder', category:'exercise'},
@@ -66,33 +103,33 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const [modal, setModal] = useState(initialPreset ? 'reminder' : '');
   const openReminder = () => {setPreset(null);setModal('reminder');};
   const [target, setTarget] = useState<any>(null);
-  const [outside, setOutside] = useState(false);
   const [selectedDoctor, setSelectedDoctor] = useState('');
   const section = reminderOnly ? 'reminders' : tab;
-  const clock = useClock(modal === 'book' || modal === 'reminder' || modal === 'reschedule', 15000);
+  const clock = useClock(section === 'appointments' || modal === 'reminder', 15000);
   const [directoryVersion, retryDirectory] = useState(0);
-  const doctors = useLoad(section !== 'reminders' ? '/doctors' : null, version + directoryVersion, true);
+  const doctors = useLoad(section !== 'reminders' ? '/doctors' : null, version + directoryVersion + Math.floor(clock / 60000), true, true);
   const grants = useLoad(section === 'sharing' ? '/grants' : null, version, true);
   const access = useLoad(section === 'sharing' ? '/access' : null, version, true);
   const [preferencesRetry, retryPreferences] = useState(0);
-  const reminderPreferences = useLoad(section === 'reminders' ? '/health/reminder-preferences' : null, version + preferencesRetry, true, true);
+  const reminderPreferences = useLoad((section === 'reminders' || modal === 'book') ? '/health/reminder-preferences' : null, version + preferencesRetry, true, true);
   const tz = info.profile.timezone;
   const schedules = (info.rows || []).filter((item: any) => item.kind === "reminder" && ["daily", "weekly"].includes(item.repeat));
   const close = () => setModal('');
   const directory = doctors.error ? [] : (doctors.data || []);
   const shareDirectory = directory.filter((d: any) => d.demo_booking !== 'automatic');
-  const hasDoctors = directory.length > 0;
+  const bookableDoctors = directory.filter((d: any) => d.next_available);
+  const hasDoctors = bookableDoctors.length > 0;
   const showsDemo = directory.some((d: any) => d.demo_booking);
   const doctorLabel = (d: any) => d.demo_booking === 'automatic' ? d.name + ' (auto-confirm)' :
     d.demo_booking === 'manual' ? d.name + ' (demo, manual)' : d.name;
-  const opts = [showsDemo ? ['', 'Select a doctor'] : placeholder, ...directory.map((d: any) => [d.id, doctorLabel(d)])];
+  const opts = [showsDemo ? ['', 'Select a doctor'] : placeholder, ...bookableDoctors.map((d: any) => [d.id, doctorLabel(d)])];
   const shareOpts = [placeholder, ...shareDirectory.map((d: any) => [d.id, doctorLabel(d)])];
-  const book = () => { setSelectedDoctor(''); setOutside(!hasDoctors); setModal('book'); };
-  const externalBooking = outside || !hasDoctors;
-  const appointmentAction = hasDoctors ? 'Request appointment' : 'Log external appointment';
+  const book = (id = '') => { setSelectedDoctor(id); setModal('book'); };
+  const externalBooking = modal === 'outside';
+  const appointmentAction = 'Book appointment';
   return <>
     <PageHead title={reminderOnly ? 'Reminders' : 'Doctors & visits'} description={reminderOnly ? 'Manage reminders for the things you want to stay on top of.' : 'Book appointments, connect with doctors and manage what you share.'}>
-      {section === 'appointments' && <Add onClick={book}>{appointmentAction}</Add>}
+      {section === 'appointments' && <><button type="button" className="button secondary" onClick={() => setModal('outside')}>Log outside visit</button><Add onClick={() => book()}>{appointmentAction}</Add></>}
       {section === 'sharing' && shareDirectory.length > 0 && <Add onClick={() => setModal('share')}>Share records</Add>}
       {section === 'reminders' && <Add onClick={openReminder}>New reminder</Add>}
     </PageHead>
@@ -101,19 +138,21 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
       <Card title="Your appointments" note="Clinicians confirm requests before appointment reminders start. External visits are personal logs, not bookings.">
         {info.appointments.length ? info.appointments.map((item: any) => <AppointmentRow key={item.id} item={item} tz={tz}>
           {item.demo_booking && <Pill value="Demo only"/>}
+          {item.status === 'requested' && item.when * 1000 > clock && <span className="muted">Awaiting doctor confirmation</span>}
+          {item.status === 'requested' && item.when * 1000 <= clock && <span className="muted">Request expired</span>}
           {['requested','approved','scheduled'].includes(item.status) && <>
             {item.when * 1000 > clock && <button className="button small secondary" onClick={() => { setTarget(item); setModal('reschedule'); }}>Reschedule</button>}
             <button className="button small secondary" onClick={() => { setTarget(item); setModal('cancel'); }}>Cancel</button>
           </>}
           {item.status === 'scheduled' && item.when * 1000 < Date.now() && <button className="button small secondary" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Mark complete</button>}
-        </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={book}>{appointmentAction}</button>}>You don’t have any appointments yet.</Empty>}
+        </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={() => book()}>{appointmentAction}</button>}>You don’t have any appointments yet.</Empty>}
       </Card>
-      <Card title={showsDemo ? "Booking directory" : "Verified doctors"} note={showsDemo ? "Demo doctors are simulated and cannot provide care." : "Available for appointment requests and record sharing."}>
+      <Card title="Available doctors" note={showsDemo ? "Demo doctors are simulated and cannot provide care." : "Only verified doctors can publish booking availability."}>
         {doctors.error && <button type="button" className="button secondary small" onClick={() => retryDirectory(n => n + 1)}>Retry doctor list</button>}
         <State state={doctors}>{(rows: any[]) => rows.length ? rows.map(d => <Row key={d.id} Icon={Stethoscope} title={d.name}
           note={d.demo_booking === 'automatic' ? "Demo only · automatically confirms test bookings" :
-            d.demo_booking === 'manual' ? [d.specialty, "Demo only · choose this profile to confirm"].filter(Boolean).join(" · ") : "Registered clinician"}>
-          <Pill value={d.demo_booking ? "Demo only" : "Verified"}/></Row>) : <Empty Icon={Stethoscope}>No verified doctors yet. You can still log an external appointment.</Empty>}</State>
+            d.demo_booking === 'manual' ? [d.specialty, "Demo only · choose this profile to confirm"].filter(Boolean).join(" · ") : "Verified clinician"}>
+          {d.next_available ? <button type="button" className="button secondary small" onClick={() => book(d.id)}>See times</button> : <Pill value="No open times"/>}</Row>) : <Empty Icon={Stethoscope}>No verified doctors are listed yet. Logging an outside visit does not book it.</Empty>}</State>
       </Card>
     </div>}
     {section === 'sharing' && <div className="grid columns">
@@ -167,16 +206,36 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     </>}
     {modal === 'stop-reminder' && <Confirm title="Stop this repeating reminder?" close={close} label="Stop repeating" onDone={change}
       onSave={() => api('/health/record/' + target.id, 'DELETE')}>Future alerts for this schedule will be removed.</Confirm>}
-    {modal === 'book' && <DialogForm title={externalBooking ? "Log an external appointment" : "Request an appointment"} close={close} label={externalBooking ? 'Save appointment' : 'Request appointment'} onDone={change}
-      onSave={(values: any) => api('/appointments', 'POST', {doctor: externalBooking ? null : values.doctor, external: externalBooking ? values.external : null, when: dateTime(values.when), reason: values.reason})}>
-      {hasDoctors ? <Field label="Appointment type" name="type" value={outside ? 'outside' : 'platform'} onChange={(e: any) => setOutside(e.target.value === 'outside')} options={ [['platform',showsDemo ? 'WellNexa booking (including demo)' : 'Verified WellNexa doctor'],['outside','External appointment']]}/> :
-        <p className="muted">You can log an external visit. {doctors.pending ? 'Verified doctors are loading.' : doctors.error ? 'The verified doctor list is unavailable.' : 'No verified doctors are available yet.'}</p>}
-      {externalBooking && <p className="muted">This is a personal log. It does not contact or book the clinic.</p>}
-      {externalBooking ? <Field label="Clinician or clinic name" name="external" required maxLength={200}/> : <Field label="Doctor" name="doctor" options={opts} value={selectedDoctor}
-        onChange={(e: any) => setSelectedDoctor(e.target.value)} required/>}
-      {!externalBooking && directory.find((d: any) => d.id === selectedDoctor)?.demo_booking === 'automatic' &&
-        <p className="muted">This is a simulation, not medical care. It confirms automatically so you can test reminders.</p>}
-      <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Choose a future time in your device time zone."/>
+    {(modal === 'book' || externalBooking) && <DialogForm title={externalBooking ? "Log an outside visit" : "Book an appointment"} close={close}
+      label={externalBooking ? 'Save personal reminder' : 'Request appointment'} onDone={change}
+      onSave={async (values: any) => {
+        try {
+          return await api('/appointments', 'POST', {doctor: externalBooking ? null : values.doctor,
+            external: externalBooking ? values.external : null,
+            when: externalBooking ? dateTime(values.when) : bookingTime(values.slot), reason: values.reason});
+        } catch (error) {
+          retryDirectory(n => n + 1);
+          throw error;
+        }
+      }}>
+      {externalBooking ? <>
+        <p className="muted">This does not contact or book a clinic. Use it for a visit you arranged elsewhere.</p>
+        <Field label="Clinician or clinic name" name="external" required maxLength={200}/>
+        <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Uses your device time zone."/>
+      </> : <>
+        {!hasDoctors && <p role="status">{doctors.pending ? 'Loading doctor availability…' : doctors.error ? 'The doctor list could not load.' : 'No doctors have open slots right now.'}</p>}
+        <Field label="Doctor" name="doctor" options={opts} value={selectedDoctor}
+          onChange={(e: any) => setSelectedDoctor(e.target.value)} required/>
+        <SlotPicker key={selectedDoctor} doctor={selectedDoctor} version={version + directoryVersion} tz={tz}/>
+        <p className="muted">{directory.find((d: any) => d.id === selectedDoctor)?.demo_booking === 'automatic' ?
+          'This simulated doctor confirms test visits automatically.' : 'This time is reserved when you request it. The doctor must confirm the visit.'}</p>
+        {reminderPreferences.data && <p className="muted">In-app reminders start after confirmation.
+          {reminderPreferences.data.email_enabled ? ' Email reminders are on.' : reminderPreferences.data.email_available &&
+          reminderPreferences.data.email_verified ? <> Email reminders are off.{' '}
+            <button type="button" className="button secondary small"
+              onClick={() => run('/health/reminder-preferences', 'PUT', {email_enabled:true}, 'Appointment reminder emails turned on')}>Turn on email reminders</button>
+          </> : ' Email reminders are unavailable for this account.'}</p>}
+      </>}
       <Field label="Reason for visit" name="reason" area/>
     </DialogForm>}
     {modal === 'share' && <DialogForm title="Share selected records" close={close} label="Grant access" onDone={change}
@@ -204,12 +263,20 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
       <Field label="First date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Uses your device time zone. Repeating reminders stay at the same local time in that zone."/>
     </DialogForm>}
     {modal === 'reschedule' && <DialogForm title="Reschedule appointment" close={close} label="Save new time" onDone={change}
-      onSave={(values: any) => api('/appointments/' + target.id + '/time', 'PATCH', {when: dateTime(values.when)})}>
+      onSave={async (values: any) => {
+        try {
+          return await api('/appointments/' + target.id + '/time', 'PATCH', {when: target.doctor ? bookingTime(values.slot) : dateTime(values.when)});
+        } catch (error) {
+          retryDirectory(n => n + 1);
+          throw error;
+        }
+      }}>
       {target.doctor && <p className="muted">{target.demo_booking === 'automatic' ?
         'This test visit automatically confirms the new time.' :
         'Your doctor must confirm the new time before appointment reminders resume.'}</p>}
-      <Field label="New date and time" name="when" type="datetime-local" min={nextMinute(clock)}
-        defaultValue={nextMinute(target.when * 1000 - 60000)} required/>
+      {target.doctor ? <SlotPicker doctor={target.doctor} visit={target.id} version={version + directoryVersion} tz={tz}/> :
+        <Field label="New date and time" name="when" type="datetime-local" min={nextMinute(clock)}
+          defaultValue={nextMinute(target.when * 1000 - 60000)} required/>}
     </DialogForm>}
     {modal === 'cancel' && <Confirm title="Cancel appointment?" close={close} onDone={change} label="Cancel appointment"
       onSave={() => api('/appointments/' + target.id, 'PATCH', {status:'cancelled'})}>This will mark the appointment as cancelled.</Confirm>}
@@ -238,6 +305,7 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
   useEffect(() => {
     if (queueStamp) setQueueRevision(n => n + 1);
   }, [queueStamp]);
+  const availability = useLoad(user.verified && page === 'appointments' ? '/doctor/availability' : null, version, true);
   const professional = useLoad(page === 'profile' ? '/doctor/profile' : null, version);
   const visits = useLoad(user.verified && (page === 'overview' || page === 'appointments') ? '/appointments' : null,
     `${version}:${queueRevision}:${page}`, true, true);
@@ -279,6 +347,16 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
         <State state={shared}>{(items: any[]) => items.length ? items.map(item => <Row key={item.id} Icon={UserRound} title={item.name} note={item.categories.map(title).join(', ')}/>) :
           <Empty Icon={UserRound}>Patients appear here when they grant access.</Empty>}</State></Card></div></>}
     {page === 'appointments' && <><PageHead title="Appointments" description="Approve requests, complete visits and issue prescriptions."/>
+      <Card title="Booking availability" note="Publish 30-minute slots patients can request. Removing a slot does not cancel existing visits.">
+        <State state={availability}>{(data: any) => data.simulated ? <p className="muted">This classroom profile has rolling demo time slots.</p> : <>
+          <Form label="Publish time" onDone={change} onSave={(v: any) => api('/doctor/availability', 'POST', {when: dateTime(v.when)})}>
+            <Field label="Open slot starts" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Device time zone. Up to 30 days ahead."/>
+          </Form>
+          {data.slots.map((slot: number) => <Row key={slot} Icon={CalendarDays} title={when(slot)}>
+            <button type="button" className="button secondary small" onClick={() => run('/doctor/availability/' + slot, 'DELETE', undefined, 'Slot removed')}>Remove time</button>
+          </Row>)}
+        </>}</State>
+      </Card>
       <Card title="Appointment queue"><State state={visits}>{(items: any[]) => items.length ?
         [...items].sort((a, b) => Number(b.status === 'requested' && b.when * 1000 > clock) -
           Number(a.status === 'requested' && a.when * 1000 > clock) || a.when - b.when)
