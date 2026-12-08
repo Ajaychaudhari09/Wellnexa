@@ -12,6 +12,8 @@
   --shadow: 0 8px 20px #102e4915;
   --workspace-border-control: #7894af;
   --workspace-focus: #155caa;
+  --chart-accent: #155caa;
+  --chart-muted: #9dc2e9;
   --workspace-radius: 9px;
   background: var(--surface);
   color: var(--ink);

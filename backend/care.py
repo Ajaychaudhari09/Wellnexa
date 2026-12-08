@@ -107,9 +107,18 @@ def require_published_slot(db, clinician_record, slot, clock):
 def doctor_slots(ident: str, reschedule_id: str | None = None,
                  db=Depends(transaction, scope="function"), user=Depends(patient)):
     record = verified_doctor(db, ident)
-    if reschedule_id and visit(db, reschedule_id, user["id"], "patient")["doctor"] != ident:
-        raise HTTPException(404, "Appointment unavailable.")
-    return {"slots": free_slots(db, record, now(), user["id"], reschedule_id), "duration_minutes": 30}
+    current = None
+    clock = now()
+    if reschedule_id:
+        current = visit(db, reschedule_id, user["id"], "patient")
+        if current["doctor"] != ident:
+            raise HTTPException(404, "Appointment unavailable.")
+        if current["status"] not in ("requested", "approved") or current["slot"] <= clock:
+            raise HTTPException(409, "This appointment cannot be rescheduled.")
+    slots = free_slots(db, record, clock, user["id"], reschedule_id)
+    if current is not None:
+        slots = [slot for slot in slots if slot != current["slot"]]
+    return {"slots": slots, "duration_minutes": 30}
 
 
 @router.get("/doctor/availability")

@@ -205,6 +205,7 @@ def test_only_published_availability_can_be_booked_or_rescheduled(patient_client
     assert confirmed_request.json()["status"] == "requested"
     ident = confirmed_request.json()["id"]
     assert patient_client.get(availability).json()["slots"] == [later.timestamp()]
+    assert patient_client.get(availability, params={"reschedule_id": ident}).json()["slots"] == [later.timestamp()]
     assert not any(it["id"] == "visit." + ident for it in patient_client.get("/api/health/workspace").json()["reminders"])
     assert clinician.patch("/api/appointments/" + ident, json={"status": "approved"}).status_code == 200
     reminder = next(it for it in patient_client.get("/api/health/workspace").json()["reminders"] if it["id"] == "visit." + ident)
@@ -216,6 +217,8 @@ def test_only_published_availability_can_be_booked_or_rescheduled(patient_client
     assert patient_client.get(availability).json()["slots"] == [target.timestamp()]
     assert clinician.delete("/api/doctor/availability/" + str(int(target.timestamp()))).status_code == 200
     assert patient_client.get(availability).json()["slots"] == []
+    assert patient_client.patch("/api/appointments/" + ident, json={"status":"cancelled"}).status_code == 200
+    assert patient_client.get(availability, params={"reschedule_id": ident}).status_code == 409
 
 
 # --- 2. Future-dose guard, measurements, patient-local dates, DST ---

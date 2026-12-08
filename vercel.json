@@ -29,7 +29,8 @@
   "git": {
     "deploymentEnabled": {
       "review/wellnexa-capstone-hardening": false,
-      "review/nexa-account-pilot": false
+      "review/nexa-account-pilot": false,
+      "review/wellnexa-blue-booking-dec08": false
     }
   }
 }

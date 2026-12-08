@@ -32,6 +32,8 @@ export function prescriptionInput(values: any, document?: string) {
 function dateTime(value: string) {
   const date = new Date(value);
   if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) throw new Error('Choose a future date and time.');
+  const wall = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0,16);
+  if (wall !== value) throw new Error('That local time does not exist. Pick another time.');
   return date.toISOString();
 }
 
@@ -62,7 +64,7 @@ function SlotPicker({ doctor, visit, version, tz }: {doctor: string; visit?: str
   if (!doctor) return <p className="muted">Choose a doctor to see available dates.</p>;
   const zone = tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const formatDay = new Intl.DateTimeFormat('sv-SE', {year:'numeric', month:'2-digit', day:'2-digit', timeZone:zone});
-  const formatTime = new Intl.DateTimeFormat('en-IN', {timeStyle:'short', timeZone:zone});
+  const formatTime = new Intl.DateTimeFormat('en-IN', {hour:'numeric', minute:'2-digit', timeZone:zone, timeZoneName:'shortOffset'});
   return <>
     {slots.error && <button type="button" className="button secondary small" onClick={() => setRetry(n => n + 1)}>Reload available times</button>}
     <State state={slots}>{({slots: values}: {slots: number[]}) => {
@@ -72,7 +74,7 @@ function SlotPicker({ doctor, visit, version, tz }: {doctor: string; visit?: str
         grouped.set(key, [...(grouped.get(key) || []), slot]);
       }
       const selected = grouped.has(date) ? date : '';
-      if (!grouped.size) return <p role="status">This doctor has no open times. Choose another doctor or check back later.</p>;
+      if (!grouped.size) return <p role="status">{visit ? 'This doctor has no other open times right now.' : 'This doctor has no open times. Choose another doctor or check back later.'}</p>;
       return <>
         <Field label="Available date" name="bookingDate" value={selected} required
           onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setDate(event.target.value)}
@@ -251,9 +253,6 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     {modal === 'reminder' && <DialogForm title="New reminder" close={close} label="Create reminder" onDone={change}
       onSave={(values: any) => {
         const at = dateTime(values.when);
-        const local = new Date(at);
-        const displayed = new Date(local.getTime() - local.getTimezoneOffset() * 60000).toISOString().slice(0,16);
-        if (displayed !== values.when) throw new Error('That local time does not exist. Pick another time.');
         return api('/health/reminders', 'POST', {...values, when: at,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone});
       }}>
