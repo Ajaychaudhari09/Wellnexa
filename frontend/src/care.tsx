@@ -109,7 +109,8 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const section = reminderOnly ? 'reminders' : tab;
   const clock = useClock(section === 'appointments' || modal === 'reminder', 15000);
   const [directoryVersion, retryDirectory] = useState(0);
-  const doctors = useLoad(section !== 'reminders' ? '/doctors' : null, version + directoryVersion + Math.floor(clock / 60000), true, true);
+  const [doctorQuery, setDoctorQuery] = useState('');
+  const doctors = useLoad(section !== 'reminders' ? '/doctors' : null, `${version}:${directoryVersion}`, true, true);
   const grants = useLoad(section === 'sharing' ? '/grants' : null, version, true);
   const access = useLoad(section === 'sharing' ? '/access' : null, version, true);
   const [preferencesRetry, retryPreferences] = useState(0);
@@ -121,13 +122,16 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const shareDirectory = directory.filter((d: any) => !['automatic', 'simulation'].includes(d.demo_booking));
   const bookableDoctors = directory.filter((d: any) => d.next_available);
   const hasDoctors = bookableDoctors.length > 0;
+  const search = doctorQuery.trim().toLowerCase();
+  const visibleDoctors = search ? directory.filter((d: any) =>
+    [d.name, d.specialty].some(value => String(value || '').toLowerCase().includes(search))) : directory;
   const showsDemo = directory.some((d: any) => d.demo_booking);
   const doctorLabel = (d: any) => d.demo_booking === 'simulation' ? d.name + ' (simulated, no care)' :
     d.demo_booking === 'automatic' ? d.name + ' (auto-confirm)' :
     d.demo_booking === 'manual' ? d.name + ' (demo, manual)' : d.name;
   const opts = [showsDemo ? ['', 'Select a doctor'] : placeholder, ...bookableDoctors.map((d: any) => [d.id, doctorLabel(d)])];
   const shareOpts = [placeholder, ...shareDirectory.map((d: any) => [d.id, doctorLabel(d)])];
-  const book = (id = '') => { setSelectedDoctor(id); setModal('book'); };
+  const book = (id = '') => { if (!id && !bookableDoctors.some((d: any) => d.next_available * 1000 > Date.now())) retryDirectory(n => n + 1); setSelectedDoctor(id); setModal('book'); };
   const externalBooking = modal === 'outside';
   const simulatedBooking = !externalBooking && directory.find((d: any) => d.id === selectedDoctor)?.demo_booking === 'simulation';
   const simulatedReschedule = target?.demo_booking === 'simulation';
@@ -153,12 +157,17 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={() => book()}>{appointmentAction}</button>}>You don’t have any appointments yet.</Empty>}
       </Card>
       <Card title="Available doctors" note={showsDemo ? "Demo doctors are simulated and cannot provide care." : "Only verified doctors can publish booking availability."}>
+        {!!directory.length && <Field label="Find a doctor" type="search" value={doctorQuery}
+          placeholder="Name or specialty" maxLength={100}
+          onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDoctorQuery(event.target.value)}/>}
         {doctors.error && <button type="button" className="button secondary small" onClick={() => retryDirectory(n => n + 1)}>Retry doctor list</button>}
-        <State state={doctors}>{(rows: any[]) => rows.length ? rows.map(d => <Row key={d.id} Icon={Stethoscope} title={d.name}
+        <State state={doctors}>{() => visibleDoctors.length ? visibleDoctors.map((d: any) => <Row key={d.id} Icon={Stethoscope} title={d.name}
           note={d.demo_booking === 'simulation' ? d.specialty + " · Simulation only; no medical care" :
             d.demo_booking === 'automatic' ? "Demo only · automatically confirms test bookings" :
             d.demo_booking === 'manual' ? [d.specialty, "Demo only · choose this profile to confirm"].filter(Boolean).join(" · ") : "Verified clinician"}>
-          {d.next_available ? <button type="button" className="button secondary small" onClick={() => book(d.id)}>See times</button> : <Pill value="No open times"/>}</Row>) : <Empty Icon={Stethoscope}>No verified doctors are listed yet. Logging an outside visit does not book it.</Empty>}</State>
+          {d.next_available ? <button type="button" className="button secondary small" onClick={() => book(d.id)}>See times</button> : <Pill value="No open times"/>}</Row>)
+          : search ? <Empty Icon={Stethoscope} action={<button type="button" className="button secondary small" onClick={() => setDoctorQuery('')}>Clear search</button>}>No doctors match that search.</Empty>
+          : <Empty Icon={Stethoscope}>No verified doctors are listed yet. Logging an outside visit does not book it.</Empty>}</State>
       </Card>
     </div>}
     {section === 'sharing' && <div className="grid columns">

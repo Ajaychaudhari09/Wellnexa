@@ -5,6 +5,7 @@ import re
 import secrets
 from functools import lru_cache
 from typing import Annotated
+from unicodedata import category
 from urllib.parse import urlsplit
 
 import jwt
@@ -195,15 +196,28 @@ def consume_code(db, user, code, purpose="totp"):
 @router.post("/register", status_code=201)
 def register(data: S.Register, request: Request, response: Response, background_tasks: BackgroundTasks):
     rate(request, "register", 15, 3600)
-    values = data.model_dump(exclude={"nexa_consent"})
+    values = data.model_dump(exclude={"nexa_consent", "council"})
     if HOSTED_DEMO:
         alias = CLASSROOM_EMAIL.fullmatch(data.email)
-        if data.role != "patient" or data.registration is not None or not alias:
+        if data.role != "patient" or data.registration is not None or data.council is not None or not alias:
             raise HTTPException(422, "Use a classroom patient alias, not a real clinician or email account.")
         values["name"] = "Demo patient " + alias["alias"]
     validate_password(data.password)
-    if data.role == "doctor" and not data.registration:
-        raise HTTPException(422, "Enter a professional registration number.")
+    if data.role == "doctor":
+        council, registration = data.council, data.registration or ""
+        if council is None and " · " in registration:  # Older web clients send one combined field.
+            council, registration = (part.strip() for part in registration.split(" · ", 1))
+        if council is not None and (len(council) > 120 or sum(char.isalpha() for char in council) < 2
+                or not all(char.isalnum() or category(char).startswith("M") or char in " .,&'’-()" for char in council)):
+            raise HTTPException(422, "Issuing medical council: enter the council name shown on your certificate.")
+        if not registration:
+            raise HTTPException(422, "Professional registration number: enter the number shown on your certificate.")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ./()-]{0,74}", registration) or (
+                council is not None and not any(char.isdigit() for char in registration)):
+            raise HTTPException(422, "Professional registration number: copy it from your certificate, including any prefix, spaces, or separators.")
+        values["registration"] = f"{council} · {registration}" if council else registration
+    elif data.registration is not None or data.council is not None:
+        raise HTTPException(422, "Choose Doctor to enter medical council and registration details.")
     with connect() as db:
         if db.execute("SELECT 1 FROM users WHERE email=?", (data.email,)).fetchone():
             raise HTTPException(409, "Unable to register with these details.")
@@ -248,7 +262,7 @@ def login(data: S.Login, request: Request, response: Response):
             db.execute("UPDATE users SET failures=?,locked=? WHERE id=?",
                        (failures, now() + 900 if failures >= 5 else 0, user["id"]))
         audit(db, user["id"] if user else None, "sign_in_failed", "account")
-    raise HTTPException(401, "Sign-in failed. Check your details or try again later.")
+    raise HTTPException(401, "Sign-in failed. Check your email and password, and your authenticator code if prompted. Try again later or use Forgot password.")
 
 
 @router.post("/refresh")

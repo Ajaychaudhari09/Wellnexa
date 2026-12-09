@@ -7,8 +7,9 @@ import { Fitness, Nutrition, Preventive, Wellness } from './wellness';
 import { Auth, EmailVerificationDialog, Mfa, PatientSettings, VerifyEmailGate } from './account';
 import { NexaLauncher } from './nexa-launcher';
 import { Feedback } from './feedback';
-import { Alert, api, Brand, Card, Toast } from './ui';
+import { Alert, api, Brand, Card, setAccessToken, Toast } from './ui';
 import './workspace-refinement.css';
+import './workspace-loading.css';
 
 const AdminPortal = lazy(() => import('./local-admin').then(module => ({default: module.AdminPortal})));
 const Assistant = lazy(() => import('./assistant').then(module => ({ default: module.Assistant })));
@@ -27,10 +28,19 @@ const navigation: any = {
 };
 const collegeDemo = process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1';
 const entry = (role: string) => role === 'admin' ? 'users' : 'overview';
+const freshOnEntry = new Set(['care', 'reminders', 'overview', 'medicines', 'records']);
+
+function WorkspaceLoading({message}: {message: string}) {
+  return <div className="workspace-wait">
+    <p role="status">{message}</p>
+    <div className="workspace-wait-lines" aria-hidden="true"><span/><span/><span/></div>
+  </div>;
+}
 
 export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 'register' } = {}) {
   const [user, setUser] = useState<any>(undefined);
   const [demo, setDemo] = useState(false);
+  const [switchingDemo, setSwitchingDemo] = useState(false);
   const [localAdmin, setLocalAdmin] = useState(false);
   const [emailRequired, setEmailRequired] = useState(false);
   const [mailToken, setMailToken] = useState('');
@@ -38,7 +48,9 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const [serviceUnavailable, setServiceUnavailable] = useState(false);
   const [source, setSource] = useState(false);
   const [page, setPage] = useState('');
-  const [info, setInfo] = useState<any>(null);
+  const [snapshot, setSnapshot] = useState<{owner:string; data:any} | null>(null);
+  const info = snapshot && snapshot.owner === user?.id ? snapshot.data : null;
+  const refreshWorkspace = useRef<(() => void) | null>(null);
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<any>(null);
   const [error, setError] = useState('');
@@ -88,6 +100,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const change = useCallback(() => setVersion(n => n + 1), []);
   useEffect(() => {
     let active = true;
+    const abort = new AbortController();
     const captureMailToken = () => {
       const prefix = '#verify-email=';
       if (!location.hash.startsWith(prefix)) return;
@@ -99,7 +112,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     window.addEventListener('hashchange', captureMailToken);
     async function openWorkspace() {
       try {
-        const result = await api('/status');
+        const result = await api('/status', 'GET', undefined, abort.signal);
         if (!active) return;
         if ((hosted || collegeDemo) && (result?.ok !== true || result.demo !== collegeDemo)) {
           setServiceUnavailable(true);
@@ -117,7 +130,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         }
       }
       if (location.hash.startsWith('#reset=')) setUser(null);
-      else api('/auth/me').then(account => { if (active) setUser(account); })
+      else api('/auth/me', 'GET', undefined, abort.signal).then(account => { if (active) setUser(account); })
         .catch(err => {
           if (!active) return;
           if (err.status === 401) setUser(null);
@@ -125,7 +138,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         });
     }
     openWorkspace();
-    return () => { active = false; window.removeEventListener('hashchange', captureMailToken); };
+    return () => { active = false; abort.abort(); window.removeEventListener('hashchange', captureMailToken); };
   }, []);
   useEffect(() => {
     if (!user) return;
@@ -144,7 +157,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
 
   function signedOut() {
     afterVerification.current = null; setVerifyEmail(null);
-    setInfo(null);setUser(null);setMailToken('');setPage('');setMenu(false);setProfileMenu(false);
+    setAccessToken(null);setSnapshot(null);setUser(null);setMailToken('');setPage('');setMenu(false);setProfileMenu(false);
     history.replaceState(null, '', location.pathname);
   }
   async function logout() {
@@ -152,23 +165,40 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     catch (e) {setNotice({text:(e as Error).message,error:true});}
   }
   useEffect(() => {
-    if (user?.role !== 'patient' || emailBlocked) return;
-    let alive = true;
+    if (user?.role !== 'patient' || emailBlocked || switchingDemo) return;
+    const owner = user.id;
+    const abort = new AbortController();
     let loading = false;
     async function load() {
       if (loading) return;
       loading = true;
-      try {const result = await api('/health/workspace');if (alive) {setInfo(result);setError('');}}
-      catch (e: any) {if (alive) {if(e.status===401) signedOut(); else setError(e.message);}}
-      finally { loading = false; }
+      try {
+        const data = await api('/health/workspace', 'GET', undefined, abort.signal);
+        if (!abort.signal.aborted) {setSnapshot({owner, data});setError('');}
+      } catch (e: any) {
+        if (!abort.signal.aborted && e.name !== 'AbortError') {
+          if (e.status === 401) signedOut();
+          else setError(e.message);
+        }
+      } finally {loading = false;}
     }
-    load();
+    refreshWorkspace.current = load;
+    void load();
     const wake = () => { if (!document.hidden) void load(); };
     const interval = setInterval(wake, 30000);
     document.addEventListener('visibilitychange', wake);
-    return () => {alive=false;clearInterval(interval);document.removeEventListener('visibilitychange', wake);};
-  // Route entry refreshes cross-role changes as well as timed background polling.
-  }, [user?.id, user?.role, page, version, emailBlocked]);
+    return () => {
+      abort.abort();
+      refreshWorkspace.current = null;
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', wake);
+    };
+  }, [user?.id, user?.role, version, emailBlocked, switchingDemo]);
+  // Cross-role appointments, prescriptions, notes and reminders stay fresh on entry;
+  // ordinary navigation reuses only the snapshot already owned by this session.
+  useEffect(() => {
+    if (freshOnEntry.has(page)) refreshWorkspace.current?.();
+  }, [page]);
 
   const go = (key: string, initial = '') => {
     setCareInitial(initial);setPage(key);setMenu(false);setProfileMenu(false);
@@ -181,7 +211,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     catch (e) {setNotice({text:(e as Error).message,error:true});}
   };
   const login = (account: any, newlyRegistered = false) => {
-    setInfo(null); setUser(account); setPage(entry(account.role));
+    setSnapshot(null); setUser(account); setPage(entry(account.role));
     if (newlyRegistered && !account.email_verified) setVerifyEmail('signup');
   };
   function withDocumentAccess(action: () => void) {
@@ -203,15 +233,20 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     action?.();
   }
   const switchDemo = async (role: string) => {
-    try {await api('/auth/logout','POST');const account = await api('/demo/' + role,'POST');history.replaceState(null,'',location.pathname);login(account);setProfileMenu(false);}
-    catch (e) {setNotice({text:(e as Error).message,error:true});}
+    setSwitchingDemo(true);
+    try {
+      await api('/auth/logout','POST');
+      signedOut();
+      login(await api('/demo/' + role,'POST'));
+    } catch (e) {setNotice({text:(e as Error).message,error:true});}
+    finally {setSwitchingDemo(false);}
   };
 
   if (serviceUnavailable) return <main className="enrollment"><Brand/><Card title="Sign-in is temporarily unavailable" note={collegeDemo ? "The synthetic demo service is unavailable. No real account was contacted." : "WellNexa couldn't verify that the normal account service is online. Your login details were not checked."}>
     <button type="button" className="text-button" onClick={() => window.location.reload()}>Try again</button>
   </Card></main>;
-  if (user === undefined) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
-  if (!user) return <Auth setUser={login} demo={demo} localAdmin={localAdmin} source={source} mode={initialAuthMode}/>;
+  if (user === undefined || switchingDemo) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
+  if (!user) return <><Auth setUser={login} demo={demo} localAdmin={localAdmin} source={source} mode={initialAuthMode}/><Toast value={notice} clear={clearNotice}/></>;
   if (user.role === 'admin' && !localAdmin) return <main className="enrollment"><Brand/><Card title="Admin console unavailable" note="The admin console is available only on an authorized local WellNexa instance.">
     <button type="button" className="button secondary" onClick={logout}>Sign out</button>
   </Card></main>;
@@ -288,10 +323,10 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       </header>
       <main className="main-content" id="main-content" tabIndex={-1}>
         {error && <Alert danger>{error} <button className="text-button" onClick={() => {setError('');change();}}>Try again</button></Alert>}
-        {role === 'patient' && (!info && activePage !== 'assistant' ? (!error && <div className="loading" role="status">Loading your health workspace…</div>) :
-          <Suspense fallback={<div className="loading" role="status">Opening Nexa assistant…</div>}><PatientPage key={activePage + (activePage==='care' || activePage==='reminders' ? ':' + careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
-        {role === 'doctor' && <DoctorPortal page={activePage} {...common} change={refreshDoctor}/>}
-        {role === 'admin' && localAdmin && <Suspense fallback={<div className="loading" role="status">Opening the local admin console…</div>}><AdminPortal key={activePage} page={activePage} user={user} change={change} version={version}/></Suspense>}
+        {role === 'patient' && (!info && activePage !== 'assistant' ? (!error && <WorkspaceLoading message="Loading your health workspace…"/>) :
+          <Suspense fallback={<WorkspaceLoading message="Opening Nexa assistant…"/>}><PatientPage key={user.id + ':' + activePage + (activePage==='care' || activePage==='reminders' ? ':' + careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
+        {role === 'doctor' && <DoctorPortal key={user.id} page={activePage} {...common} change={refreshDoctor}/>}
+        {role === 'admin' && localAdmin && <Suspense fallback={<div className="loading" role="status">Opening the local admin console…</div>}><AdminPortal key={user.id + ':' + activePage} page={activePage} user={user} change={change} version={version}/></Suspense>}
         {collegeDemo && <p className="footer">College demo: synthetic data only. Do not upload real health records. Visits are simulations.</p>}
         <footer className="footer">WellNexa supports health management and education. For medical decisions, consult a qualified professional. Emergency: <a href="tel:112">112 (India)</a>.</footer>
       </main>

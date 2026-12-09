@@ -1,0 +1,23 @@
+.workspace-wait {
+  padding: 1rem 0;
+}
+.workspace-wait p {
+  margin-bottom: 1rem;
+  color: var(--muted);
+}
+.workspace-wait-lines {
+  display: grid;
+  gap: .75rem;
+  max-width: 32rem;
+}
+.workspace-wait-lines span {
+  height: 1rem;
+  border-radius: 4px;
+  background: var(--line);
+}
+.workspace-wait-lines span:nth-child(2) { width: 85%; }
+.workspace-wait-lines span:nth-child(3) { width: 65%; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace-wait-lines { animation: workspace-wait-pulse 1.2s ease-in-out infinite alternate; }
+  @keyframes workspace-wait-pulse { from { opacity: .55; } to { opacity: 1; } }
+}

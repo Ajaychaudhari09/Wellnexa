@@ -11,17 +11,42 @@ function trimInput(event: React.FormEvent<HTMLInputElement>) {
   if (field.value !== value) field.value = value;
 }
 
+function AuthField({ check, hint, clean, ...props }: {
+  check: (input: HTMLInputElement) => string;
+  hint?: string;
+  clean?: (event: React.FormEvent<HTMLInputElement>) => void;
+  [key: string]: any;
+}) {
+  const [issue, setIssue] = useState('');
+  function validate(field: HTMLInputElement) {
+    field.setCustomValidity('');
+    const problem = check(field);
+    field.setCustomValidity(problem);
+    setIssue(problem);
+  }
+  return <Field {...props} aria-invalid={Boolean(issue) || undefined}
+    hint={issue ? <span role="alert">{issue}</span> : hint}
+    onInvalid={(event: React.FormEvent<HTMLInputElement>) => validate(event.currentTarget)}
+    onBlur={(event: React.FocusEvent<HTMLInputElement>) => validate(event.currentTarget)}
+    onInput={(event: React.FormEvent<HTMLInputElement>) => {
+      clean?.(event);
+      if (issue) validate(event.currentTarget);
+      else {
+        const field = event.currentTarget;
+        field.setCustomValidity('');
+        field.setCustomValidity(check(field));
+      }
+    }}/>;
+}
+
 function EmailField({ defaultValue, signIn = false }: {defaultValue?: string; signIn?: boolean}) {
   // Native email validation runs before submit. Trim pasted Unicode padding on input,
   // without changing the typed address or removing whitespace from its middle.
-  return <Field label="Email address" name="email" type="email" defaultValue={defaultValue}
+  return <AuthField label="Email address" name="email" type="email" defaultValue={defaultValue}
     autoComplete={signIn ? 'username' : 'email'} autoCapitalize="none" autoCorrect="off" spellCheck={false}
-    maxLength={320} required onInput={trimInput}
-    onInvalid={(event: React.FormEvent<HTMLInputElement>) => {
-      const field = event.currentTarget;
-      field.setCustomValidity(field.validity.valueMissing
-        ? 'Enter your email address.' : 'Enter an email address such as name@example.com.');
-    }}/>;
+    maxLength={254} required clean={trimInput}
+    check={field => !field.value ? 'Enter your email address.'
+      : field.validity.typeMismatch || !/@[^@\s]+\.[^@\s]+$/.test(field.value) ? 'Enter an email address such as name@example.com.' : ''}/>;
 }
 
 function EmailVerificationPanel({ email, onVerified }: { email: string; onVerified: () => void | Promise<void> }) {
@@ -204,10 +229,18 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial 
     }
     if (view === 'register') {
       const {council, registration, nexa_consent, ...account} = v;
-      const user = await api('/auth/register', 'POST', {
-        ...account, email, role, registration: role === 'doctor' ? council.trim() + ' · ' + registration.trim() : null,
-        ...(role === 'patient' && nexa_consent === 'public-wellness-v1' ? { nexa_consent } : {}),
-      });
+      let user;
+      try {
+        user = await api('/auth/register', 'POST', {
+          ...account, email, role, ...(role === 'doctor' ? {council: council.trim(), registration: registration.trim()} : {}),
+          ...(role === 'patient' && nexa_consent === 'public-wellness-v1' ? { nexa_consent } : {}),
+        });
+      } catch (error) {
+        if ((error as {status?: number}).status === 409) {
+          throw new Error('Unable to create an account with these details. Check your entries, or try signing in or resetting your password.');
+        }
+        throw error;
+      }
       clearRegisterEntry();
       setUser(user, true);
       return;
@@ -276,7 +309,8 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial 
       <Form key={view} onSave={submit} label={label}>
         {view === 'register' && <><div className="role-select" aria-label="Account role">{[['patient','Patient',UserRound],['doctor','Doctor',Stethoscope]].map(([key,text,Icon]: any) => <button type="button" key={key}
           className={key===role ? 'chosen' : ''} aria-pressed={key===role} onClick={() => setRole(key)}><Icon size={19}/>{text}</button>)}</div>
-          <Field label="Full name" name="name" autoComplete="name" maxLength={200} required/></>}
+          <AuthField label="Full name" name="name" autoComplete="name" maxLength={200} required
+            check={field => field.value.trim() ? '' : 'Enter your full name.'}/></>}
         {view !== 'reset' && view !== 'verify_otp' && <EmailField signIn={view === 'login'}
           defaultValue={view === 'forgot' ? resetEmail : undefined}/>}
         {view === 'verify_otp' && <>
@@ -286,11 +320,21 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial 
           <Field label="6-digit verification code" name="otp" autoComplete="one-time-code"
             pattern="[0-9]{6}" inputMode="numeric" maxLength={12} onInput={trimInput} required/>
         </>}
-        {view !== 'forgot' && view !== 'verify_otp' && <Field label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
-          autoComplete={view==='login'?'current-password':'new-password'} required hint={view==='register'?'At least 10 characters. Choose a unique password.':undefined}/>}
+        {view !== 'forgot' && view !== 'verify_otp' && <AuthField label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
+          autoComplete={view==='login'?'current-password':'new-password'} required
+          check={field => !field.value ? 'Enter your password.' : view !== 'login' && field.value.length < 10 ? 'Use at least 10 characters.' : ''}
+          hint={view==='register'?'At least 10 characters. Choose a unique password.':undefined}/>}
         {view==='register' && role==='doctor' && <>
-          <Field label="Issuing State Medical Council" name="council" required maxLength={120}/>
-          <Field label="Professional registration number" name="registration" required maxLength={75}/>
+          <AuthField label="Issuing State Medical Council" name="council" required maxLength={120}
+            hint="Use the name printed on your certificate, such as Gujarat Medical Council."
+            check={field => (field.value.match(/\p{L}/gu)?.length ?? 0) < 2 || !/^[\p{L}\p{M}\p{N} .,&'’()-]+$/u.test(field.value.trim())
+              ? 'Enter the issuing council name as printed on your certificate.' : ''}/>
+          <AuthField label="Professional registration number" name="registration" required maxLength={75}
+            spellCheck={false} autoCapitalize="none" autoCorrect="off"
+            hint="Copy the number and any prefix from your certificate. Format checks do not verify a license; your doctor account stays pending until reviewed."
+            check={field => !field.value.trim() ? 'Enter the registration number printed on your certificate.'
+              : !/^[a-z0-9][a-z0-9 ./()-]{0,74}$/i.test(field.value.trim()) || !/[0-9]/.test(field.value)
+                ? 'Use the letters, digits, spaces and separators shown on your certificate. Include the number.' : ''}/>
         </>}
         {view === 'register' && role === 'patient' && <div>
           <label className="check"><input type="checkbox" name="nexa_consent" value="public-wellness-v1"/> I’m 18+ and agree to optional Gemini for reviewed wellness sources, if invited.</label>

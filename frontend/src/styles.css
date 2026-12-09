@@ -65,3 +65,83 @@ dialog{border:1px solid #dce5ee;border-radius:17px;width:min(650px,calc(100vw - 
 .form .alert:focus { scroll-margin-block:1rem; }
 
 .sr-only { position:absolute; width:1px; height:1px; margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0; }
+
+/* Match workspace density to the available space, while keeping controls usable. */
+.layout[data-workspace-role] {
+  --workspace-section-space: clamp(12px, 1.7vw, 20px);
+  --workspace-card-space: clamp(12px, 1.4vw, 18px);
+}
+.layout[data-workspace-role] .main-content {
+  padding-block-start: clamp(16px, 2vw, 24px);
+}
+.layout[data-workspace-role] .main-content > .page-head {
+  gap: 10px 16px;
+  margin-block-end: var(--workspace-section-space);
+  padding-block-end: 12px;
+}
+.layout[data-workspace-role] .main-content .grid {
+  gap: var(--workspace-section-space);
+}
+.layout[data-workspace-role] .main-content :is(.grid + .card, .grid + .grid) {
+  margin-block-start: var(--workspace-section-space);
+}
+.layout[data-workspace-role] .main-content .grid .card { margin-block-end: 0; }
+.layout[data-workspace-role] .main-content > .card { margin-block-end: var(--workspace-section-space); }
+.layout[data-workspace-role] .main-content > .card + .section-heading,
+.layout[data-workspace-role] .main-content > .grid + .section-heading {
+  margin-block-start: var(--workspace-section-space);
+}
+.layout[data-workspace-role] .main-content .card { padding: var(--workspace-card-space); }
+.layout[data-workspace-role] .main-content .card-head {
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-block-end: 10px;
+}
+.layout[data-workspace-role] .main-content .card-head > * { min-width: 0; }
+.layout[data-workspace-role] .main-content .card-head > div:first-child { flex: 1 1 13ch; }
+.layout[data-workspace-role] .main-content .card-head .button { flex: 0 0 auto; }
+.layout[data-workspace-role] .main-content .card-head :is(h2, p),
+.layout[data-workspace-role] .main-content .row-label { overflow-wrap: anywhere; }
+.layout[data-workspace-role] .main-content .empty {
+  display: flex;
+  align-items: center;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-block-start: 4px;
+  text-align: start;
+}
+.layout[data-workspace-role] .main-content .empty .empty-icon { width: 24px; height: 24px; }
+.layout[data-workspace-role] .main-content .empty :is(p, .button) { margin: 0; }
+.layout[data-workspace-role] .main-content .empty p { flex: 1 1 18ch; }
+.layout[data-workspace-role] .main-content .empty.compact-empty { padding: 8px 10px; }
+
+@media (min-width: 681px) and (max-width: 1030px) {
+  .layout[data-workspace-role] .main-content .grid.columns {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  }
+}
+@media (max-width: 520px) {
+  .layout[data-workspace-role] .main-content :is(.row-end, .dose-actions) { max-width: 100%; }
+  .layout[data-workspace-role] .main-content :is(.data-row, .dose-row):has(:is(.row-end, .dose-actions) :is(button, summary)) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px 8px;
+  }
+  .layout[data-workspace-role] .main-content :is(.data-row, .dose-row):has(:is(.row-end, .dose-actions) :is(button, summary)) > :is(.row-end, .dose-actions) {
+    grid-column: 2;
+    justify-content: flex-start;
+  }
+  .layout[data-workspace-role] .main-content :is(.row-end button, .dose-actions button, .dose-menu summary, .card-head > .button) {
+    min-height: 44px;
+    max-width: 100%;
+    white-space: normal;
+  }
+  .layout[data-workspace-role] .main-content .dose-menu summary {
+    display: grid;
+    min-width: 44px;
+    place-items: center;
+  }
+}

@@ -444,7 +444,7 @@ function DocumentsList({ items, onOpen, onDelete }: any) {
 
 const REPORT_LABELS: Record<string, string> = {
   DEXA: 'Bone density (DEXA)', BONE_XRAY: 'Bone X-ray', XRAY: 'X-ray', MRI: 'MRI',
-  CT: 'CT scan', ULTRASOUND: 'Ultrasound', IMAGING: 'Imaging report', EYE_EXAM: 'Eye exam',
+  CT: 'CT scan', ECG: 'ECG report', DISCHARGE_SUMMARY: 'Discharge summary', ULTRASOUND: 'Ultrasound', IMAGING: 'Imaging report', EYE_EXAM: 'Eye exam',
   BLOOD_LAB: 'Blood / laboratory test', URINALYSIS: 'Urinalysis', CBC: 'Complete blood count',
   LIPID_PROFILE: 'Lipid profile', BLOOD_GLUCOSE: 'Blood glucose', THYROID: 'Thyroid test',
   MIXED_LAB: 'Mixed laboratory tests', MIXED_REPORT: 'Mixed report types', UNKNOWN: 'Unclassified report',

@@ -131,6 +131,15 @@ const clip = text => text.replace(/\s+/g,' ').trim();
     });
     await step('Doctor alerts, pending status, early date rejection, approve, decline and clinician-issued prescription',async()=>{
       await go(p,'Doctors & visits'); await shown(p.getByText('Available doctors',{exact:true}));
+      const doctorSearch=p.getByRole('searchbox',{name:'Find a doctor'});
+      await shown(doctorSearch);
+      await doctorSearch.fill('eye care');
+      await shown(row(p,'Dr. Ishita Desai').first());
+      await hidden(row(p,'Dr. Arjun Mehta').filter({hasText:'General medicine'}).first());
+      await doctorSearch.fill('no-such-synthetic-specialty');
+      await shown(p.getByText('No doctors match that search.',{exact:true}));
+      await button(p,'Clear search').click();
+      await shown(row(p,'Dr. Arjun Mehta').filter({hasText:'General medicine'}).first());
       const request=async(minutes,reason)=>{
         await button(p,'Book appointment').first().click();
         const visit=dialog(p,'Book an appointment');

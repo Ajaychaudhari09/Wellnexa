@@ -507,6 +507,8 @@ WBC 7.2 × 10⁹/L (4–11)
     ("CT chest with contrast", "CT"),
     ("Ultrasound abdomen", "ULTRASOUND"),
     ("Unspecified clinical report", "UNKNOWN"),
+    ("12-lead ECG report", "ECG"),
+    ("Hospital discharge", "DISCHARGE_SUMMARY"),
 ])
 def test_narrative_report_sections_are_private_and_cannot_be_saved_as_labs(title, expected):
     patient, _ = register_patient()

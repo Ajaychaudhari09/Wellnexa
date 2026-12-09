@@ -8,15 +8,21 @@ import { refreshFailure, retryableRead } from './read-recovery.mjs';
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || '').replace(/\/$/, '');
 const AUTH_BASE = process.env.NEXT_PUBLIC_WELLNEXA_SAME_ORIGIN_AUTH === '1' ? '' : API_BASE;
 const recoverableAuth = new Set(['/auth/me','/auth/totp/setup','/auth/totp/confirm','/auth/verify-email/request','/auth/verify-email/confirm']);
-let refresh: Promise<Response> | undefined;
+let refresh: {task: Promise<Response>; abort: AbortController} | undefined;
+let authScope = 0;
 let accessToken: string | null = null;
 const headers = { 'X-WellNexa-Request': '1' };
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
+  authScope += 1;
+  refresh?.abort.abort();
+  refresh = undefined;
 }
 
 async function apiResponse(path: string, method: string, data?: unknown, retry = true, signal?: AbortSignal): Promise<Response> {
+  const scope = authScope;
+  signal?.throwIfAborted();
   const reqHeaders: Record<string, string> = { ...headers };
   if (accessToken) reqHeaders['Authorization'] = `Bearer ${accessToken}`;
   const init: RequestInit = { method, credentials: 'include', headers: reqHeaders, signal };
@@ -27,13 +33,16 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
   }
   const authRequest = path.startsWith('/auth/');
   const response = await fetch((authRequest ? AUTH_BASE : API_BASE) + '/api' + path, init);
-  if (response.status === 401 && retry && (!authRequest || recoverableAuth.has(path))) {
+  signal?.throwIfAborted();
+  if (response.status === 401 && retry && scope === authScope && (!authRequest || recoverableAuth.has(path))) {
     if (!refresh) {
+      const abort = new AbortController();
       const rotate = async () => {
-        const res = await fetch(AUTH_BASE + '/api/auth/refresh', { method: 'POST', credentials: 'include', headers });
+        abort.signal.throwIfAborted();
+        const res = await fetch(AUTH_BASE + '/api/auth/refresh', { method: 'POST', credentials: 'include', headers, signal: abort.signal });
         if (res.ok) {
           const payload = await res.clone().json().catch(() => ({}));
-          if (typeof payload.access_token === 'string') accessToken = payload.access_token;
+          if (scope === authScope && typeof payload.access_token === 'string') accessToken = payload.access_token;
         }
         return res;
       };
@@ -41,9 +50,12 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
       const rotateWithLock = async (): Promise<Response> => navigator.locks
         ? await navigator.locks.request('wellnexa-auth-refresh', rotate)
         : await rotate();
-      refresh = rotateWithLock().finally(() => { refresh = undefined; });
+      const task = rotateWithLock().finally(() => { if (refresh?.task === task) refresh = undefined; });
+      refresh = {task, abort};
     }
-    const rotated = await refresh;
+    const rotated = await refresh.task;
+    signal?.throwIfAborted();
+    if (scope !== authScope) throw new DOMException('Session changed', 'AbortError');
     if (rotated.ok) return apiResponse(path, method, data, false, signal);
     const failure = refreshFailure(rotated.status);
     if (failure) throw failure;
@@ -60,12 +72,15 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
   return response;
 }
 
-export async function api(path: string, method = 'GET', data?: unknown): Promise<any> {
-  const result = await (await apiResponse(path, method, data)).json();
+export async function api(path: string, method = 'GET', data?: unknown, signal?: AbortSignal): Promise<any> {
+  const scope = authScope;
+  const result = await (await apiResponse(path, method, data, true, signal)).json();
+  signal?.throwIfAborted();
+  if (scope !== authScope) throw new DOMException('Session changed', 'AbortError');
   if (path === '/auth/logout' || (path === '/account' && method === 'DELETE')) {
-    accessToken = null;
+    setAccessToken(null);
   } else if (result && typeof result === 'object' && typeof result.access_token === 'string') {
-    accessToken = result.access_token;
+    setAccessToken(result.access_token);
   }
   return result;
 }
@@ -105,13 +120,13 @@ export function useLoad(path: string | null, version: number | string = 0, keepP
   const key = path === null ? '' : path + ':' + version;
   const [state, set] = useState<{key: string; path: string; data: any; error: string; pending: boolean}>();
   useEffect(() => {
-    let current = true;
     if (!path) return;
+    const abort = new AbortController();
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const read = (attempt: number) => {
-      api(path).then(data => { if (current) set({key, path, data, error: '', pending: false}); })
+      api(path, 'GET', undefined, abort.signal).then(data => { if (!abort.signal.aborted) set({key, path, data, error: '', pending: false}); })
         .catch(error => {
-          if (!current) return;
+          if (abort.signal.aborted || error.name === 'AbortError') return;
           if (retryReads && attempt < 2 && retryableRead(error)) {
             retryTimer = setTimeout(() => read(attempt + 1), 1500 * 2 ** attempt);
             return;
@@ -120,7 +135,7 @@ export function useLoad(path: string | null, version: number | string = 0, keepP
         });
     };
     read(0);
-    return () => { current = false; clearTimeout(retryTimer); };
+    return () => { abort.abort(); clearTimeout(retryTimer); };
   }, [path, key, keepPrevious, retryReads]);
   return state?.key === key ? state : keepPrevious && state?.path === path && state?.data
     ? {...state, error: '', pending: false} : {data: null, error: '', pending: true};

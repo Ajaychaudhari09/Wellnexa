@@ -46,12 +46,13 @@ class Register(Input):
     password: Password
     role: Literal["patient", "doctor"] = "patient"
     registration: Text | None = None
+    council: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
     nexa_consent: Literal["public-wellness-v1"] | None = None
 
 
 class Login(Input):
     email: Email
-    password: Annotated[str, StringConstraints(max_length=128)]
+    password: Annotated[str, StringConstraints(min_length=1, max_length=128)]
     code: str | None = Field(None, max_length=12)
 
 

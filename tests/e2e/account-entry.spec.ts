@@ -30,3 +30,27 @@ test('landing signup saves a synthetic account and sign-out returns to password 
   expect((await signin).status()).toBe(200);
   await expect(page.getByRole('heading',{name:/Hello, Synthetic/})).toBeVisible();
 });
+
+test('clinician signup explains field corrections and keeps a well-formed application pending', async ({page}) => {
+  await page.goto('/workspace?mode=register');
+  await page.getByRole('button',{name:'Doctor',exact:true}).click();
+  const council=page.getByLabel('Issuing State Medical Council');
+  const number=page.getByLabel('Professional registration number');
+  await page.getByLabel('Full name').fill('Synthetic Doctor Check');
+  await page.getByLabel('Email address').fill('doctor-browser-' + randomUUID() + '@example.invalid');
+  await page.getByLabel('Password',{exact:true}).fill('Synthetic-test-phrase-17785!');
+  await council.fill('123');
+  await number.fill('No digits');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  await expect(council).toHaveAttribute('aria-invalid','true');
+  await expect(number).toHaveAttribute('aria-invalid','true');
+  await expect(page.getByText('Enter the issuing council name as printed on your certificate.')).toBeVisible();
+  await council.fill('Gujarat Medical Council');
+  await number.fill('ABC/123456789-A');
+  await expect(number).not.toHaveAttribute('aria-invalid','true');
+  const request = page.waitForResponse(r => new URL(r.url()).pathname==='/api/auth/register' && r.request().method()==='POST');
+  await page.getByRole('button',{name:'Create account',exact:true}).click();
+  const result=await request;
+  expect(result.status()).toBe(201);
+  expect((await result.json()).verified).toBe(false);
+});
