@@ -452,3 +452,63 @@
 
 @keyframes workspace-slide-in { from { transform:translateX(-100%); } to { transform:translateX(0); } }
 @keyframes workspace-shade-in { from { opacity:0; } to { opacity:1; } }
+
+/* Blue glass belongs to the chrome; reading, charts and form surfaces stay solid. */
+.layout[data-workspace-role] {
+  --glass-edge: #c3d9ee;
+  --glass-surface: #f5faff;
+  background: radial-gradient(80% 26rem at 88% 0%, #d7eaff, transparent), var(--surface);
+}
+.layout[data-workspace-role] :is(.topbar, .sidebar, .bottom-nav) {
+  background-color: var(--glass-surface);
+  border-color: var(--glass-edge);
+  box-shadow: inset 0 1px #fff, 0 4px 18px #234e7e0b;
+}
+.layout[data-workspace-role] .sidebar {
+  background-image: linear-gradient(155deg, #fff 0%, #ecf5ff 86%);
+  box-shadow: inset -1px 0 #ffffffc9;
+}
+.layout[data-workspace-role] .dashboard > .page-head {
+  padding: clamp(12px, 1.8vw, 20px);
+  border: 1px solid var(--glass-edge);
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 100% 0%, #cbe4fd 0%, transparent 74%), linear-gradient(130deg, #fff, #edf6ff);
+  border-color: var(--glass-edge);
+  box-shadow: inset 0 1px #fff, 0 8px 24px #204f7810;
+}
+.layout[data-workspace-role] .bottom-nav button:not(.selected) { background: transparent; }
+
+/* Only one small surface blurs at a time; older browsers keep a near-white panel. */
+@supports ((backdrop-filter: blur(8px)) or (-webkit-backdrop-filter: blur(8px))) {
+  @media (min-width: 681px) {
+    .layout[data-workspace-role] .topbar {
+      background-color: #f7fbffe0;
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+    }
+  }
+  @media (max-width: 680px) {
+    .layout[data-workspace-role] .bottom-nav {
+      background-color: #f7fbffe8;
+      -webkit-backdrop-filter: blur(8px);
+      backdrop-filter: blur(8px);
+    }
+  }
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  .layout[data-workspace-role] { background: var(--surface); }
+  .layout[data-workspace-role] :is(.topbar, .sidebar, .dashboard > .page-head, .bottom-nav) {
+    background: var(--white);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+}
+@media (forced-colors: active) {
+  .layout[data-workspace-role] :is(.topbar, .sidebar, .dashboard > .page-head, .bottom-nav) {
+    background: Canvas;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    box-shadow: none;
+  }
+}

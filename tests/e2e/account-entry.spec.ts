@@ -54,3 +54,20 @@ test('clinician signup explains field corrections and keeps a well-formed applic
   expect(result.status()).toBe(201);
   expect((await result.json()).verified).toBe(false);
 });
+
+test('startup checks the existing session while the backend readiness check is waiting', async ({page}) => {
+  let release!: () => void;
+  const hold = new Promise<void>(done => {release = done;});
+  await page.route('**/api/status', async route => {
+    await hold;
+    await route.continue().catch(() => {});
+  });
+  const identity = page.waitForRequest(request => new URL(request.url()).pathname === '/api/auth/me');
+  await page.goto('/workspace');
+  try {
+    expect((await identity).method()).toBe('GET');
+    await expect(page.getByRole('status').filter({hasText:'Opening your workspace'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toHaveCount(0);
+  } finally {release();}
+  await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toBeVisible();
+});

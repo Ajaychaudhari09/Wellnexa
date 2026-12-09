@@ -264,10 +264,13 @@ def workspace(db=Depends(transaction, scope="function"), user=Depends(patient)):
     profile = next((item for item in rows if item["kind"] == "profile"), {})
     day = local_day(profile)
     visits = appointments(db, user)
+    prescription_ids = {item["id"] for item in rows if item["kind"] == "prescription"}
     for row in rows:
         if row["kind"] == "lab":
             row.update(lab_status(row, profile))
         if row["kind"] == "medicine":
+            if row.get("prescription") and row["prescription"] not in prescription_ids:
+                row["prescription"] = None  # safely omit stale links from older releases
             row["allergy"] = allergies_match(row["name"], profile.get("allergies", []))
     tz = zone(profile)
     current_time = datetime.now(tz)
@@ -745,6 +748,10 @@ def delete_record(ident: str, db=Depends(transaction, scope="function"), user=De
         linked.extend(row["id"] for row in entries(db, user["id"], ["reminder_state"])
                       if (row.get("source") == ident or row.get("source", "").startswith(f"repeat.{ident}.")))
     targets = {ident, *linked}
+    if kind in ("document", "prescription"):
+        for medicine_row in entries(db, user["id"], ["medicine"]):
+            if medicine_row.get("prescription") in targets:
+                put(db, user["id"], "medicine", {**payload(medicine_row), "prescription": None}, medicine_row["id"])
     linked.extend(row["id"] for row in entries(db, user["id"], ["note"]) if row.get("record") in targets)
     db.executemany("DELETE FROM entries WHERE id=? AND owner=?", [(value, user["id"]) for value in [ident, *linked]])
     if kind == "fitness" and item.get("metric") == "weight":

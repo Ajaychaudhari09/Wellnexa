@@ -525,11 +525,19 @@ def put(db, owner, kind, payload, ident=None):
     ident = ident or uid()
     values = dict(id=ident, owner=owner, kind=kind, created=now(), payload=seal(payload, f"{owner}:{kind}:{ident}"))
     if isinstance(db, _PgConn):
-        stmt = pg_insert(schema_models.entries).values(values)
-        db.execute(stmt.on_conflict_do_update(index_elements=["id"], set_={"payload": stmt.excluded.payload}))
+        table = schema_models.entries
+        stmt = pg_insert(table).values(values)
+        result = db.execute(stmt.on_conflict_do_update(
+            index_elements=["id"], set_={"payload": stmt.excluded.payload},
+            where=(table.c.owner == stmt.excluded.owner) & (table.c.kind == stmt.excluded.kind),
+        ).returning(table.c.id))
     else:
-        db.execute("""INSERT INTO entries VALUES(?,?,?,?,?)
-                    ON CONFLICT(id) DO UPDATE SET payload=excluded.payload""", tuple(values.values()))
+        result = db.execute("""INSERT INTO entries VALUES(?,?,?,?,?)
+                    ON CONFLICT(id) DO UPDATE SET payload=excluded.payload
+                    WHERE entries.owner=excluded.owner AND entries.kind=excluded.kind
+                    RETURNING id""", tuple(values.values()))
+    if result.fetchone() is None:
+        raise RuntimeError("The stored record owner or type does not match.")
     return ident
 
 

@@ -101,6 +101,10 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   useEffect(() => {
     let active = true;
     const abort = new AbortController();
+    const startupTimeout = window.setTimeout(() => {
+      abort.abort();
+      if (active) setServiceUnavailable(true);
+    }, 60_000);
     const captureMailToken = () => {
       const prefix = '#verify-email=';
       if (!location.hash.startsWith(prefix)) return;
@@ -111,10 +115,17 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     captureMailToken();
     window.addEventListener('hashchange', captureMailToken);
     async function openWorkspace() {
+      // The readiness response still gates rendering, but session lookup does not
+      // depend on it. Start both reads before waiting for a cold backend.
+      const resetting = location.hash.startsWith('#reset=');
+      const identity = resetting ? null : api('/auth/me', 'GET', undefined, abort.signal)
+        .then(account => ({account, unavailable:false}),
+          err => ({account:null, unavailable:err.status !== 401}));
       try {
         const result = await api('/status', 'GET', undefined, abort.signal);
         if (!active) return;
         if ((hosted || collegeDemo) && (result?.ok !== true || result.demo !== collegeDemo)) {
+          abort.abort();
           setServiceUnavailable(true);
           return;
         }
@@ -125,20 +136,23 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       } catch {
         if (!active) return;
         if (hosted || collegeDemo) {
+          abort.abort();
           setServiceUnavailable(true);
           return;
         }
       }
-      if (location.hash.startsWith('#reset=')) setUser(null);
-      else api('/auth/me', 'GET', undefined, abort.signal).then(account => { if (active) setUser(account); })
-        .catch(err => {
-          if (!active) return;
-          if (err.status === 401) setUser(null);
-          else setServiceUnavailable(true);
-        });
+      const session = await identity;
+      if (!active || abort.signal.aborted) return;
+      if (session?.unavailable) setServiceUnavailable(true);
+      else setUser(session?.account ?? null);
     }
-    openWorkspace();
-    return () => { active = false; abort.abort(); window.removeEventListener('hashchange', captureMailToken); };
+    void openWorkspace().finally(() => window.clearTimeout(startupTimeout));
+    return () => {
+      active = false;
+      abort.abort();
+      window.clearTimeout(startupTimeout);
+      window.removeEventListener('hashchange', captureMailToken);
+    };
   }, []);
   useEffect(() => {
     if (!user) return;
