@@ -167,7 +167,7 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
 def list_documents(db=Depends(transaction, scope="function"), user=Depends(patient)):
     audit(db, user["id"], "viewed", "documents")
     return [{key: value for key, value in item.items() if key not in ("pages", "candidates", "eye_findings", "report_sections", "review_note", "retry_count", "idempotency_keys")}
-            for item in entries(db, user["id"], ["document"])]
+            for item in entries(db, user["id"], ["document"], limit=100)]
 
 
 @router.get("/{ident}")

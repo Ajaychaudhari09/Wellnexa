@@ -335,7 +335,7 @@ def _save_chat(db, user, data, answer):
 @router.get("/chat")
 def history(db=Depends(transaction, scope="function"), user=Depends(patient)):
     audit(db, user["id"], "viewed", "chat")
-    return entries(db, user["id"], ["chat"])
+    return entries(db, user["id"], ["chat"], limit=100)
 
 
 @router.delete("/chat")

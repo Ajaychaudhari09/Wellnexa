@@ -64,6 +64,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const [snapshot, setSnapshot] = useState<{owner:string; data:any} | null>(null);
   const info = snapshot && snapshot.owner === user?.id ? snapshot.data : null;
   const refreshWorkspace = useRef<(() => void) | null>(null);
+  const lastWorkspaceRead = useRef(0);
   const visibleWorkspacePage = useRef('');
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<any>(null);
@@ -212,11 +213,10 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     void loadPatient().catch(() => {});
     const abort = new AbortController();
     let loading = false;
-    let lastRead = 0;
     async function load() {
       if (loading) return;
       loading = true;
-      lastRead = Date.now();
+      lastWorkspaceRead.current = Date.now();
       try {
         const data = await api('/health/workspace', 'GET', undefined, abort.signal);
         if (!abort.signal.aborted) {setSnapshot({owner, data});setError('');}
@@ -233,7 +233,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     const interval = setInterval(() => {
       // Keep booking, medication and reminder screens responsive to changes;
       // don't rebuild the full dashboard every 30s while using other modules.
-      if (freshOnEntry.has(visibleWorkspacePage.current) || Date.now() - lastRead >= 120_000) wake();
+      if (freshOnEntry.has(visibleWorkspacePage.current) || Date.now() - lastWorkspaceRead.current >= 120_000) wake();
     }, 30_000);
     document.addEventListener('visibilitychange', wake);
     return () => {

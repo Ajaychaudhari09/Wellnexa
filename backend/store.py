@@ -148,8 +148,8 @@ def local_admin_request(request):
 @lru_cache(maxsize=2)
 def _pg_engine(value, production):
     return create_engine(_postgres_url(value, production=production),
-                         connect_args={"prepare_threshold": None}, pool_pre_ping=True,
-                         pool_size=3, max_overflow=2, hide_parameters=True)
+                         connect_args={"prepare_threshold": None}, pool_recycle=300,
+                         pool_size=5, max_overflow=5, hide_parameters=True)
 
 
 
@@ -556,17 +556,20 @@ def unpack(row):
             **reveal(row["payload"], f'{row["owner"]}:{row["kind"]}:{row["id"]}')}
 
 
-def entries(db, owner, kinds):
+def entries(db, owner, kinds, *, limit=None):
     kinds = tuple(kinds)
     if not kinds:
         return []
     if isinstance(db, _PgConn):
         table = schema_models.entries
-        query = select(table).where(table.c.owner == owner, table.c.kind.in_(kinds))
-        return [unpack(row) for row in db.execute(query.order_by(table.c.created.desc(), table.c.id.desc()))]
+        query = select(table).where(table.c.owner == owner, table.c.kind.in_(kinds)).order_by(table.c.created.desc(), table.c.id.desc())
+        if limit is not None:
+            query = query.limit(limit)
+        return [unpack(row) for row in db.execute(query)]
     placeholders = ",".join("?" for _ in kinds)
+    limit_sql = f" LIMIT {int(limit)}" if limit is not None else ""
     return [unpack(row) for row in db.execute(
-        f"SELECT * FROM entries WHERE owner=? AND kind IN ({placeholders}) ORDER BY created DESC,rowid DESC",
+        f"SELECT * FROM entries WHERE owner=? AND kind IN ({placeholders}) ORDER BY created DESC,rowid DESC{limit_sql}",
         (owner, *kinds))]
 
 
