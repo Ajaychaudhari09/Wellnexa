@@ -241,7 +241,7 @@ export function Modal({ title: text, close, children, size = 'standard' }: {
   </dialog>;
 }
 
-export function Form({ onSave, children, label = 'Save changes', className = '', onDone }: any) {
+export function Form({ onSave, children, label = 'Save changes', className = '', onDone, submitDisabled = false }: any) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
@@ -251,7 +251,7 @@ export function Form({ onSave, children, label = 'Save changes', className = '',
   }, [error]);
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting.current) return;
+    if (submitting.current || submitDisabled) return;
     const form = new FormData(event.currentTarget);
     submitting.current = true;
     setBusy(true);
@@ -265,7 +265,7 @@ export function Form({ onSave, children, label = 'Save changes', className = '',
   return <form onSubmit={submit} className={'form ' + className} aria-busy={busy}>
     {children}
     {error && <p className="alert danger" role="alert" ref={errorMessage} tabIndex={-1}>{error}</p>}
-    <button type="submit" disabled={busy} className="button primary form-submit">{busy ? 'Saving…' : label}</button>
+    <button type="submit" disabled={busy || submitDisabled} className="button primary form-submit">{busy ? 'Saving…' : label}</button>
   </form>;
 }
 

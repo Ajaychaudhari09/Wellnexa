@@ -37,3 +37,40 @@
 @media(max-width:370px){.demo-role-list>div{grid-template-columns:24px minmax(0,1fr)}.demo-role-list button{grid-column:2;justify-self:start}}
 @media(prefers-reduced-motion:reduce){.public-auth *,.public-demo *{transition:none;animation:none}}
 .public-auth :is(h1,h2),.public-demo h1,.public-demo-note strong{color:var(--auth-ink)}
+
+/* Keep the waiting state in the form instead of replacing the form. */
+.public-auth .auth-visual {
+  background: radial-gradient(ellipse at 25% 26%, #f8fcff, #eaf4ff 53%, #dbeafd);
+  border-right-color: #d7e5f3;
+}
+.auth-connection {
+  display: flex;
+  align-items: flex-start;
+  gap: .55rem;
+  margin: .85rem 0 .25rem;
+  padding: .6rem .75rem;
+  border-radius: 8px;
+  background: var(--auth-soft);
+  color: var(--auth-ink);
+  font-size: .875rem;
+  line-height: 1.4;
+}
+.auth-connection span {
+  flex: none;
+  width: .55rem;
+  height: .55rem;
+  margin-top: .32rem;
+  border-radius: 50%;
+  background: var(--auth-blue);
+}
+.public-auth .form-submit { width: 100%; }
+.public-auth .form-submit:disabled {
+  background: #d9e8f7;
+  border-color: #d9e8f7;
+  color: var(--auth-ink);
+  opacity: 1;
+}
+@media (max-width: 680px) {
+  .public-auth .auth-main { align-items: start; }
+  .public-auth .auth-switch { margin-top: .45rem; }
+}

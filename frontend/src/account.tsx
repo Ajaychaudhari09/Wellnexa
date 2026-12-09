@@ -168,7 +168,7 @@ export function VerifyEmailGate({ accountId, email, requested, mailToken, onVeri
   </main>;
 }
 
-export function Auth({ setUser, demo, localAdmin = false, source, mode: initial }: any) {
+export function Auth({ setUser, demo, localAdmin = false, source, mode: initial, connecting = false }: any) {
   const [mode, setMode] = useState(initial || 'login');
   const [doctorProfile, setDoctorProfile] = useState('');
   const demoClinicians = useLoad(demo ? '/demo/clinicians' : null);
@@ -179,7 +179,7 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial 
   const [busy, setBusy] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [otpResetToken, setOtpResetToken] = useState('');
-  const token = window.location.hash.startsWith('#reset=') ? window.location.hash.slice(7) : '';
+  const token = typeof window !== 'undefined' && window.location.hash.startsWith('#reset=') ? window.location.hash.slice(7) : '';
   const view = token ? 'reset' : mode;
   const specs: any = {
     login: ['Sign in', 'Use your WellNexa email address and password.', 'Sign in'],
@@ -306,7 +306,8 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial 
       <a className="auth-mobile-brand public-auth-home" href="/" aria-label="WellNexa home"><Brand/></a>
       <h1>{heading}</h1><p className="muted">{description}</p>
       {message && <Alert>{message}</Alert>}
-      <Form key={view} onSave={submit} label={label}>
+      {connecting && <p className="auth-connection" role="status"><span aria-hidden="true"/>Connecting to WellNexa. You can fill in your details now.</p>}
+      <Form key={view} onSave={submit} label={label} submitDisabled={connecting}>
         {view === 'register' && <><div className="role-select" aria-label="Account role">{[['patient','Patient',UserRound],['doctor','Doctor',Stethoscope]].map(([key,text,Icon]: any) => <button type="button" key={key}
           className={key===role ? 'chosen' : ''} aria-pressed={key===role} onClick={() => setRole(key)}><Icon size={19}/>{text}</button>)}</div>
           <AuthField label="Full name" name="name" autoComplete="name" maxLength={200} required
@@ -355,7 +356,7 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial 
         </ol>
         <p className="muted">This walkthrough does not sign you in or use sample accounts.</p>
       </details>}
-      {demo && view === 'login' && <div className="demo-options"><span>Explore with synthetic records</span>{clinicianChoice}<div className="action-row">
+      {demo && !connecting && view === 'login' && <div className="demo-options"><span>Explore with synthetic records</span>{clinicianChoice}<div className="action-row">
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('patient')}>Patient demo</button>
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button>
         {localAdmin && <button disabled={busy} className="button secondary" onClick={() => demoLogin('admin')}>Admin demo</button>}

@@ -56,6 +56,7 @@ test('clinician signup explains field corrections and keeps a well-formed applic
 });
 
 test('startup checks the existing session while the backend readiness check is waiting', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
   let release!: () => void;
   const hold = new Promise<void>(done => {release = done;});
   await page.route('**/api/status', async route => {
@@ -68,9 +69,17 @@ test('startup checks the existing session while the backend readiness check is w
   await page.goto('/workspace');
   try {
     expect((await identity).method()).toBe('GET');
-    await expect(page.getByRole('status').filter({hasText:'Opening your workspace'})).toBeVisible();
-    await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toHaveCount(0);
+    await expect(page.getByRole('status').filter({hasText:'Connecting to WellNexa'})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toBeVisible();
+    const submit = page.getByRole('button', {name:'Sign in', exact:true});
+    await expect(submit).toBeDisabled();
+    await page.getByLabel('Email address').fill('synthetic-warmup@example.invalid');
+    await page.getByLabel('Password',{exact:true}).fill('synthetic-warmup-only');
+    await expect(submit).toBeDisabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   } finally {release();}
   await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Sign in',exact:true})).toBeEnabled();
+  await expect(page.getByLabel('Email address')).toHaveValue('synthetic-warmup@example.invalid');
   expect(refreshes).toBe(0);
 });
