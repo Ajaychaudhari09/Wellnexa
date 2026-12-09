@@ -200,8 +200,8 @@ function useDocumentList(enabled: boolean, version: number) {
   return { ...state, reload: () => setRevision(n => n >= 6 ? 0 : n + 1) };
 }
 
-export function Medicines({ info, change, run, version, withDocumentAccess }: any) {
-  const [tab, setTab] = useState('today');
+export function Medicines({ info, change, run, version, withDocumentAccess, initial }: any) {
+  const [tab, setTab] = useState(initial === 'prescriptions' ? 'prescriptions' : 'today');
   const [modal, setModal] = useState('');
   const [target, setTarget] = useState<any>(null);
   const docs = useDocumentList(tab === 'prescriptions', version);
@@ -451,7 +451,7 @@ function DocumentsList({ items, onOpen, onDelete }: any) {
 
 const REPORT_LABELS: Record<string, string> = {
   DEXA: 'Bone density (DEXA)', BONE_XRAY: 'Bone X-ray', XRAY: 'X-ray', MRI: 'MRI',
-  CT: 'CT scan', ECG: 'ECG report', DISCHARGE_SUMMARY: 'Discharge summary', ULTRASOUND: 'Ultrasound', IMAGING: 'Imaging report', EYE_EXAM: 'Eye exam',
+  CT: 'CT scan', ECG: 'ECG report', ECHOCARDIOGRAM: 'Echocardiogram', PATHOLOGY: 'Pathology / biopsy report', DISCHARGE_SUMMARY: 'Discharge summary', ULTRASOUND: 'Ultrasound', IMAGING: 'Imaging report', EYE_EXAM: 'Eye exam',
   BLOOD_LAB: 'Blood / laboratory test', URINALYSIS: 'Urinalysis', CBC: 'Complete blood count',
   LIPID_PROFILE: 'Lipid profile', BLOOD_GLUCOSE: 'Blood glucose', THYROID: 'Thyroid test',
   MIXED_LAB: 'Mixed laboratory tests', MIXED_REPORT: 'Mixed report types', UNKNOWN: 'Unclassified report',
@@ -527,7 +527,7 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
           const extension = ({'application/pdf':'pdf','image/jpeg':'jpg','image/png':'png','image/webp':'webp'} as Record<string,string>)[item.media];
           downloadBlob(await readOriginalDocument(item.id, item.media), 'wellnexa-document.' + extension);
         })}>Download original</button>
-        {['failed', 'needs_review'].includes(item.status) && <button className="button small secondary" disabled={actionPending} onClick={() => documentAction(async () => {
+        {(['failed', 'needs_review'].includes(item.status) || (narrative && item.status === 'confirmed')) && <button className="button small secondary" disabled={actionPending} onClick={() => documentAction(async () => {
           await api('/health/documents/' + item.id + '/retry', 'POST', {});
           setRevision(n => n + 1);
           change();
@@ -541,6 +541,13 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
             : <img alt={'Original ' + item.name} src={originalUrl} style={{maxWidth: '100%', maxHeight: '320px'}}/>}
       </div>}
       {['queued','running'].includes(item.status) && <p className="muted" role="status">Extraction runs in the background. You can close this window and reopen the file later.</p>}
+      {['needs_review','partially_confirmed','confirmed'].includes(item.status) && <section className="top-gap" aria-label="Save destination">
+        <strong>{item.status === 'confirmed' ? 'Saved in: ' : 'After you confirm: '}
+          {narrative ? 'Private report note and Timeline' : isLab ? 'Lab results and Timeline' : 'Medicines → Prescriptions'}</strong>
+        <p className="muted">{narrative ? 'Findings stay attached to this report. They do not become lab values.'
+          : isLab ? 'Each value, unit, date, and reference range goes into its own lab field.'
+          : 'You can review a separate medicine schedule after saving the prescription.'}</p>
+      </section>}
       {['needs_review','partially_confirmed'].includes(item.status) && <p className="muted">Compare extracted values, units, dates and doses with the original. Only confirmed fields are saved.</p>}
       {item.status === 'failed' && <p className="muted">Retry extraction, or close this dialog and use {isLab ? 'Add lab result' : 'Add prescription'} to record the details yourself.</p>}
       {item.error && <Alert danger>{item.error}</Alert>}
@@ -567,8 +574,9 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
         <p className="muted">Compare the draft with the original and correct any OCR mistakes. This stays with your private report. It doesn’t add a lab result, diagnose a condition, or create a reminder.</p>
         <Form label={narrative ? 'Confirm and save private note' : 'Save reviewed note'} onSave={async (v: any) => {
           await api('/health/documents/' + item.id + '/review-note', 'PATCH', {note: v.note});
-          setNoteSaved(true);
+          setNoteSaved(Boolean(v.note?.trim()));
           setRevision(n => n + 1);
+          change();
         }}>
           {narrative && preparedNote && Boolean(item.review_note || noteDraft) && <button type="button" className="button secondary small" onClick={() => {
             const current = visibleNote.trim();
@@ -640,7 +648,7 @@ function dateInProfileZone(instant: Date, timezone: string) {
   return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
-export function Records({ info, change, version, withDocumentAccess }: any) {
+export function Records({ info, change, version, withDocumentAccess, go }: any) {
   const [tab, setTab] = useState('labs');
   const docs = useDocumentList(tab === 'labs' || tab === 'timeline', version);
   const [modal, setModal] = useState('');
@@ -652,15 +660,22 @@ export function Records({ info, change, version, withDocumentAccess }: any) {
   const conditions = info.rows.filter((item: any) => item.kind === 'condition');
   const notes = info.rows.filter((item: any) => item.kind === 'note');
   const timeline = [...info.rows.map((r: any) => ({...r, sort:r.day ? Date.parse(r.day)/1000 : r.created})),
-    ...info.appointments.map((r: any) => ({...r, kind:'appointment', sort:r.when})), ...(docs.data || []).map((r: any) => ({...r, sort:r.created}))]
+    ...info.appointments.map((r: any) => ({...r, kind:'appointment', sort:r.when})), ...(docs.data || []).map((r: any) => ({...r, sort:r.reviewed_at || r.created}))]
     .filter(item => filter === 'all' || item.kind === filter).sort((a,b) => b.sort-a.sort);
   const close = () => setModal('');
   return <>
     <PageHead title="Health records" description="Store reports, review results and see your health history in one place.">
       <button className="button secondary" onClick={() => setModal(tab === 'vitals' ? 'vital' : tab === 'conditions' ? 'condition' : 'lab')}><PlusSmall/>{tab === 'vitals' ? 'Log vital' : tab === 'conditions' ? 'Add condition' : 'Add lab result'}</button>
-      <Add onClick={() => withDocumentAccess(() => setModal('upload'))}>Upload report</Add>
+      {tab !== 'labs' && <Add onClick={() => withDocumentAccess(() => setModal('upload'))}>Upload report</Add>}
     </PageHead>
     <div className="tabs">{[['labs','Reports & results'],['vitals','Vitals'],['conditions','Conditions'],['timeline','Timeline'],['notes','Clinical notes']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} aria-pressed={tab===key} onClick={() => setTab(key)}>{label}</button>)}</div>
+    {tab === 'labs' && <Card title="Health intake" note="Start with a scan, then check its preview and where it will be saved.">
+      <div className="action-row">
+        <button type="button" className="button primary small" onClick={() => withDocumentAccess(() => setModal('upload'))}>Upload report</button>
+        <button type="button" className="button secondary small" onClick={() => go('medicines','prescriptions')}>Scan a prescription</button>
+        <button type="button" className="button secondary small" onClick={() => go('nutrition','food-label')}>Scan a food label</button>
+      </div>
+    </Card>}
     {tab === 'labs' && <div className="grid columns">
       <Card title="Confirmed lab results">{labs.length ? labs.map((item: any) => <Row Icon={Activity} key={item.id} title={item.name} note={item.value + ' ' + item.unit + ' · ' + day(item.day)}>
         <Pill value={item.range_status}/><button className="button secondary small" onClick={() => {setTarget(item);setModal('explain');}}>Details</button>
@@ -677,7 +692,7 @@ export function Records({ info, change, version, withDocumentAccess }: any) {
     </Card>}
     {tab === 'timeline' && <Card title="Health timeline" action={<Field label="Filter events" options={['all','lab','vital','condition','document','medicine','mood','food','fitness','appointment','prescription','reminder','note']} value={filter} onChange={(e: any) => setFilter(e.target.value)}/>}>
       {timeline.length ? timeline.map(item => <Row key={item.id} Icon={Clock3} title={item.name || item.title || item.metric && title(item.metric) || item.food || item.doctor_name || item.external || title(item.kind)}
-        note={title(item.kind) + ' · ' + (item.day ? day(item.day) : when(item.sort,info.profile.timezone))}>
+        note={(item.kind === 'document' && item.reviewed_at ? 'Reviewed private report' : title(item.kind)) + ' · ' + (item.day ? day(item.day) : when(item.sort,info.profile.timezone))}>
           {item.kind === 'document' && <button type="button" className="button small secondary"
             onClick={() => { setTarget(item); setModal('review'); }}>{item.type === 'report' ? 'Review report' : 'Review prescription'}</button>}
         </Row>) : <Empty Icon={Clock3}>There are no events for this selection.</Empty>}

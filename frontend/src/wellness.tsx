@@ -17,13 +17,14 @@ function nutrientSummary(nutrients: any) {
 
 const foodMeals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
 
-export function Nutrition({ info, change, version, go }: any) {
+export function Nutrition({ info, change, version, go, initial }: any) {
   const [tab, setTab] = useState('log');
-  const [modal, setModal] = useState('');
+  const [modal, setModal] = useState(initial === 'food-label' ? 'food-label' : '');
   const [selected, setSelected] = useState<any>(null);
   const [mealPlan, setMealPlan] = useState<any>(null);
   const [error, setError] = useState('');
-  const [scanNotice, setScanNotice] = useState('');
+  const [scanNotice, setScanNotice] = useState<{ food: string; day: string } | null>(null);
+  const [labelFoodName, setLabelFoodName] = useState('');
   const [busy, setBusy] = useState(false);
   const [dayFilter, setDay] = useState(info.today);
   const [catalogRetry, retryCatalog] = useState(0);
@@ -60,7 +61,7 @@ export function Nutrition({ info, change, version, go }: any) {
     setFoodName(name);setFoodUnit('g');setFoodAmount('');
   }
   function openFood(item?: any, photoFood?: string) {
-    setScanNotice('');
+    setScanNotice(null);
     setFoodName(photoFood ?? item?.food ?? '');
     const available = catalog.get(item?.food)?.portions ?? {};
     const unit = item?.entered_unit && available[item.entered_unit] ? item.entered_unit : 'g';
@@ -151,10 +152,16 @@ export function Nutrition({ info, change, version, go }: any) {
     finally { setBusy(false); }
   }
   const close = () => { if (!savingFood.current) setModal(''); };
-  const savedScan = (value: string) => {
+  const showSavedFood = (value: string, food: string) => {
     resetParse();
-    setTab('log'); setDay(value); close(); change();
-    setScanNotice('Food logged for ' + day(value) + '.');
+    setTab('log'); setDay(value);
+    setScanNotice({ day: value, food });
+  };
+  const savedScan = (value: string, food: string) => {
+    showSavedFood(value, food); close(); change();
+  };
+  const openLabel = (food = '') => {
+    setScanNotice(null); setLabelFoodName(food); setModal('food-label');
   };
   const profile = info.profile;
   function updateTarget(v: any) {
@@ -162,12 +169,15 @@ export function Nutrition({ info, change, version, go }: any) {
     return api('/health/profile','PUT',{...existing,diet:v.diet,activity:v.activity,calories:number(v.calories)});
   }
   return <><PageHead title="Nutrition" description="See what you’ve eaten, set targets and build a daily meal plan.">
-    <button className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('barcode');}}><ScanBarcode size={18}/> Scan barcode</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('food-label');}}>Scan nutrition label</button><button type="button" className="button secondary" onClick={() => {setScanNotice('');setModal('food-photo');}}>Scan food photo</button><Add onClick={() => openFood()}>Log food</Add>
+    <button className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button><button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('barcode');}}><ScanBarcode size={18}/> Scan barcode</button><button type="button" className="button secondary" onClick={() => openLabel()}>Scan nutrition label</button><button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('food-photo');}}>Scan food photo</button><Add onClick={() => openFood()}>Log food</Add>
   </PageHead>
   <div className="tabs">{[['log','Food log'],['plan','Meal plan & groceries']].map(([key,text]) => <button className={key===tab ? 'selected' : ''} aria-pressed={key===tab} key={key} disabled={busy} onClick={() => { if (key !== tab) {resetParse();setTab(key);} }}>{text}</button>)}</div>
   {profile.allergies?.length > 0 && <Alert>Recorded allergies: {profile.allergies.join(', ')}. Verify ingredient labels and cross-contact information.</Alert>}
   {error && <Alert danger>{error}</Alert>}
-  {scanNotice && <p role="status">{scanNotice}</p>}
+  {scanNotice && <div className="action-row">
+    <p role="status">Logged {scanNotice.food} for {day(scanNotice.day)}.</p>
+    {scanNotice.day === info.today && <button type="button" className="text-button" onClick={() => go('overview')}>See today in Overview</button>}
+  </div>}
   {tab === 'log' && <div className="grid columns">
     <Card title="Describe your meal" note="Type what you ate in English or Hinglish. Check the foods and portions before saving.">
       <form className="form" onSubmit={parseMealText}>
@@ -236,9 +246,9 @@ export function Nutrition({ info, change, version, go }: any) {
         : <Empty Icon={ShoppingBasket}>Choose “Use plan as grocery list” to add a plan’s ingredients.</Empty>}
     </Card>
   </div>}
-  {modal === 'barcode' && <FoodBarcode close={close} manual={() => openFood()} scanLabel={() => setModal('food-label')} today={info.today} day={dayFilter}
+  {modal === 'barcode' && <FoodBarcode close={close} manual={() => openFood()} scanLabel={openLabel} today={info.today} day={dayFilter}
     onSaved={savedScan}/>}
-  {modal === 'food-label' && <FoodLabel close={close} manual={() => openFood()} today={info.today} day={dayFilter}
+  {modal === 'food-label' && <FoodLabel foodName={labelFoodName} close={close} manual={() => openFood()} today={info.today} day={dayFilter}
     onSaved={savedScan}/>}
   {modal === 'food-photo' && <FoodPhoto close={close} draft={name => openFood(undefined, name)}/>}
   {modal === 'food' && <DialogForm title={foodDraft.repeat ? 'Repeat food entry' : foodDraft.photoFood !== undefined ? 'Review food entry' : 'Log food'} close={close}
@@ -252,8 +262,7 @@ export function Nutrition({ info, change, version, go }: any) {
       try {
         const measure = foodUnit === 'g' ? { grams: converted } : { portion: { amount: Number(foodAmount), unit: foodUnit } };
         await api('/health/foods','POST',{ food, ...measure, meal: v.meal, day: v.day });
-        resetParse();setTab('log');setDay(v.day);
-        setScanNotice('Logged ' + food + ' for ' + day(v.day) + '.');
+        showSavedFood(v.day, food);
       } finally { savingFood.current = false; }
     }}>
     {foodDraft.photoFood !== undefined && <p className="muted">{foodDraft.photoFood ? 'Suggested from the photo: ' + foodDraft.photoFood + '. Change it if needed.' :

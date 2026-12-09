@@ -40,7 +40,7 @@ export function NexaLauncher({ openFull }: { openFull: () => void }) {
           <button className="icon-btn nexa-close" type="button" ref={close} onClick={() => dialog.current?.close()} aria-label="Close Nexa chat"><X size={20} /></button>
         </header>
         <div className="nexa-body">
-          {opened && <NexaLoadBoundary><Suspense fallback={<p className="nexa-intro" role="status">Opening Nexa chat…</p>}><QuickChat /></Suspense></NexaLoadBoundary>}
+          {opened && <NexaLoadBoundary><Suspense fallback={<p className="nexa-intro" role="status">Opening Nexa chat…</p>}><QuickChat onNavigate={() => dialog.current?.close()} /></Suspense></NexaLoadBoundary>}
         </div>
         <footer className="nexa-footer">
           <button type="button" className="text-button" onClick={openFull}>Open full assistant <ArrowUpRight size={15} aria-hidden="true" /></button>

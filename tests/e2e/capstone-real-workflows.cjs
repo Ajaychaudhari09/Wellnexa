@@ -209,14 +209,32 @@ const clip = text => text.replace(/\s+/g,' ').trim();
       await button(p,'Medicine schedules').click();await button(row(p,medications),'History').click();
       await shown(dialog(p,/Dose history/).getByText(/taken/i)); await close(dialog(p,/Dose history/));
     });
-    await step('Real nutrition label OCR, editable portion, saved calories/macros and dashboard total',async()=>{
-      await go(p,'Food & nutrition'); await button(p,'Scan nutrition label').click();
+    await step('Barcode fallback preserves editable name; real label OCR saves confirmed portion and updates Overview',async()=>{
+      // Only the external Open Food Facts lookup result is simulated; OCR and writes use the real API.
+      const catalogLookup = new URL('/api/health/foods/barcode', api).href;
+      await p.route(catalogLookup, request => request.fulfill({json:{
+        food:food+' (catalog)', barcode:'5901234123457', source_url:'https://world.openfoodfacts.org/product/5901234123457',
+        basis:null, nutrients:{}, preview_token:null
+      },headers:{'Access-Control-Allow-Origin':web.origin,'Access-Control-Allow-Credentials':'true','Access-Control-Allow-Methods':'POST, OPTIONS','Access-Control-Allow-Headers':'Content-Type, X-WellNexa-Request'}}));
+      await go(p,'Food & nutrition'); await button(p,'Scan barcode').click();
+      await p.getByLabel('Barcode digits').fill('5901234123457');
+      await button(p,'Find product').click();
+      await shown(p.getByRole('heading',{name:food+' (catalog)'}));
+      await p.unroute(catalogLookup);
+      await button(p,'Scan the printed nutrition label instead').click();
       await p.getByLabel('Upload nutrition-label photo').setInputFiles(file('synthetic-food-label.png'));
       await shown(button(p,'Confirm & log label values'));
-      await p.getByLabel('Packaged food name').fill(food);
-      await p.getByRole('spinbutton',{name:/^Amount eaten/}).fill('25');
+      const foodName = p.getByLabel('Packaged food name');
+      const amount = p.getByRole('spinbutton',{name:/^Amount eaten/});
+      assert.equal(await foodName.inputValue(),food+' (catalog)');
+      assert.equal(await amount.inputValue(),'');
+      assert(!(await workspace(p)).rows.some(r=>r.kind==='food'&&r.food.startsWith(food)));
+      await foodName.fill(food); await amount.fill('25');
       await button(p,'Confirm & log label values').click();
-      await shown(p.getByText(food,{exact:true})); await afterReload(p,'Nutrition');
+      await shown(p.getByText(food,{exact:true}));
+      await button(p,'See today in Overview').click();
+      await shown(p.getByRole('heading',{name:/Hello, Ananya/}));
+      await go(p,'Food & nutrition'); await afterReload(p,'Nutrition');
       await shown(p.getByText(food,{exact:true}));
       const ws=await workspace(p);const logged=ws.rows.find(r=>r.kind==='food'&&r.food===food);
       assert.equal(logged.amount,25);assert.equal(logged.unit,"g");assert.equal(logged.nutrients.kcal,50);assert.equal(logged.nutrients.protein,2.5);
@@ -288,7 +306,7 @@ const clip = text => text.replace(/\s+/g,' ').trim();
       await button(p,'Revoke').click();await save(dialog(p,/Revoke/),/Revoke/);
       await read(d,'/doctor/patients/'+me.id,404);
     });
-    await step('Nexa opt-in reads edited confirmed OCR only and persists source-linked answer in history',async()=>{
+    await step('Nexa opt-in connects confirmed OCR, food, fitness and wellness without exposing journal text',async()=>{
       await go(p,'Nexa assistant');await p.getByLabel('Use saved records',{exact:true}).check();
       await button(p,'Summarize my latest confirmed OCR report').click();await button(p,'Send').click();
       let transcript=p.getByRole('log',{name:'Conversation'});
@@ -297,6 +315,25 @@ const clip = text => text.replace(/\s+/g,' ').trim();
       assert(!/QA reviewed X-ray note/.test(await transcript.innerText()));
       const thread=(await read(p,'/education/chat')).find(r=>r.question==='Summarize my latest confirmed OCR report.');
       assert(thread.record_based);assert.equal(thread.sources[0].record,reportID);
+      const summary = 'What did I eat today, and what are my logged steps, mood and stress today?';
+      await p.getByLabel('Use saved records',{exact:true}).check();
+      await p.getByRole('textbox',{name:'Your question'}).fill(summary);
+      await button(p,'Send').click();
+      await shown(transcript.getByText(/Saved food log for/).filter({hasText:food}));
+      const saved = await workspace(p);
+      const steps = saved.rows.filter(r=>r.kind==='fitness'&&r.metric==='steps'&&r.day===today)
+        .reduce((total,r)=>total+r.value,0);
+      assert((await transcript.innerText()).includes(`Steps: ${steps} steps`));
+      const checkIns = saved.rows.filter(r=>r.kind==='mood'&&r.day===today);
+      const average = key => +(checkIns.reduce((total,r)=>total+r[key],0)/checkIns.length).toFixed(2);
+      const answer = await transcript.innerText();
+      assert(answer.includes(`Average mood: ${average('mood')}/5`));
+      assert(answer.includes(`average stress: ${average('stress')}/5`));
+      assert(!answer.includes(privateJournal));
+      const daily = (await read(p,'/education/chat')).find(r=>r.question===summary);
+      assert(daily?.record_based);
+      assert.deepEqual(daily.sources.map(source=>source.title).sort(),
+        ['Your saved Fitness logs','Your saved nutrition log','Your wellness check-ins'].sort());
       await afterReload(p,'Nexa AI health assistant');transcript=p.getByRole('log',{name:'Conversation'});
       await shown(transcript.getByText(/Confirmed OCR measurements dated/));
     });

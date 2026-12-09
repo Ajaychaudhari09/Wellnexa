@@ -19,12 +19,16 @@ const recordExamples = [
   'Show my mood and stress check-ins',
   'Show my medicine doses today',
   'Show my latest recorded blood pressure',
+  'Show my food and fitness today',
+  'When is my next appointment?',
+  'Show my medicine and appointment reminders',
 ];
 
 const answerLabels = new Map<string, string>([
   ['gemini_grounded', 'Gemini selected from reviewed sources'],
   ['ollama_ranked', 'Local model-ranked summary'],
   ['safety_refusal', 'Safety guidance'],
+  ['workspace_navigation', 'WellNexa shortcut'],
   ['unavailable_fallback', 'Could not find a reviewed answer'],
 ]);
 
@@ -34,18 +38,16 @@ type GeminiChoice = 'pending' | 'regular' | 'gemini';
 function useGeminiChoice(eligible: boolean, savedChoice: unknown) {
   const [saved, setSaved] = useState<GeminiChoice | null>(null);
   const choice = saved ?? (savedChoice === GEMINI_CONSENT ? 'gemini' : savedChoice === 'regular' ? 'regular' : 'pending');
-  const [deferred, setDeferred] = useState<((useGemini: boolean) => void) | null>(null);
   const [show, setShow] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const writing = useRef(false);
   function withChoice(send: (useGemini: boolean) => void) {
-    if (!eligible || choice !== 'pending') send(eligible && choice === 'gemini');
-    else { setDeferred(() => send); setError(''); setShow(true); }
+    send(eligible && choice === 'gemini');
   }
   function cancel() {
     if (writing.current) return;
-    setDeferred(null); setShow(false); setError('');
+    setShow(false); setError('');
   }
   async function choose(next: Exclude<GeminiChoice, 'pending'>) {
     if (writing.current) return;
@@ -53,8 +55,7 @@ function useGeminiChoice(eligible: boolean, savedChoice: unknown) {
     setSaving(true); setError('');
     try {
       await api('/education/gemini-choice', 'PUT', { choice: next === 'gemini' ? GEMINI_CONSENT : 'regular' });
-      setSaved(next); setDeferred(null); setShow(false);
-      deferred?.(eligible && next === 'gemini');
+      setSaved(next); setShow(false);
     } catch (err) { setError((err as Error).message); }
     finally { writing.current = false; setSaving(false); }
   }
@@ -74,7 +75,7 @@ function GeminiOptions({ eligible, control }: { eligible: boolean; control: Retu
       <p className="nexa-meta">
         <a href="/terms/nexa" target="_blank" rel="noreferrer">Nexa terms &amp; privacy</a>
         {eligible && control.choice === 'gemini' && <> · <button type="button" className="text-button" disabled={control.saving} onClick={() => void control.choose('regular')}>Turn off Gemini</button></>}
-        {eligible && control.choice === 'regular' && <> · <button type="button" className="text-button" onClick={control.review}>Review Gemini choice</button></>}
+        {eligible && control.choice !== 'gemini' && <> · <button type="button" className="text-button" onClick={control.review}>{control.choice === 'pending' ? 'Set up optional Gemini' : 'Review Gemini choice'}</button></>}
       </p>
       {!control.show && control.error && <Alert danger>{control.error}</Alert>}
       <dialog ref={dialog} aria-labelledby={title} onCancel={e => { e.preventDefault(); control.cancel(); }}>
@@ -145,7 +146,7 @@ export function Assistant({ version, change }: any) {
         ...(threadsEnabled && thread !== LEGACY_CHAT ? { thread_id: thread } : {}),
         ...(useGemini && !records ? { gemini_consent: GEMINI_CONSENT } : {}),
       });
-      setRecent(items => [...items, item]); setQuestion(''); setOwn(false);
+      setRecent(items => [...items, item]); setQuestion('');
     } catch (err) { setError((err as Error).message); }
     finally { sending.current = false; setBusy(false); input.current?.focus(); }
   }
@@ -188,7 +189,7 @@ export function Assistant({ version, change }: any) {
           {!messages.length && (
             <div className="nexa-welcome">
               <h2>What’s on your mind?</h2>
-              <p>Ask about food, nutrients, sleep, movement, hydration or mental well-being in your own words.</p>
+              <p>Ask about wellness, find a section such as Health records, or turn on saved records to ask about your own activity.</p>
               <div className="nexa-suggestions" aria-label="Example questions">{topics.map(({ question: example }) => (
                 <button type="button" className="button secondary" key={example} onClick={() => { setQuestion(example); input.current?.focus(); }}>
                   <BookOpen size={16} />{example}
@@ -241,7 +242,15 @@ export function Assistant({ version, change }: any) {
   );
 }
 
-function NexaAnswer({ item }: { item: any }) {
+const destinations = new Map([
+  ['overview', 'Overview'], ['records', 'Health records'], ['medicines', 'Medicines'],
+  ['care', 'Doctors & visits'], ['reminders', 'Reminders'], ['nutrition', 'Food & nutrition'],
+  ['fitness', 'Fitness & lifestyle'], ['wellness', 'Mental wellness'], ['preventive', 'Health trends'],
+  ['settings', 'Profile & settings'],
+]);
+
+function NexaAnswer({ item, onNavigate }: { item: any; onNavigate?: () => void }) {
+  const destination = destinations.get(item.workspace_target);
   const [copied, setCopied] = useState(false);
   async function copyAnswer() {
     try { await navigator.clipboard.writeText(item.answer); setCopied(true); }
@@ -256,6 +265,7 @@ function NexaAnswer({ item }: { item: any }) {
           {item.record_based ? 'From your saved records' : answerLabels.get(item.provider_mode) || 'Reviewed-source answer'}
         </span>
         <p>{item.answer}</p>
+        {destination && <p><a className="button secondary small" href={'#' + item.workspace_target} onClick={onNavigate}>Open {destination}</a></p>}
         {(item.flag === 'crisis' || item.flag === 'emergency') && <Emergency crisis={item.flag === 'crisis'} />}
         {item.sources?.length > 0 && (
           <ol className="sources">
@@ -275,7 +285,7 @@ function NexaAnswer({ item }: { item: any }) {
   );
 }
 
-export function NexaQuickChat() {
+export function NexaQuickChat({onNavigate}: {onNavigate?: () => void} = {}) {
   const [question, setQuestion] = useState('');
   const [replies, setReplies] = useState<any[]>([]);
   const [thread] = useState(newThread);
@@ -321,7 +331,7 @@ export function NexaQuickChat() {
         </div>
       )}
       <div className="nexa-results nexa-quick-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-busy={busy}>
-        {replies.map(item => <NexaAnswer key={item.id} item={item} />)}
+        {replies.map(item => <NexaAnswer key={item.id} item={item} onNavigate={onNavigate} />)}
         {busy && <p className="nexa-intro" role="status">Checking reviewed sources…</p>}
         <div ref={end} aria-hidden="true" />
       </div>

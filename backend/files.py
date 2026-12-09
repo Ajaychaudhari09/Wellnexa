@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 from fastapi.responses import JSONResponse, Response
 from pydantic import Field, model_validator
 
-from . import schemas as S
+from . import reviewed_reports, schemas as S
 from . import storage
 from .auth import require_verified_email, attempt, authenticate, transaction
 from .care import patient
@@ -227,9 +227,18 @@ def save_review_note(ident: str, data: DocumentReviewNote, db=Depends(transactio
         doc["review_note"] = data.note
     else:
         doc.pop("review_note", None)
+    if doc.get("report_review_mode") == "narrative":
+        if data.note:
+            doc["reviewed_at"] = now()
+            doc["status"] = "confirmed"
+        else:
+            doc.pop("reviewed_at", None)
+            if doc.get("status") == "confirmed":
+                doc["status"] = "needs_review"
+        reviewed_reports.synchronize(db, user["id"], doc)
     put(db, user["id"], "document", payload(doc), ident)
     audit(db, user["id"], "review_note_updated", "document")
-    return {"review_note": data.note}
+    return {"review_note": data.note, "document_status": doc["status"]}
 
 
 @router.post("/{ident}/confirm")
@@ -337,7 +346,9 @@ def confirm_document(ident: str, data: ConfirmRequest, db=Depends(transaction, s
 @router.post("/{ident}/retry", status_code=202)
 def retry_document(ident: str, db=Depends(transaction, scope="function"), user=Depends(patient)):
     doc = owned(db, user["id"], ident, "document")
-    if doc.get("status") not in ("failed", "needs_review") or doc.get("idempotency_keys"):
+    reviewable = doc.get("status") in ("failed", "needs_review") or (
+        doc.get("status") == "confirmed" and doc.get("report_review_mode") == "narrative")
+    if not reviewable or doc.get("idempotency_keys"):
         raise HTTPException(409, "Retry is only available before structured records are confirmed.")
     retries = doc.get("retry_count", 0)
     if retries >= 3:
@@ -380,7 +391,11 @@ def run_one():
     with connect() as db:
         changed = db.execute("UPDATE documents SET state='done',lease=0 WHERE id=? AND lease=?", (row["id"], lease))
         if changed.rowcount:
-            put(db, row["owner"], "document", {**{k: v for k, v in payload(item).items() if k not in ("error", "pages", "candidates", "eye_findings", "report_type", "report_review_mode", "report_sections", "warnings")}, **info, "status": "failed" if "error" in info else "needs_review"}, row["id"])
+            # Keep the already reviewed route for narrative reports when re-scanning the same original.
+            if item.get("reviewed_at") and item.get("report_review_mode") == "narrative":
+                info.update(report_type=item.get("report_type", "UNKNOWN"), report_review_mode="narrative", candidates=[])
+            status = "failed" if "error" in info else "confirmed" if item.get("reviewed_at") else "needs_review"
+            put(db, row["owner"], "document", {**{k: v for k, v in payload(item).items() if k not in ("error", "pages", "candidates", "eye_findings", "report_type", "report_review_mode", "report_sections", "warnings")}, **info, "status": status}, row["id"])
             audit(db, row["owner"], "extraction_complete", "document")
     return True
 

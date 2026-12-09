@@ -10,6 +10,7 @@ from .assistant_scope import unrelated_task
 from .auth import attempt, authenticate, transaction
 from .care import patient
 from .health import get_profile, lab_status, owned, save
+from .nexa_navigation import navigation_answer
 from .store import audit, connect, entries, nexa_provider_choice, operator_policy, set_nexa_provider_choice, unpack
 from .wellness_notes import EXTRA_BY_TOPIC, PRACTICAL_NOTES
 
@@ -286,7 +287,8 @@ def chat(data: S.Question, request: Request):
         if not attempt(db, f"education:{user['id']}", quota, 300):
             return JSONResponse({"detail": "Too many questions. Try again in a few minutes."}, 429)
         restricted = safety_response(data.question)
-        if data.use_records and restricted is None:
+        navigation = None if restricted else navigation_answer(evidence.normalized(data.question))
+        if data.use_records and restricted is None and navigation is None:
             pref = next(iter(entries(db, user["id"], ["consent_prefs"])), None)
             if not pref or not pref.get("allow_ai_analysis", False):
                 return JSONResponse({"detail": "Enable AI analysis over saved records in your privacy settings."}, 403)
@@ -295,11 +297,11 @@ def chat(data: S.Question, request: Request):
                  and nexa_provider_choice(db, user["id"]) == GEMINI_CONSENT)
         context = (
             previous_public_source(db, user["id"], data.thread_id)
-            if not restricted and not data.use_records and data.thread_id
+            if not restricted and not navigation and not data.use_records and data.thread_id
             and FOLLOW_UP.fullmatch(evidence.normalized(data.question))
             else None
         )
-        result = restricted or advice(db, user["id"], data.question, data.use_records, deferred if pilot else None,
+        result = restricted or navigation or advice(db, user["id"], data.question, data.use_records, deferred if pilot else None,
                                       previous_source=context)
         permitted = (bool(deferred) and pilot
                      and attempt(db, f"gemini:user:{user['id']}", 5, 3600)

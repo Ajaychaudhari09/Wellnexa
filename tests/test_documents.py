@@ -9,7 +9,7 @@ from PIL import Image
 
 from backend import files
 from backend.main import app
-from backend.store import connect, initialize
+from backend.store import connect, entries, initialize
 
 HEAD = {"X-WellNexa-Request": "1"}
 PASS = "Magnolia-lantern-2049!"
@@ -95,7 +95,7 @@ def test_encrypted_pdf_and_corrupted_file_rejected():
 
 
 def test_report_type_inference_idempotent_confirm_and_foreign_denial():
-    c1, _ = register_patient()
+    c1, account = register_patient()
     c2, _ = register_patient()
 
     raw = make_pdf("Hemoglobin 13.2 g/dL (12.0-15.0)\nGlucose 95 mg/dL (70-99)")
@@ -160,6 +160,12 @@ def test_report_type_inference_idempotent_confirm_and_foreign_denial():
     })
     assert conf2.status_code == 200
     assert conf2.json()["document_status"] == "confirmed"
+    with connect() as db:
+        rows = {row["id"]: row for row in entries(db, account["id"], ["lab"])}
+    assert len(rows) == 2
+    confirmed = rows[rec_id]
+    assert (confirmed["document"], confirmed["candidate_id"]) == (doc_id, cand0["candidate_id"])
+    assert {key: confirmed[key] for key in ("name", "value", "unit", "low", "high", "day")} == payload1["items"][0]["lab"]
 
 
 def test_failed_document_retry():
@@ -416,9 +422,12 @@ def test_eye_exam_scanned_image_reviews_exact_visible_fields_and_private_note():
     body = {"note": "Compared with original: OD visual acuity 6/12."}
     assert other.patch(path + "/review-note", json=body).status_code == 404
     assert patient.patch(path + "/review-note", json=body).json()["review_note"] == body["note"]
+    reviewed = patient.get(path).json()
+    assert reviewed["status"] == "confirmed"
     assert patient.post(path + "/retry", json={}).status_code == 202
     assert files.run_one()
-    assert patient.get(path).json()["review_note"] == body["note"]
+    rescanned = patient.get(path).json()
+    assert rescanned["status"] == "confirmed" and rescanned["review_note"] == body["note"]
     assert "review_note" not in patient.get("/api/health/documents").json()[0]
     assert not [r for r in patient.get("/api/health/workspace").json()["rows"] if r["kind"] == "lab"]
 
@@ -509,9 +518,12 @@ WBC 7.2 × 10⁹/L (4–11)
     ("Unspecified clinical report", "UNKNOWN"),
     ("12-lead ECG report", "ECG"),
     ("Hospital discharge", "DISCHARGE_SUMMARY"),
+    ("2D Echocardiography report", "ECHOCARDIOGRAM"),
+    ("Laboratory Report\nHistopathology Report", "PATHOLOGY"),
+    ("Laboratory Report\nRadiology Report", "IMAGING"),
 ])
 def test_narrative_report_sections_are_private_and_cannot_be_saved_as_labs(title, expected):
-    patient, _ = register_patient()
+    patient, account = register_patient()
     other, _ = register_patient()
     raw = make_pdf(title + "\nFindings: Synthetic finding.\nSoft tissue reviewed.\n"
                    "Impression: Printed synthetic impression.\nDoctor: do not copy.\nHemoglobin 13.2 g/dL")
@@ -522,6 +534,7 @@ def test_narrative_report_sections_are_private_and_cannot_be_saved_as_labs(title
     assert files.run_one()
     review = patient.get(path).json()
     assert review["report_type"] == expected and review["report_review_mode"] == "narrative"
+    assert review["status"] == "needs_review"
     assert review["report_sections"] == [
         {"label": "Findings", "text": "Synthetic finding.\nSoft tissue reviewed.", "source_page": 1},
         {"label": "Impression", "text": "Printed synthetic impression.", "source_page": 1},
@@ -533,8 +546,54 @@ def test_narrative_report_sections_are_private_and_cannot_be_saved_as_labs(title
     assert patient.post(path + "/confirm", json={"idempotency_key": "not-a-lab", "items": [{"lab": lab}]}).status_code == 422
     note = "Findings (page 1)\nSynthetic finding checked."
     assert patient.patch(path + "/review-note", json={"note": note}).status_code == 200
-    assert patient.get(path).json()["review_note"] == note
+    saved = patient.get(path).json()
+    assert saved["review_note"] == note
+    assert saved["status"] == "confirmed"
+    with connect() as db:
+        [persisted] = entries(db, account["id"], ["document", "lab", "note"])
+    assert persisted["id"] == up.json()["id"] and persisted["kind"] == "document"
+    assert persisted["report_type"] == expected and persisted["review_note"] == note
+    assert persisted["status"] == "confirmed"
+    assert persisted["report_sections"] == review["report_sections"]
+    assert persisted["candidates"] == []
+    original = patient.get(path + "/download")
+    assert original.status_code == 200 and original.content == raw
+    assert other.get(path + "/download").status_code == 404
     assert not [row for row in patient.get("/api/health/workspace").json()["rows"] if row["kind"] in {"lab", "note"}]
+
+
+def test_pathology_uses_only_labeled_source_excerpts():
+    from backend.ocr_worker import extract
+
+    result = extract(make_pdf("Biopsy Report\nGross description: Synthetic sample excerpt.\n"
+                              "Microscopic examination: Synthetic slide excerpt.\n"
+                              "Final diagnosis: Not part of this extract.\nKi-67 15 %"),
+                     "application/pdf", "report")
+    assert result["report_type"] == "PATHOLOGY" and result["report_review_mode"] == "narrative"
+    assert result["candidates"] == []
+    assert result["report_sections"] == [
+        {"label": "Gross description", "text": "Synthetic sample excerpt.", "source_page": 1},
+        {"label": "Microscopic examination", "text": "Synthetic slide excerpt.", "source_page": 1},
+    ]
+
+
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="Tesseract is required for scanned-image QA")
+def test_scanned_echo_keeps_written_percentage_in_private_review():
+    with fitz.open(stream=make_pdf("ECHOCARDIOGRAM REPORT\nFindings: Sample teaching text.\n"
+                                  "Ejection fraction 65 %\nImpression: Simulation fixture."), filetype="pdf") as pdf:
+        raw = pdf[0].get_pixmap(matrix=fitz.Matrix(3, 3)).tobytes("png")
+    patient, _ = register_patient()
+    up = patient.post("/api/health/documents", data={"category": "report"},
+                      files={"file": ("synthetic-echo.png", raw, "image/png")})
+    assert up.status_code == 202, up.text
+    assert files.run_one()
+    review = patient.get("/api/health/documents/" + up.json()["id"]).json()
+    assert review["pages"][0]["mode"] == "OCR"
+    assert review["report_type"] == "ECHOCARDIOGRAM" and review["report_review_mode"] == "narrative"
+    assert not review["candidates"] and "review_note" not in review
+    section = review["report_sections"][0]
+    assert section["label"] == "Findings" and section["source_page"] == 1
+    assert "Ejection fraction 65%" in section["text"].replace("65 %", "65%")
 
 
 def test_urine_numeric_rows_preserve_units_and_do_not_route_on_incidental_mri():

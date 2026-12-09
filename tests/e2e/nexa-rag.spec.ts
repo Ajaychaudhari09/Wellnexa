@@ -4,6 +4,7 @@ test('Nexa links reviewed evidence and keeps follow-ups in the same chat', async
   await page.goto('/workspace');
   await page.getByRole('button', {name:'Patient demo', exact:true}).click();
   await page.getByRole('navigation', {name:'Workspace sections'}).getByRole('button', {name:'Nexa assistant', exact:true}).click();
+  await page.getByRole('button', {name:'New chat', exact:true}).click();
   const conversation = page.getByRole('log', {name:'Conversation'});
   const question = page.getByRole('textbox', {name:'Your question'});
   const send = async (text: string) => {

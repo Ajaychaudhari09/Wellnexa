@@ -86,7 +86,7 @@ async function decodeBarcode(file: File) {
 }
 
 export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
-  close: () => void; onSaved: (day: string) => void; today: string; day: string; manual: () => void; scanLabel: () => void;
+  close: () => void; onSaved: (day: string, food: string) => void; today: string; day: string; manual: () => void; scanLabel: (food: string) => void;
 }) {
   const [code, setCode] = useState('');
   const [pending, setPending] = useState('');
@@ -180,7 +180,7 @@ export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
           await api('/health/foods/barcode/log', 'POST', {
             preview_token: product.preview_token, amount: amountNumber, unit, portion_unit: portionUnit || null, meal: data.meal, day: data.day,
           });
-          onSaved(data.day);
+          onSaved(data.day, product.food);
         } finally { savingRef.current = false; setSaving(false); }
       }}>
         <div className="form-grid">
@@ -200,7 +200,7 @@ export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
       </Form> : <Alert>{!unit ? 'The catalog did not verify whether this product is measured in grams or milliliters.' :
         'The catalog is missing one or more core nutrition values.'} Scan the printed nutrition label instead.</Alert>}
     </div>}
-    <div className="action-row"><button type="button" className="text-button" disabled={saving} onClick={scanLabel}>Scan the printed nutrition label instead</button>
+    <div className="action-row"><button type="button" className="text-button" disabled={saving} onClick={() => scanLabel(product?.food ?? '')}>Scan the printed nutrition label instead</button>
     <button type="button" className="text-button" disabled={saving} onClick={manual}>Use the regular food log instead</button></div>
   </Modal>;
 }
@@ -219,8 +219,8 @@ export function usePhoneCamera() {
 
 type LabelDraft = { basis: 'g' | 'ml'; nutrients: Partial<Record<(typeof facts)[number][0], number>>; preview_token: string };
 
-export function FoodLabel({ close, onSaved, today, day, manual }: {
-  close: () => void; onSaved: (day: string) => void; today: string; day: string; manual: () => void;
+export function FoodLabel({ close, onSaved, today, day, manual, foodName }: {
+  close: () => void; onSaved: (day: string, food: string) => void; today: string; day: string; manual: () => void; foodName: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [draft, setDraft] = useState<LabelDraft | null>(null);
@@ -269,11 +269,11 @@ export function FoodLabel({ close, onSaved, today, day, manual }: {
           nutrients: Object.fromEntries(facts.filter(([key]) => values[key] !== '').map(([key]) =>
             [key, Number(values[key]) / (key === 'sodium' ? 1000 : 1)]))
         });
-        onSaved(values.day);
+        onSaved(values.day, values.food.trim());
       } finally { saving.current = false; }
     }}>
       <p role="status">Compare these editable values per 100 {unit} with the original. Enter the amount you actually ate. Leave values that aren’t printed blank.</p>
-      <Field label="Packaged food name" name="food" maxLength={200} required/>
+      <Field label="Packaged food name" name="food" defaultValue={foodName} maxLength={200} required/>
       <div className="form-grid">
         {facts.map(([key, label, measure], i) => {
           const value = draft.nutrients[key];

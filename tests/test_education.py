@@ -161,3 +161,64 @@ def test_followup_never_reuses_another_account_or_a_private_record(edu_client, m
     assert record.status_code == 200 and record.json()["record_based"]
     response = c.post(endpoint, json={"question": "Tell me more", "thread_id": thread})
     assert response.status_code == 200 and not response.json()["sources"] and "4242" not in response.json()["answer"]
+
+
+@pytest.mark.parametrize(("question", "destination"), [
+    ("Where do I upload a report?", "records"),
+    ("Where can I add a prescription?", "medicines"),
+    ("Where can I scan a food label?", "nutrition"),
+    ("Where do I log water?", "fitness"),
+    ("Where can I log my mood?", "wellness"),
+    ("Show me where to book an appointment", "care"),
+    ("Where can I see my medicine reminders?", "reminders"),
+    ("Open Health trends", "preventive"),
+    ("Go to my privacy settings", "settings"),
+    ("Take me to Overview", "overview"),
+])
+def test_nexa_navigation_opens_only_allowed_patient_modules(edu_client, question, destination):
+    response = edu_client.post("/api/education/chat", json={"question": question, "use_records": True})
+    assert response.status_code == 200
+    answer = response.json()
+    assert answer["workspace_target"] == destination
+    assert answer["provider_mode"] == "workspace_navigation"
+    assert "haven’t changed any records" in answer["answer"]
+    assert not answer["sources"]
+
+
+def test_nexa_finds_a_reviewed_narrative_without_reading_note_text(edu_client):
+    from backend.store import put
+
+    client = edu_client
+    owner = client.get("/api/auth/me").json()["id"]
+    other_note = "Synthetic private findings must not enter the assistant."
+    with connect() as db:
+        ident = put(db, owner, "document", {
+            "name": "sample.pdf", "type": "report", "status": "needs_review",
+            "report_type": "ECHOCARDIOGRAM", "report_review_mode": "narrative", "pages": [{"text": "Private OCR."}],
+        })
+    answer_path = "/api/education/chat"
+    data = {"question": "Show my latest echocardiogram", "use_records": True}
+    assert client.post(answer_path, json=data).status_code == 403
+    assert client.put("/api/health/consent", json={"allow_ai_analysis":True, "allow_doctor_sharing":False}).status_code == 200
+    seen = client.post(answer_path, json=data).json()
+    assert "You have a reviewed" not in seen["answer"]
+    updated = client.patch(f"/api/health/documents/{ident}/review-note", json={"note":other_note})
+    assert updated.status_code == 200 and updated.json()["document_status"] == "confirmed"
+    answer = client.post(answer_path, json=data).json()
+    assert "reviewed Echocardiogram" in answer["answer"] and answer["sources"][0]["record"] == ident
+    assert other_note not in answer["answer"] and "Private OCR" not in answer["answer"]
+    response = client.delete(f"/api/health/record/{ident}")
+    assert response.status_code == 200
+    after = client.post(answer_path, json=data).json()
+    assert "You have a reviewed" not in after["answer"]
+
+
+def test_nexa_overview_includes_relevant_cross_module_sources(edu_client):
+    client = edu_client
+    assert client.put("/api/health/consent", json={"allow_ai_analysis":True, "allow_doctor_sharing":False}).status_code == 200
+    response = client.post("/api/education/chat", json={"question":"Show my health overview in detail", "use_records":True})
+    assert response.status_code == 200
+    answer = response.json()
+    sources = " ".join(item["title"] for item in answer["sources"]).lower()
+    assert answer["record_based"]
+    assert all(label in sources for label in ("fitness", "nutrition", "medicin", "appointment", "reminder")), sources

@@ -123,6 +123,8 @@ REPORT_HEADINGS = [
     ("MRI", r"(?:MRI|MR IMAGING|MAGNETIC RESONANCE IMAGING)(?: (?:OF (?:THE )?)?(?:SCAN|STUDY|REPORT|RESULTS|BRAIN|HEAD|SPINE|CERVICAL|LUMBAR|THORACIC|KNEE|SHOULDER|HIP|PELVIS|ABDOMEN|BREAST|WRIST|ANKLE|FOOT)(?: [A-Z0-9()/-]+){0,5})?"),
     ("CT", r"(?:CT (?:SCAN|STUDY|REPORT|HEAD|CHEST|ABDOMEN|PELVIS|BRAIN|SPINE)|COMPUTED TOMOGRAPHY)(?: [A-Z0-9()/-]+){0,7}"),
     ("ECG", r"(?:ECG|EKG|ELECTROCARDIOGRAM|12[- ]LEAD ECG|HOLTER)(?: (?:REPORT|TRACING|STUDY|RESULTS))?"),
+    ("ECHOCARDIOGRAM", r"(?:(?:2D |TRANSTHORACIC )?ECHO(?:CARDIOGRAM|CARDIOGRAPHY)?|TTE)(?:[- ](?:REPORT|STUDY|RESULTS)){0,2}"),
+    ("PATHOLOGY", r"(?:(?:HISTO)?PATHOLOGY|HISTOPATHOLOGICAL EXAMINATION|(?:SURGICAL )?BIOPSY)(?: (?:REPORT|RESULTS))?"),
     ("DISCHARGE_SUMMARY", r"(?:DISCHARGE SUMMARY|HOSPITAL DISCHARGE|INPATIENT SUMMARY|CONSULTATION SUMMARY)"),
     ("ULTRASOUND", r"(?:ULTRASOUND|ULTRASONOGRAPHY|SONOGRAPHY|USG)(?: (?:OF (?:THE )?)?(?:SCAN|STUDY|REPORT|RESULTS|ABDOMEN|PELVIS|ABDOMINOPELVIC|OBSTETRIC|RENAL|THYROID|BREAST|LIVER|DOPPLER|WHOLE)(?: [A-Z0-9()/-]+){0,5})?"),
     ("XRAY", r"(?:X[- ]?RAY|RADIOGRAPHY|RADIOGRAPH)(?: (?:OF (?:THE )?)?(?:(?:LEFT|RIGHT|BILATERAL) )?(?:REPORT|EXAMINATION|RESULTS|CHEST|HAND|WRIST|ELBOW|SHOULDER|ARM|FOOT|ANKLE|KNEE|FEMUR|TIBIA|HIP|PELVIS|BONE|SPINE|SKELETAL)(?: [A-Z0-9()/-]+){0,5})?"),
@@ -131,12 +133,15 @@ REPORT_HEADINGS = [
     ("BLOOD_LAB", r"(?:BLOOD (?:TEST|REPORT|RESULTS|PANEL|CHEMISTRY|WORK)|LAB(?:ORATORY)? (?:REPORT|TEST RESULTS|RESULTS)|COMPLETE BLOOD COUNT|CBC|FULL BLOOD COUNT|LIPID PROFILE|THYROID PROFILE|KIDNEY FUNCTION TEST|LIVER FUNCTION TEST)(?: (?:REPORT|RESULTS|PANEL))?"),
 ]
 REPORT_HEADINGS = [(kind, re.compile(r"^(?:SYNTHETIC )?(?:" + title + r")[ :.-]*$", re.I)) for kind, title in REPORT_HEADINGS]
-SECTION_HEADER = re.compile(r"^(?P<label>findings?|impression|conclusion|interpretation|observations?)(?:\s*[:–—-]\s*(?P<body>.*)|\s*)$", re.I)
+SECTION_HEADER = re.compile(
+    r"^(?P<label>findings?|impression|conclusion|interpretation|observations?|"
+    r"(?:gross|microscopic) (?:description|examination))(?:\s*[:–—-]\s*(?P<body>.*)|\s*)$", re.I)
 SECTION_END = re.compile(
     r"^(?:clinical (?:history|information|indication)|history|indication|technique|comparison|recommendation(?:s)?|"
+    r"(?:final |clinical )?diagnosis|"
     r"patient(?: name| id)?|date of birth|collection date|accession(?: no)?|report date|signed(?: by)?|verified by|radiologist|doctor(?: name)?|"
     r"referring physician|report prepared by|electronically signed|end of report|page \d+)(?:\b|\s*:)", re.I)
-NARRATIVE_TYPES = frozenset({"EYE_EXAM","DEXA","BONE_XRAY","MRI","CT","ECG","DISCHARGE_SUMMARY","ULTRASOUND","XRAY","IMAGING","UNKNOWN","MIXED_REPORT"})
+NARRATIVE_TYPES = frozenset({"EYE_EXAM","DEXA","BONE_XRAY","MRI","CT","ECG","ECHOCARDIOGRAM","PATHOLOGY","DISCHARGE_SUMMARY","ULTRASOUND","XRAY","IMAGING","UNKNOWN","MIXED_REPORT"})
 
 
 def report_heading(text):
@@ -148,6 +153,9 @@ def report_heading(text):
             if pattern.fullmatch(re.sub(r"\s+", " ", line)):
                 if kind == "IMAGING":
                     fallback = kind
+                    continue
+                if kind == "BLOOD_LAB" and re.match(r"^(?:SYNTHETIC )?LAB(?:ORATORY)? ", line, re.I):
+                    fallback = fallback or kind
                     continue
                 if kind == "XRAY" and re.search(r"\b(?:hand|wrist|elbow|shoulder|arm|foot|ankle|knee|femur|tibia|hip|pelvis|bone|spine|skeletal)\b", line, re.I):
                     return "BONE_XRAY"
@@ -171,7 +179,10 @@ def narrative_sections(text, page_num):
         if heading:
             flush()
             tag = heading["label"].casefold()
-            label = "Impression" if tag in {"impression", "conclusion", "interpretation"} else "Findings"
+            if tag.startswith(("gross ", "microscopic ")):
+                label = tag.capitalize()
+            else:
+                label = "Impression" if tag in {"impression", "conclusion", "interpretation"} else "Findings"
             lines = [heading["body"]] if heading["body"] else []
         elif SECTION_END.match(line) or report_heading(line):
             flush()

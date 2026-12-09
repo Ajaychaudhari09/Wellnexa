@@ -5,6 +5,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 
 from .care import appointments
+from . import reviewed_reports
 from .fitness_trends import daily_fitness_rows
 from .health import adherence, current_doses, food_totals, get_profile, local_day, schedule, zone
 from .store import entries, now
@@ -43,7 +44,7 @@ LAB_REPORT = re.compile(r"\b(?:lab(?:oratory)? (?:reports?|results?|tests?|value
 OCR_REPORT = re.compile(r"\b(?:ocr|scanned|uploaded|reviewed|confirmed)\b")
 NARRATIVE_REPORT = re.compile(r"\b(?:x[ -]?rays?|mri|ct scan|ultrasound|sonography|radiology|imaging|"
                               r"bone densit(?:y|ometry)|dexa|dxa|eye (?:exam|reports?|pressure)|"
-                              r"ophthalmology|refraction|visual acuity|iop|tonometry)\b")
+                              r"ophthalmology|refraction|visual acuity|iop|tonometry|echo(?:cardiogram)?|ecg|pathology|biopsy|discharge summary|reviewed report notes)\b")
 LAB_PANEL = re.compile(r"\b(?:blood (?:tests?|reports?|work)|urine (?:tests?|reports?)|urinalysis|cbc|"
                        r"(?:kidney|liver) function (?:tests?|reports?)|(?:thyroid|lipid) (?:profile|panel|reports?))\b")
 LAB_ALIASES = {
@@ -93,6 +94,23 @@ def _lab_number(value):
 def _lab_summary(db, owner, wording, today):
     title = "Your saved laboratory results"
     if NARRATIVE_REPORT.search(wording):
+        notes = entries(db, owner, (reviewed_reports.KIND,))
+        if notes:
+            type_terms = {
+                "EYE_EXAM": r"eye|ophthalmology|refraction|visual acuity|iop|tonometry",
+                "DEXA": r"dexa|dxa|bone density", "BONE_XRAY": r"x[ -]?rays?", "XRAY": r"x[ -]?rays?",
+                "MRI": r"mri", "CT": r"ct scan", "ECG": r"ecg",
+                "ECHOCARDIOGRAM": r"echo(?:cardiogram)?", "PATHOLOGY": r"pathology|biopsy",
+                "DISCHARGE_SUMMARY": r"discharge summary", "ULTRASOUND": r"ultrasound|sonography",
+            }
+            wanted = {kind for kind, terms in type_terms.items() if re.search(r"\b(?:" + terms + r")\b", wording)}
+            matches = [record for record in notes if not wanted or record.get("report_type") in wanted]
+            if matches:
+                recent = max(matches, key=lambda record: record["reviewed_at"])
+                label = reviewed_reports.LABELS.get(recent.get("report_type"), "Medical report")
+                return [_line(f"You have a reviewed {label} in Health records → Reports. "
+                              "Open it to read your private note and compare it with the original. "
+                              "I don’t read the note or interpret scan images.", "Your reviewed reports", recent["document"])]
         return [_line("Open the reviewed document in Health records → Reports for eye or imaging findings and compare them with the original. "
                       "I do not read raw OCR text, summarize scan images, or interpret private narrative notes in chat.", title)]
     # Never decrypt uploaded documents here. A lab row only exists after a save.
@@ -493,7 +511,8 @@ def summarize(db, owner, wording):
     if dashboard:
         result.extend((_fitness_summary(db, owner, wording, today, ["steps", "water", "sleep"]),
                        _food_summary(db, owner, wording, today),
-                       _wellness_summary(db, owner, wording, today)))
+                       _wellness_summary(db, owner, wording, today),
+                       _medicine_summary(db, owner, wording, today, tz)))
     if is_visit or is_reminder or dashboard:
         user = {"role": "patient", "id": owner}
         stamp = now()
@@ -508,7 +527,7 @@ def summarize(db, owner, wording):
                                     "Your saved appointments"))
             else:
                 result.append(_line("No upcoming requested or confirmed appointments are saved.", "Your saved appointments"))
-        if is_reminder:
+        if is_reminder or dashboard:
             rows = entries(db, owner, ("reminder", "reminder_state", "medicine", "dose"))
             pending = schedule(db, user, rows, visits, profile, stamp=stamp)
             due = sum(bool(r["due"]) for r in pending)

@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
-from . import food_barcode, food_label, nlp, schemas as S, storage
+from . import food_barcode, food_label, nlp, reviewed_reports, schemas as S, storage
 from .auth import attempt, audit_identity, audit_transaction, authenticate, authorization, digest, transaction
 from .care import appointments, patient, timestamp
 from .fitness_sync import HISTORY_KIND, fingerprint, history_id, remember_key
@@ -757,6 +757,7 @@ def delete_record(ident: str, db=Depends(transaction, scope="function"), user=De
         if original and original["storage_path"]:
             storage.delete_object(original["storage_path"])
         linked = [row["id"] for row in entries(db, user["id"], ["lab", "prescription"]) if row.get("document") == ident]
+        linked.append(reviewed_reports.index_id(user["id"], ident))
     if kind == "medicine":
         linked = [row["id"] for row in entries(db, user["id"], ["dose", "dose_event"]) if row.get("medicine") == ident]
         linked.extend(row["id"] for row in entries(db, user["id"], ["reminder_state"])
