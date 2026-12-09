@@ -34,11 +34,12 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
     init.body = JSON.stringify(data);
     reqHeaders['Content-Type'] = 'application/json';
   }
-  const authRequest = path.startsWith('/auth/');
+  const endpoint = path.split('?', 1)[0];
+  const authRequest = endpoint.startsWith('/auth/');
   const response = await fetch((authRequest ? AUTH_BASE : API_BASE) + '/api' + path, init);
   signal?.throwIfAborted();
-  const sessionAbsent = path === '/auth/me' && response.headers.get('X-WellNexa-Refresh') === 'none';
-  if (response.status === 401 && !publicStatus && !sessionAbsent && retry && scope === authScope && (!authRequest || recoverableAuth.has(path))) {
+  const sessionAbsent = endpoint === '/auth/me' && response.headers.get('X-WellNexa-Refresh') === 'none';
+  if (response.status === 401 && !publicStatus && !sessionAbsent && retry && scope === authScope && (!authRequest || recoverableAuth.has(endpoint))) {
     if (!refresh) {
       const abort = new AbortController();
       const rotate = async () => {
@@ -70,7 +71,8 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
     const error = new Error(fields || body.detail || 'Please try again.');
     const existingDocumentId = path === '/health/documents' && method === 'POST' && response.status === 409
       && typeof body.existing_id === 'string' && /^[a-f0-9]{32}$/.test(body.existing_id) ? body.existing_id : undefined;
-    Object.assign(error, { status: response.status, mfa: body.mfa_required, existingDocumentId });
+    Object.assign(error, { status: response.status, mfa: body.mfa_required, existingDocumentId,
+      normalMode: endpoint === '/auth/me' && response.headers.get('X-WellNexa-Workspace-Mode') === 'normal' });
     throw error;
   }
   return response;
@@ -87,6 +89,17 @@ export async function api(path: string, method = 'GET', data?: unknown, signal?:
     setAccessToken(result.access_token);
   }
   return result;
+}
+
+export async function startupSession(signal: AbortSignal) {
+  try {
+    const response = await apiResponse('/auth/me?startup=1', 'GET', undefined, true, signal);
+    const account = await response.json();
+    return {account: account?.signed_out === true ? null : account, unavailable: false,
+      normalMode: response.headers.get('X-WellNexa-Workspace-Mode') === 'normal'};
+  } catch (error: any) {
+    return {account:null, unavailable:error.status !== 401, normalMode:error.status === 401 && error.normalMode === true};
+  }
 }
 
 export async function readOriginalDocument(id: string, expected: string, signal?: AbortSignal) {

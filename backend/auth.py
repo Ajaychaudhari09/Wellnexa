@@ -316,9 +316,11 @@ def logout(request: Request, response: Response):
 
 
 @router.get("/me")
-def me(request: Request):
+def me(request: Request, startup: bool = False):
     if not request.headers.get("authorization") and not request.cookies.get("wn_access"):
-        # Without a refresh cookie a second request cannot restore a session.
+        # Anonymous startup is expected; ordinary authenticated API calls still return 401.
+        if startup and not request.cookies.get("wn_refresh"):
+            return {"signed_out": True}
         headers = {"X-WellNexa-Refresh": "none"} if not request.cookies.get("wn_refresh") else None
         raise HTTPException(401, "Sign in to continue.", headers=headers)
     with connect(write=False) as db:

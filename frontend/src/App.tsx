@@ -4,7 +4,7 @@ import { Activity, Bell, CalendarDays, ChevronDown, ClipboardList, Download, Fil
 import { BootLoading } from './workspace-loading';
 import { Auth, EmailVerificationDialog, Mfa, PatientSettings, VerifyEmailGate } from './account';
 import { NexaLauncher } from './nexa-launcher';
-import { Alert, api, Brand, Card, setAccessToken, Toast } from './ui';
+import { Alert, api, Brand, Card, setAccessToken, startupSession, Toast } from './ui';
 import './workspace-refinement.css';
 
 
@@ -43,12 +43,15 @@ function WorkspaceLoading({message}: {message: string}) {
   return <div className="workspace-wait">
     <p role="status">{message}</p>
     <div className="workspace-wait-lines" aria-hidden="true"><span/><span/><span/></div>
+    <div className="workspace-wait-track" aria-hidden="true"><span/></div>
   </div>;
 }
 
 export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 'register' } = {}) {
   const [user, setUser] = useState<any>(undefined);
+  const [authMode, setAuthMode] = useState(initialAuthMode);
   const [demo, setDemo] = useState(false);
+  const [hasDemoClinicians, setHasDemoClinicians] = useState(false);
   const [switchingDemo, setSwitchingDemo] = useState(false);
   const [localAdmin, setLocalAdmin] = useState(false);
   const [emailRequired, setEmailRequired] = useState(false);
@@ -60,6 +63,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const [snapshot, setSnapshot] = useState<{owner:string; data:any} | null>(null);
   const info = snapshot && snapshot.owner === user?.id ? snapshot.data : null;
   const refreshWorkspace = useRef<(() => void) | null>(null);
+  const visibleWorkspacePage = useRef('');
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<any>(null);
   const [error, setError] = useState('');
@@ -100,10 +104,10 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     if (!menu && dialog.open) dialog.close();
   }, [menu, user?.id]);
   useEffect(() => {
-    const wide = window.matchMedia('(min-width: 681px)');
-    const close = () => { if (wide.matches) setMenu(false); };
-    wide.addEventListener('change', close);
-    return () => wide.removeEventListener('change', close);
+    const compact = window.matchMedia('(max-width:680px), (max-width:1100px) and (pointer:coarse) and (hover:none)');
+    const close = () => { if (!compact.matches) setMenu(false); };
+    compact.addEventListener('change', close);
+    return () => compact.removeEventListener('change', close);
   }, []);
   const clearNotice = useCallback(() => setNotice(null), []);
   const change = useCallback(() => setVersion(n => n + 1), []);
@@ -113,7 +117,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     const startupTimeout = window.setTimeout(() => {
       abort.abort();
       if (active) setServiceUnavailable(true);
-    }, 60_000);
+    }, 75_000);
     const captureMailToken = () => {
       const prefix = '#verify-email=';
       if (!location.hash.startsWith(prefix)) return;
@@ -124,12 +128,21 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     captureMailToken();
     window.addEventListener('hashchange', captureMailToken);
     async function openWorkspace() {
-      // The readiness response still gates rendering, but session lookup does not
-      // depend on it. Start both reads before waiting for a cold backend.
       const resetting = location.hash.startsWith('#reset=');
-      const identity = resetting ? null : api('/auth/me', 'GET', undefined, abort.signal)
-        .then(account => ({account, unavailable:false}),
-          err => ({account:null, unavailable:err.status !== 401}));
+      const identity = resetting ? null : startupSession(abort.signal);
+      if (hosted && !collegeDemo && identity) {
+        let probeTimer = 0;
+        const slow = new Promise<null>(resolve => { probeTimer = window.setTimeout(() => resolve(null), 1100); });
+        const session = await Promise.race([identity, slow]);
+        window.clearTimeout(probeTimer);
+        if (!active || abort.signal.aborted) return;
+        if (session && !session.unavailable && session.normalMode) {
+          setEmailRequired(true);
+          setUser(session.account);
+          return;
+        }
+      }
+      // Local/classroom and older backends keep the separate mode check.
       try {
         const result = await api('/status', 'GET', undefined, abort.signal);
         if (!active) return;
@@ -141,6 +154,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         setEmailRequired(result?.email_verification_required === true);
         setLocalAdmin(!hosted && !collegeDemo && result.local_admin === true);
         setDemo(!hosted && result.demo === true);
+        setHasDemoClinicians(!hosted && (collegeDemo || result.demo_clinicians === true));
         setSource(!hosted && result.source === true);
       } catch {
         if (!active) return;
@@ -150,7 +164,11 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
           return;
         }
       }
-      const session = await identity;
+      let session = await identity;
+      if (!active || abort.signal.aborted) return;
+      // A proxy can time out while a free backend wakes. Only retry after the
+      // separately validated mode check returns, and never retry a normal 401.
+      if (hosted && !collegeDemo && session?.unavailable) session = await startupSession(abort.signal);
       if (!active || abort.signal.aborted) return;
       if (session?.unavailable) setServiceUnavailable(true);
       else setUser(session?.account ?? null);
@@ -179,9 +197,9 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   }, [user?.id, user?.role]);
 
   function signedOut() {
-    afterVerification.current = null; setVerifyEmail(null);
+    afterVerification.current = null; setVerifyEmail(null); setAuthMode('login');
     setAccessToken(null);setSnapshot(null);setUser(null);setMailToken('');setPage('');setMenu(false);setProfileMenu(false);
-    history.replaceState(null, '', location.pathname);
+    history.replaceState(null, '', location.pathname === '/register' ? '/workspace' : location.pathname);
   }
   async function logout() {
     try {await api('/auth/logout','POST');signedOut();}
@@ -194,9 +212,11 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     void loadPatient().catch(() => {});
     const abort = new AbortController();
     let loading = false;
+    let lastRead = 0;
     async function load() {
       if (loading) return;
       loading = true;
+      lastRead = Date.now();
       try {
         const data = await api('/health/workspace', 'GET', undefined, abort.signal);
         if (!abort.signal.aborted) {setSnapshot({owner, data});setError('');}
@@ -210,7 +230,11 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     refreshWorkspace.current = load;
     void load();
     const wake = () => { if (!document.hidden) void load(); };
-    const interval = setInterval(wake, 30000);
+    const interval = setInterval(() => {
+      // Keep booking, medication and reminder screens responsive to changes;
+      // don't rebuild the full dashboard every 30s while using other modules.
+      if (freshOnEntry.has(visibleWorkspacePage.current) || Date.now() - lastRead >= 120_000) wake();
+    }, 30_000);
     document.addEventListener('visibilitychange', wake);
     return () => {
       abort.abort();
@@ -222,6 +246,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   // Cross-role appointments, prescriptions, notes and reminders stay fresh on entry;
   // ordinary navigation reuses only the snapshot already owned by this session.
   useEffect(() => {
+    visibleWorkspacePage.current = page;
     if (freshOnEntry.has(page)) refreshWorkspace.current?.();
   }, [page]);
 
@@ -271,7 +296,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     <button type="button" className="text-button" onClick={() => window.location.reload()}>Try again</button>
   </Card></main>;
   if ((user === undefined && collegeDemo) || switchingDemo) return <BootLoading/>;
-  if (!user) return <><Auth setUser={login} demo={demo} localAdmin={localAdmin} source={source} mode={initialAuthMode} connecting={user === undefined}/><Toast value={notice} clear={clearNotice}/></>;
+  if (!user) return <><Auth setUser={login} demo={demo} hasDemoClinicians={hasDemoClinicians} localAdmin={localAdmin} source={source} mode={authMode} connecting={user === undefined}/><Toast value={notice} clear={clearNotice}/></>;
   if (user.role === 'admin' && !localAdmin) return <main className="enrollment"><Brand/><Card title="Admin console unavailable" note="The admin console is available only on an authorized local WellNexa instance.">
     <button type="button" className="button secondary" onClick={logout}>Sign out</button>
   </Card></main>;

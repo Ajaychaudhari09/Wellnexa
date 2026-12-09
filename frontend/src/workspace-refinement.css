@@ -1,11 +1,11 @@
 /* Authenticated workspace. Keep these tokens local to the patient and clinician shell. */
 .layout[data-workspace-role] {
-  --surface: #f3f8fd;
+  --surface: #f4f8fd;
   --white: #fff;
-  --ink: #102e49;
-  --muted: #46647b;
+  --ink: #102d48;
+  --muted: #45627c;
   --soft: #506a80;
-  --line: #dbe9f4;
+  --line: #cdddf0;
   --purple: #155caa;
   --purple-dark: #114780;
   --tint: #e8f4ff;
@@ -14,7 +14,7 @@
   --workspace-focus: #155caa;
   --chart-accent: #155caa;
   --chart-muted: #9dc2e9;
-  --workspace-radius: 9px;
+  --workspace-radius: 16px;
   background: var(--surface);
   color: var(--ink);
 }
@@ -136,7 +136,7 @@
   border-color: var(--line);
 }
 .layout[data-workspace-role] .main-content {
-  max-width: 1280px;
+  max-width: 1180px;
 }
 .layout[data-workspace-role] .page-head {
   align-items: center;
@@ -319,7 +319,7 @@
 @media (max-width:1080px) {
   .layout[data-workspace-role] .dashboard-shortcut-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width:680px) {
+@media (max-width:680px), (max-width:1100px) and (pointer:coarse) and (hover:none) {
   .layout[data-workspace-role] .page-head { align-items: stretch; gap: 8px; margin-bottom: 16px; }
   .layout[data-workspace-role] .page-head .action-row { justify-content: flex-start; }
   .layout[data-workspace-role] .section-heading { flex-wrap: wrap; }
@@ -332,7 +332,7 @@
 }
 
 /* The workspace toolbar, dialogs and floating actions share the same mobile insets. */
-@media (max-width:680px) {
+@media (max-width:680px), (max-width:1100px) and (pointer:coarse) and (hover:none) {
   .layout {
     --mobile-nav-height: 58px;
     --mobile-safe-bottom: env(safe-area-inset-bottom, 0px);
@@ -430,7 +430,8 @@
   .nexa-composer-actions { flex-wrap:wrap; }
 }
 
-@media (max-width:680px) and (prefers-reduced-motion:no-preference) {
+@media (max-width:680px) and (prefers-reduced-motion:no-preference),
+  (max-width:1100px) and (pointer:coarse) and (hover:none) and (prefers-reduced-motion:no-preference) {
   .layout .workspace-menu[open] { animation:workspace-slide-in .22s cubic-bezier(.2,.8,.2,1) both; }
   .layout .workspace-menu[open]::backdrop { animation:workspace-shade-in .22s ease-out both; }
   @supports (transition-behavior:allow-discrete) {
@@ -487,7 +488,7 @@
       backdrop-filter: blur(8px);
     }
   }
-  @media (max-width: 680px) {
+  @media (max-width:680px), (max-width:1100px) and (pointer:coarse) and (hover:none) {
     .layout[data-workspace-role] .bottom-nav {
       background-color: #f7fbffe8;
       -webkit-backdrop-filter: blur(8px);
@@ -525,3 +526,22 @@
   line-height: 1.45;
 }
 .layout[data-workspace-role] .dashboard-grid { align-items: start; }
+
+/* From the HTML prototype: consistent density across all workspace sections. */
+@media (min-width: 900px) and (hover:hover) and (pointer:fine) {
+  .layout[data-workspace-role] .main-content { padding: 23px 28px 26px; min-height: 0; }
+  .layout[data-workspace-role] .topbar-left :is(.crumb-divider, strong) { display: none; }
+  .layout[data-workspace-role] .page-head { padding-bottom: 12px; margin-bottom: 16px; }
+  .layout[data-workspace-role] .page-head h1 { font-size: clamp(1.85rem, 2.35vw, 2.3rem); }
+  .layout[data-workspace-role] .grid { gap: 12px; }
+}
+/* Android's Desktop site mode can expose a wide CSS viewport on a small touchscreen. */
+@media (min-width:681px) and (max-width:1100px) and (pointer:coarse) and (hover:none) {
+  .layout[data-workspace-role] .sidebar { display: none; }
+  .layout[data-workspace-role] .main-content { max-width: 790px; margin-inline: auto; padding-inline: 20px; }
+  .layout[data-workspace-role] .page-head h1 { font-size: clamp(1.85rem, 3.3vw, 2.5rem); }
+  .layout[data-workspace-role] .topbar { backdrop-filter: none; }
+  .public-auth .auth-visual { display: none; }
+  .public-auth.auth-page { display: block; }
+  .public-auth .auth-mobile-brand { display: flex; }
+}

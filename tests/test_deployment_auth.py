@@ -203,8 +203,24 @@ def test_signed_out_session_probe_skips_database_without_breaking_refresh(monkey
         guest = TestClient(app, headers=HEAD)
         check = guest.get("/api/auth/me")
         assert check.status_code == 401 and check.headers["X-WellNexa-Refresh"] == "none"
+        startup = guest.get("/api/auth/me?startup=1")
+        assert startup.status_code == 200 and startup.json() == {"signed_out": True}
         assert guest.post("/api/auth/refresh").status_code == 401
         recoverable = client.get("/api/auth/me")
         assert recoverable.status_code == 401 and "X-WellNexa-Refresh" not in recoverable.headers
     assert client.post("/api/auth/refresh").status_code == 200
     assert client.get("/api/auth/me").status_code == 200
+
+
+def test_startup_mode_is_attested_only_by_normal_production(monkeypatch):
+    from backend import main as server
+
+    client = TestClient(app, headers=HEAD)
+    for production, demo in [(False, False), (False, True), (True, False)]:
+        monkeypatch.setattr(server, "PRODUCTION", production)
+        monkeypatch.setattr(server, "DEMO", demo)
+        result = client.get("/api/auth/me")
+        assert result.status_code == 401
+        expected = "normal" if production and not demo else None
+        assert result.headers.get("X-WellNexa-Workspace-Mode") == expected
+        assert result.headers.get("Cache-Control") == "no-store"

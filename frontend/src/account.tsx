@@ -168,10 +168,18 @@ export function VerifyEmailGate({ accountId, email, requested, mailToken, onVeri
   </main>;
 }
 
-export function Auth({ setUser, demo, localAdmin = false, source, mode: initial, connecting = false }: any) {
+export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = false, source, mode: initial, connecting = false }: any) {
   const [mode, setMode] = useState(initial || 'login');
+  const [token, setToken] = useState('');
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (hash.startsWith('#reset=')) setToken(hash.slice(7));
+    if (initial !== 'register' && new URLSearchParams(window.location.search).get('mode') === 'register') {
+      setMode('register'); // Legacy deep links remain valid, without blocking static rendering.
+    }
+  }, [initial]);
   const [doctorProfile, setDoctorProfile] = useState('');
-  const demoClinicians = useLoad(demo ? '/demo/clinicians' : null);
+  const demoClinicians = useLoad(demo && hasDemoClinicians ? '/demo/clinicians' : null);
   const [classroomMode, setClassroomMode] = useState<'create' | 'login' | null>(null);
   const [role, setRole] = useState('patient');
   const [needsCode, setNeedsCode] = useState(false);
@@ -179,7 +187,7 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial,
   const [busy, setBusy] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [otpResetToken, setOtpResetToken] = useState('');
-  const token = typeof window !== 'undefined' && window.location.hash.startsWith('#reset=') ? window.location.hash.slice(7) : '';
+
   const view = token ? 'reset' : mode;
   const specs: any = {
     login: ['Sign in', 'Use your WellNexa email address and password.', 'Sign in'],
@@ -191,7 +199,8 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial,
   const [heading, description, label] = specs[view];
   function clearRegisterEntry() {
     const current = new URL(window.location.href);
-    if (current.searchParams.get('mode') === 'register') {
+    if (current.pathname === '/register' || current.searchParams.get('mode') === 'register') {
+      current.pathname = '/workspace';
       current.searchParams.delete('mode');
       history.replaceState(null, '', current.pathname + current.search + current.hash);
     }
@@ -200,6 +209,7 @@ export function Auth({ setUser, demo, localAdmin = false, source, mode: initial,
     setMessage(''); setNeedsCode(false); setMode(next);
     if (next === 'login') { setResetEmail(''); setOtpResetToken(''); clearRegisterEntry(); }
     if (window.location.hash.startsWith('#reset=')) history.replaceState(null, '', window.location.pathname);
+    setToken('');
   }
   async function submit(v: any) {
     const email = String(v.email ?? resetEmail).trim();

@@ -33,7 +33,7 @@
 .demo-role-list svg{color:var(--auth-blue)}
 .demo-role-list p,.public-demo-note{color:var(--auth-muted);line-height:1.5}
 .public-demo-note{margin-top:16px}
-@media(max-width:680px){.public-auth .auth-main{padding:24px max(16px,env(safe-area-inset-right)) 28px max(16px,env(safe-area-inset-left))}}
+@media (max-width:680px), (max-width:1100px) and (pointer:coarse) and (hover:none) {.public-auth .auth-main{padding:24px max(16px,env(safe-area-inset-right)) 28px max(16px,env(safe-area-inset-left))}}
 @media(max-width:370px){.demo-role-list>div{grid-template-columns:24px minmax(0,1fr)}.demo-role-list button{grid-column:2;justify-self:start}}
 @media(prefers-reduced-motion:reduce){.public-auth *,.public-demo *{transition:none;animation:none}}
 .public-auth :is(h1,h2),.public-demo h1,.public-demo-note strong{color:var(--auth-ink)}
@@ -70,7 +70,7 @@
   color: var(--auth-ink);
   opacity: 1;
 }
-@media (max-width: 680px) {
+@media (max-width:680px), (max-width:1100px) and (pointer:coarse) and (hover:none) {
   .public-auth .auth-main { align-items: start; }
   .public-auth .auth-switch { margin-top: .45rem; }
 }

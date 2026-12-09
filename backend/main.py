@@ -113,6 +113,9 @@ class Security:
                     headers["Vary"] = "Origin"
                 if is_api:
                     headers["Cache-Control"] = "no-store"
+                if request.url.path == "/api/auth/me" and PRODUCTION and not DEMO:
+                    # The Vercel auth bridge can verify the normal service on the session response.
+                    headers["X-WellNexa-Workspace-Mode"] = "normal"
                 if PRODUCTION:
                     headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
             await send(message)
@@ -223,6 +226,8 @@ def status(request: Request):
     result = {"ok": True, "demo": DEMO, "source": bool(DEMO_SOURCE and Path(DEMO_SOURCE).is_file())}
     if local_admin_request(request):
         result["local_admin"] = True
+    if DEMO and demo_booking.isolated_demo():
+        result["demo_clinicians"] = True
     if auth.email_verification_required():
         result["email_verification_required"] = True
     if len(git_revision) == 40 and all(c in "0123456789abcdef" for c in git_revision):

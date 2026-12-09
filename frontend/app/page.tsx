@@ -44,7 +44,7 @@ export default function Page() {
               <h1>Keep the details of your care together.</h1>
               <p className={s.lede}>Review lab reports, keep up with medicines, and get ready for your next appointment. You decide what to share with a clinician.</p>
               <div className={s.actions}>
-                <Link href="/workspace?mode=register" className={s.primary}>Create account <ArrowRight size={19} aria-hidden="true" /></Link>
+                <Link href="/register" className={s.primary}>Create account <ArrowRight size={19} aria-hidden="true" /></Link>
                 <a href="#landing-tools" className={s.secondary}>Explore features</a>
               </div>
             </div>
