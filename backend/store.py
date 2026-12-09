@@ -463,16 +463,16 @@ def initialize():
                                 current_heads == {"0003_postgres_audit_guard"})
             if current_heads != expected_heads and not pending_reminder:
                 raise RuntimeError("PostgreSQL schema is not at the application Alembic revision.")
-            for table in schema_models.metadata.tables.values():
-                if table.schema not in (None, "public"):
-                    continue  # Private operator tables are not part of the runtime role's visibility.
-                name = table.name
-                if pending_reminder and name in REMINDER_TABLES:
-                    continue
-                if not inspector.has_table(name, schema="public"):
+            modeled = {table.name: table for table in schema_models.metadata.tables.values()
+                       if table.schema in (None, "public")
+                       and not (pending_reminder and table.name in REMINDER_TABLES)}
+            # PostgreSQL reflects the required tables in batches, not one network round trip per table.
+            column_sets = inspector.get_multi_columns(schema="public", filter_names=list(modeled))
+            for name, table in modeled.items():
+                reflected = column_sets.get(("public", name))
+                if reflected is None:
                     raise RuntimeError(f"PostgreSQL schema is missing table {name}.")
-                columns = {column["name"] for column in inspector.get_columns(name, schema="public")}
-                if not set(table.c.keys()) <= columns:
+                if not set(table.c.keys()) <= {column["name"] for column in reflected}:
                     raise RuntimeError(f"PostgreSQL schema is missing expected columns in {name}.")
         return
 

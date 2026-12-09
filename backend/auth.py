@@ -267,7 +267,10 @@ def login(data: S.Login, request: Request, response: Response):
 
 @router.post("/refresh")
 def refresh(request: Request, response: Response):
-    old = digest(request.cookies.get("wn_refresh", ""))
+    refresh_token = request.cookies.get("wn_refresh")
+    if not refresh_token:
+        raise HTTPException(401, "Sign in to continue.")
+    old = digest(refresh_token)
     with connect() as db:
         # Lock the family before changing tokens, in the same order as revocation.
         session_lock = " FOR UPDATE OF s" if USE_POSTGRES else ""
@@ -313,8 +316,13 @@ def logout(request: Request, response: Response):
 
 
 @router.get("/me")
-def me(user=Depends(identity)):
-    return public(user)
+def me(request: Request):
+    if not request.headers.get("authorization") and not request.cookies.get("wn_access"):
+        # Without a refresh cookie a second request cannot restore a session.
+        headers = {"X-WellNexa-Refresh": "none"} if not request.cookies.get("wn_refresh") else None
+        raise HTTPException(401, "Sign in to continue.", headers=headers)
+    with connect(write=False) as db:
+        return public(authenticate(request, db))
 
 
 @router.post("/totp/setup")

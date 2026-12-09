@@ -182,3 +182,29 @@ def test_status_only_exposes_a_well_formed_build_revision(monkeypatch):
     assert client.get("/api/status").json()["revision"] == "b" * 40
     monkeypatch.setenv("RENDER_GIT_COMMIT", "invalid-provider-value")
     assert "revision" not in client.get("/api/status").json()
+
+
+def test_signed_out_session_probe_skips_database_without_breaking_refresh(monkeypatch):
+    from backend import auth
+
+    client = TestClient(app, headers=HEAD)
+    response = client.post("/api/auth/register", json={
+        "name": "Synthetic Session Test", "email": f"session-{uuid4().hex}@example.invalid",
+        "password": PASS, "role": "patient",
+    })
+    assert response.status_code == 201
+    client.cookies.delete("wn_access", path="/api")
+
+    def no_database(*_args, **_kwargs):
+        raise AssertionError("A sessionless request must not wait on the database")
+
+    with monkeypatch.context() as isolated:
+        isolated.setattr(auth, "connect", no_database)
+        guest = TestClient(app, headers=HEAD)
+        check = guest.get("/api/auth/me")
+        assert check.status_code == 401 and check.headers["X-WellNexa-Refresh"] == "none"
+        assert guest.post("/api/auth/refresh").status_code == 401
+        recoverable = client.get("/api/auth/me")
+        assert recoverable.status_code == 401 and "X-WellNexa-Refresh" not in recoverable.headers
+    assert client.post("/api/auth/refresh").status_code == 200
+    assert client.get("/api/auth/me").status_code == 200

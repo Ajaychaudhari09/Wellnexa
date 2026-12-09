@@ -102,10 +102,12 @@ def database_issues(conn, *, allow_runtime_rls=False, allow_pending_reminder=Fal
         pending = False
     if names - tables:
         issues.append("Missing application tables: " + ", ".join(sorted(names - tables)) + ".")
+    present = sorted(names & tables)
+    reflected = inspector.get_multi_columns(schema="public", filter_names=present) if present else {}
+    columns_by_table = {name: {c["name"] for c in cols} for (_, name), cols in reflected.items()}
     for table in metadata.tables.values():
         if table.schema in (None, "public") and table.name in tables:
-            columns = {c["name"] for c in inspector.get_columns(table.name, schema="public")}
-            if not set(table.c.keys()) <= columns:
+            if not set(table.c.keys()) <= columns_by_table.get(table.name, set()):
                 issues.append(f"Missing modeled columns in public.{table.name}.")
     for name in sorted(names & tables):
         target = f"public.{name}"
@@ -160,7 +162,7 @@ def database_issues(conn, *, allow_runtime_rls=False, allow_pending_reminder=Fal
         if not expected_triggers <= triggers:
             issues.append("Required PostgreSQL audit triggers are missing or disabled.")
     if "users" in tables:
-        user_columns = {c["name"] for c in inspector.get_columns("users", schema="public")}
+        user_columns = columns_by_table.get("users", set())
         for column in USER_UPDATE:
             if not conn.execute(text("SELECT has_column_privilege('public.users',:col,'UPDATE')"),
                                 {"col": column}).scalar_one():

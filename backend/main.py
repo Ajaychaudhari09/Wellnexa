@@ -108,6 +108,8 @@ class Security:
                 if origin and origin_allowed:
                     headers["Access-Control-Allow-Origin"] = origin.rstrip("/")
                     headers["Access-Control-Allow-Credentials"] = "true"
+                    if request.url.path == "/api/auth/me":
+                        headers["Access-Control-Expose-Headers"] = "X-WellNexa-Refresh"
                     headers["Vary"] = "Origin"
                 if is_api:
                     headers["Cache-Control"] = "no-store"

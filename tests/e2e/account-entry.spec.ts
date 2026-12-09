@@ -62,6 +62,8 @@ test('startup checks the existing session while the backend readiness check is w
     await hold;
     await route.continue().catch(() => {});
   });
+  let refreshes = 0;
+  page.on('request', request => { if (new URL(request.url()).pathname === '/api/auth/refresh') refreshes++; });
   const identity = page.waitForRequest(request => new URL(request.url()).pathname === '/api/auth/me');
   await page.goto('/workspace');
   try {
@@ -70,4 +72,5 @@ test('startup checks the existing session while the backend readiness check is w
     await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toHaveCount(0);
   } finally {release();}
   await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toBeVisible();
+  expect(refreshes).toBe(0);
 });

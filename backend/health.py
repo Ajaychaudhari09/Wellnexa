@@ -151,19 +151,32 @@ def med_active_on(med, day, tz=None):
     return day < stopped_day
 
 
-def current_doses(rows, day, tz=None):
-    logs = {(item["medicine"], item["day"], item["time"]): item["status"] for item in rows if item["kind"] == "dose"}
+def dose_index(rows):
+    medicines, logs = [], {}
+    for item in rows:
+        if item["kind"] == "medicine":
+            medicines.append(item)
+        elif item["kind"] == "dose":
+            logs[(item["medicine"], item["day"], item["time"])] = item["status"]
+    return medicines, logs
+
+
+def current_doses(rows, day, tz=None, *, indexed=None):
+    medicines, logs = dose_index(rows) if indexed is None else indexed
+    date_key = day.isoformat()
     return [{"medicine": med["id"], "name": med["name"], "dose": med["dose"], "time": t,
-             "status": logs.get((med["id"], day.isoformat(), t))}
-            for med in rows if med["kind"] == "medicine" and slot_day(med, day) and med_active_on(med, day, tz) for t in med["times"]]
+             "status": logs.get((med["id"], date_key, t))}
+            for med in medicines if med["start"] <= date_key <= med["end"] and med_active_on(med, day, tz)
+            for t in med["times"]]
 
 
-def adherence(rows, day, days, tz):
+def adherence(rows, day, days, tz, *, indexed=None):
+    indexed = dose_index(rows) if indexed is None else indexed
     taken = expected = 0
     stamp = datetime.now(tz)
     for offset in range(days):
         current = day - timedelta(days=offset)
-        for dose in current_doses(rows, current, tz):
+        for dose in current_doses(rows, current, tz, indexed=indexed):
             if current == day and dose["time"] > stamp.time().isoformat() and not dose["status"]:
                 continue
             expected += 1
@@ -211,7 +224,8 @@ def recurring_reminders(item, states, stamp):
             break
 
 
-def schedule(db, user, rows, visits, profile, *, stamp=None):
+def schedule(db, user, rows, visits, profile, *, stamp=None, indexed=None):
+    indexed = dose_index(rows) if indexed is None else indexed
     stamp = now() if stamp is None else stamp
     tz = zone(profile)
     day = datetime.fromtimestamp(stamp, tz).date()
@@ -231,7 +245,7 @@ def schedule(db, user, rows, visits, profile, *, stamp=None):
                         "appointment_at": item["when"], "reminder_ready_at": item.get("reminder_ready_at", 0)})
     for day_offset in (-1, 0, 1):
         current = day + timedelta(days=day_offset)
-        for dose in current_doses(rows, current, tz):
+        for dose in current_doses(rows, current, tz, indexed=indexed):
             if dose["status"]:
                 continue
             wall = datetime.combine(current, time.fromisoformat(dose["time"]))
@@ -275,7 +289,8 @@ def workspace(db=Depends(transaction, scope="function"), user=Depends(patient)):
             row["allergy"] = allergies_match(row["name"], profile.get("allergies", []))
     tz = zone(profile)
     current_time = datetime.now(tz)
-    doses = sorted(current_doses(rows, day, tz), key=lambda d: d["time"])
+    indexed = dose_index(rows)
+    doses = sorted(current_doses(rows, day, tz, indexed=indexed), key=lambda d: d["time"])
     for dose in doses:
         at = datetime.combine(day, time.fromisoformat(dose["time"]), tz)
         dose["recordable"] = at <= current_time
@@ -290,8 +305,8 @@ def workspace(db=Depends(transaction, scope="function"), user=Depends(patient)):
     return {"profile": profile, "today": day.isoformat(), "appointments": visits,
             "rows": [row for row in rows if row["kind"] not in ("reminder_state", "profile", "dose")],
             "doses": doses,
-            "adherence": {days: adherence(rows, day, days, tz) for days in (7, 30)},
-            "reminders": schedule(db, user, rows, visits, profile),
+            "adherence": {days: adherence(rows, day, days, tz, indexed=indexed) for days in (7, 30)},
+            "reminders": schedule(db, user, rows, visits, profile, indexed=indexed),
             "indicators": profile_indicators, "preventive": preventive(rows, profile, day),
             "nutrition": nutrition, "nutrition_by_day": nutrition_by_day,
             "energy_balance": {

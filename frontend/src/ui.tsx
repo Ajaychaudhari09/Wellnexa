@@ -34,7 +34,8 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
   const authRequest = path.startsWith('/auth/');
   const response = await fetch((authRequest ? AUTH_BASE : API_BASE) + '/api' + path, init);
   signal?.throwIfAborted();
-  if (response.status === 401 && retry && scope === authScope && (!authRequest || recoverableAuth.has(path))) {
+  const sessionAbsent = path === '/auth/me' && response.headers.get('X-WellNexa-Refresh') === 'none';
+  if (response.status === 401 && !sessionAbsent && retry && scope === authScope && (!authRequest || recoverableAuth.has(path))) {
     if (!refresh) {
       const abort = new AbortController();
       const rotate = async () => {
