@@ -3,15 +3,19 @@ import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 
 import { Activity, Bell, CalendarDays, ChevronDown, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
 import { DoctorPortal, PatientCare } from './care';
 import { Dashboard, Medicines, Records } from './patient';
-import { Fitness, Nutrition, Preventive, Wellness } from './wellness';
+import { BootLoading } from './workspace-loading';
 import { Auth, EmailVerificationDialog, Mfa, PatientSettings, VerifyEmailGate } from './account';
 import { NexaLauncher } from './nexa-launcher';
 import { Feedback } from './feedback';
 import { Alert, api, Brand, Card, setAccessToken, Toast } from './ui';
 import './workspace-refinement.css';
-import './workspace-loading.css';
+
 
 const AdminPortal = lazy(() => import('./local-admin').then(module => ({default: module.AdminPortal})));
+const Fitness = lazy(() => import('./wellness').then(module => ({default: module.Fitness})));
+const Nutrition = lazy(() => import('./wellness').then(module => ({default: module.Nutrition})));
+const Preventive = lazy(() => import('./wellness').then(module => ({default: module.Preventive})));
+const Wellness = lazy(() => import('./wellness').then(module => ({default: module.Wellness})));
 const Assistant = lazy(() => import('./assistant').then(module => ({ default: module.Assistant })));
 
 const hosted = process.env.NEXT_PUBLIC_WELLNEXA_HOSTED === '1';
@@ -259,7 +263,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   if (serviceUnavailable) return <main className="enrollment"><Brand/><Card title="Sign-in is temporarily unavailable" note={collegeDemo ? "The synthetic demo service is unavailable. No real account was contacted." : "WellNexa couldn't verify that the normal account service is online. Your login details were not checked."}>
     <button type="button" className="text-button" onClick={() => window.location.reload()}>Try again</button>
   </Card></main>;
-  if (user === undefined || switchingDemo) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
+  if (user === undefined || switchingDemo) return <BootLoading/>;
   if (!user) return <><Auth setUser={login} demo={demo} localAdmin={localAdmin} source={source} mode={initialAuthMode}/><Toast value={notice} clear={clearNotice}/></>;
   if (user.role === 'admin' && !localAdmin) return <main className="enrollment"><Brand/><Card title="Admin console unavailable" note="The admin console is available only on an authorized local WellNexa instance.">
     <button type="button" className="button secondary" onClick={logout}>Sign out</button>
@@ -338,7 +342,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       <main className="main-content" id="main-content" tabIndex={-1}>
         {error && <Alert danger>{error} <button className="text-button" onClick={() => {setError('');change();}}>Try again</button></Alert>}
         {role === 'patient' && (!info && activePage !== 'assistant' ? (!error && <WorkspaceLoading message="Loading your health workspace…"/>) :
-          <Suspense fallback={<WorkspaceLoading message="Opening Nexa assistant…"/>}><PatientPage key={user.id + ':' + activePage + (activePage==='care' || activePage==='reminders' ? ':' + careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
+          <Suspense fallback={<WorkspaceLoading message={activePage === "assistant" ? "Opening Nexa assistant…" : "Opening this section…"}/>}><PatientPage key={user.id + ':' + activePage + (activePage==='care' || activePage==='reminders' ? ':' + careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
         {role === 'doctor' && <DoctorPortal key={user.id} page={activePage} {...common} change={refreshDoctor}/>}
         {role === 'admin' && localAdmin && <Suspense fallback={<div className="loading" role="status">Opening the local admin console…</div>}><AdminPortal key={user.id + ':' + activePage} page={activePage} user={user} change={change} version={version}/></Suspense>}
         {collegeDemo && <p className="footer">College demo: synthetic data only. Do not upload real health records. Visits are simulations.</p>}

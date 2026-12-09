@@ -196,3 +196,15 @@ def test_health_words_do_not_allow_unrelated_creation_tasks(question):
     output = education.safety_response(question)
     assert output["answer"] == education.OUT_OF_SCOPE_ANSWER
     assert not output["sources"]
+
+
+@pytest.mark.parametrize(("question", "title"), [
+    ("What should I eat for dinner today?", "Healthy diet"),
+    ("How can I establish a bedtime routine?", "About sleep"),
+    ("How can I sleep better?", "About sleep"),
+])
+def test_everyday_wellness_questions_retrieve_only_the_relevant_source(question, title, monkeypatch):
+    monkeypatch.delenv("WELLNEXA_OLLAMA_MODEL", raising=False)
+    outcome = education.advice(PublicCatalog(), "synthetic-account", question, False)
+    assert outcome["provider_mode"] == "deterministic_extractive"
+    assert [source["title"] for source in outcome["sources"]] == [title]

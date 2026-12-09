@@ -224,8 +224,9 @@ def schedule(db, user, rows, visits, profile, *, stamp=None):
         else:
             due.append({key: reminder[key] for key in ("id", "title", "category", "when")})
     for item in visits:
-        if item["status"] in ("approved", "scheduled") and item["when"] >= stamp - 1800:
-            due.append({"id": f'visit.{item["id"]}', "title": f'Appointment with {item["doctor_name"] or item["external"]}',
+        visit_with = item.get("doctor_name") or item.get("external")
+        if visit_with and item["status"] in ("approved", "scheduled") and item["when"] >= stamp - 1800:
+            due.append({"id": f'visit.{item["id"]}', "title": f"Appointment with {visit_with}",
                         "category": "appointment", "when": max(item["when"] - 3600, item.get("reminder_ready_at", 0)),
                         "appointment_at": item["when"], "reminder_ready_at": item.get("reminder_ready_at", 0)})
     for day_offset in (-1, 0, 1):

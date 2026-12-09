@@ -61,7 +61,7 @@ function SlotPicker({ doctor, visit, version, tz }: {doctor: string; visit?: str
   const [retry, setRetry] = useState(0);
   const slots = useLoad(doctor ? '/doctors/' + encodeURIComponent(doctor) + '/slots' +
     (visit ? '?reschedule_id=' + encodeURIComponent(visit) : '') : null, version + retry, false, true);
-  if (!doctor) return <p className="muted">Choose a doctor to see available dates.</p>;
+  if (!doctor) return null;
   const zone = tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const formatDay = new Intl.DateTimeFormat('sv-SE', {year:'numeric', month:'2-digit', day:'2-digit', timeZone:zone});
   const formatTime = new Intl.DateTimeFormat('en-IN', {hour:'numeric', minute:'2-digit', timeZone:zone, timeZoneName:'shortOffset'});
@@ -114,7 +114,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const grants = useLoad(section === 'sharing' ? '/grants' : null, version, true);
   const access = useLoad(section === 'sharing' ? '/access' : null, version, true);
   const [preferencesRetry, retryPreferences] = useState(0);
-  const reminderPreferences = useLoad((section === 'reminders' || modal === 'book') ? '/health/reminder-preferences' : null, version + preferencesRetry, true, true);
+  const reminderPreferences = useLoad(section === 'reminders' ? '/health/reminder-preferences' : null, version + preferencesRetry, true, true);
   const tz = info.profile.timezone;
   const schedules = (info.rows || []).filter((item: any) => item.kind === "reminder" && ["daily", "weekly"].includes(item.repeat));
   const close = () => setModal('');
@@ -247,14 +247,8 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         {simulatedBooking ? <>
           <Alert>This is a test booking. It confirms automatically, but no clinician is contacted and no medical care is booked. Do not enter health information.</Alert>
           <label className="check"><input type="checkbox" name="simulationAcknowledged" value="yes" required/>I understand this is a simulation only.</label>
-        </> : <p className="muted">{directory.find((d: any) => d.id === selectedDoctor)?.demo_booking === 'automatic' ?
-          'This simulated doctor confirms test visits automatically.' : 'This time is reserved when you request it. The doctor must confirm the visit.'}</p>}
-        {reminderPreferences.data && <p className="muted">In-app reminders start after confirmation.
-          {reminderPreferences.data.email_enabled ? ' Email reminders are on.' : reminderPreferences.data.email_available &&
-          reminderPreferences.data.email_verified ? <> Email reminders are off.{' '}
-            <button type="button" className="button secondary small"
-              onClick={() => run('/health/reminder-preferences', 'PUT', {email_enabled:true}, 'Appointment reminder emails turned on')}>Turn on email reminders</button>
-          </> : ' Email reminders are unavailable for this account.'}</p>}
+        </> : selectedDoctor && <p className="muted">{directory.find((d: any) => d.id === selectedDoctor)?.demo_booking === 'automatic' ?
+          'This test visit confirms automatically.' : 'Your doctor must approve the request.'}</p>}
       </>}
       {!simulatedBooking && <Field label="Reason for visit" name="reason" area/>}
     </DialogForm>}

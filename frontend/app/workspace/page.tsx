@@ -3,6 +3,7 @@
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import App from "../../src/App";
+import { BootLoading } from "../../src/workspace-loading";
 
 function Workspace() {
   const mode = useSearchParams().get("mode");
@@ -11,7 +12,7 @@ function Workspace() {
 
 export default function WorkspacePage() {
   return (
-    <Suspense fallback={<p className="boot" role="status">Opening your workspace…</p>}>
+    <Suspense fallback={<BootLoading/>}>
       <Workspace />
     </Suspense>
   );

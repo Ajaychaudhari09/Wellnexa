@@ -301,6 +301,8 @@ def reschedule(ident: str, data: S.AppointmentReschedule, db=Depends(transaction
     context = f'appointment:{ident}:{row["patient"]}'
     details = reveal(row["payload"], context)
     profile = row["doctor"] or details.get("simulation_profile")
+    if not profile and not details.get("external"):
+        raise HTTPException(409, "The doctor is unavailable. Cancel this visit and choose another doctor.")
     clinician_record = booking_doctor(db, profile) if profile else None
     simulation = bool(clinician_record and clinician_record.get("simulation"))
     auto_demo = bool(clinician_record and demo_booking.mode_for(clinician_record["email"]) == "automatic")

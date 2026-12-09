@@ -15,12 +15,12 @@ SUMMARY_LIMIT = 3000
 IGNORABLE = set("""
 the and for with can how what are about tell from that my was when why show please this
 which should could explain meaning health healthy general help mean need support result record
-test reading blood learn source topic want use information info does get recent list support
+test reading blood learn source topic want use information info does get recent list support better
 kya kaise bata batao achhi acchi achchhi behtar mujhe mera meri mere apna wala waali bahut
 hota hoti hotey hota hai hain hua thi tha hotay karo karu karna kitna kitni karoon
 """.split())
 ALIASES = {
-    "neend": "sleep", "nind": "sleep", "sona": "sleep", "sleeping": "sleep",
+    "neend": "sleep", "nind": "sleep", "sona": "sleep", "sleeping": "sleep", "bedtime": "sleep",
     "paani": "water hydration", "pani": "water hydration", "hydrated": "hydration",
     "hydrate": "hydration", "fluid": "water hydration", "fluids": "water hydration",
     "khana": "diet", "khaana": "diet", "aahar": "diet", "poshan": "nutrition diet",
@@ -39,7 +39,7 @@ ALIASES = {
 }
 # Exact everyday meal queries map to general diet education, not a personal prescription.
 MEAL_QUESTION = re.compile(
-    r"^(?:(?:what (?:should|can|could) i eat|what to eat)(?: (?:for (?:breakfast|lunch|dinner)|today|now))?"
+    r"^(?:(?:what (?:should|can|could) i eat|what to eat)(?: for (?:breakfast|lunch|dinner))?(?: (?:today|tonight|now))?"
     r"|(?:mujhe )?kya (?:khaun|khaoon|khau|khana chahiye))[?.!]*$"
 )
 PHRASES = [

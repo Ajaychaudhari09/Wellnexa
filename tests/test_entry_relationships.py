@@ -77,3 +77,24 @@ def test_entry_upsert_cannot_replace_another_scope_and_kind(accounts):
                 store.put(db, owner, kind, {"name": "Invalid replacement"}, ident)
         assert store.entries(db, owner_id, ["profile"])[0]["name"] == "Original"
         assert not store.entries(db, other_id, ["profile"])
+
+
+def test_removed_clinician_keeps_history_without_an_active_reminder(accounts):
+    from datetime import datetime, timezone
+
+    owner, owner_id, clinician_id = accounts
+    slot = (store.now() // 60 + 120) * 60
+    visit_id = uuid4().hex
+    with store.connect() as db:
+        db.execute("UPDATE users SET role='doctor' WHERE id=?", (clinician_id,))
+        payload = store.seal({"reason": "Synthetic visit", "external": None}, f"appointment:{visit_id}:{owner_id}")
+        db.execute("INSERT INTO appointments(id,patient,doctor,slot,status,payload) VALUES(?,?,?,?,?,?)",
+                   (visit_id, owner_id, clinician_id, slot, "approved", payload))
+    assert any(row["id"] == f"visit.{visit_id}" for row in owner.get("/api/health/workspace").json()["reminders"])
+    with store.connect() as db:
+        db.execute("DELETE FROM users WHERE id=?", (clinician_id,))
+    history = owner.get("/api/appointments").json()
+    assert any(row["id"] == visit_id and row["doctor"] is None and row["when"] == slot for row in history)
+    assert not any(row["id"] == f"visit.{visit_id}" for row in owner.get("/api/health/workspace").json()["reminders"])
+    new_time = datetime.fromtimestamp(slot + 3600, timezone.utc).isoformat()
+    assert owner.patch(f"/api/appointments/{visit_id}/time", json={"when": new_time}).status_code == 409
