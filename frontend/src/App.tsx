@@ -2,8 +2,7 @@
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Bell, CalendarDays, ChevronDown, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
 import { BootLoading } from './workspace-loading';
-import { Auth, EmailVerificationDialog, Mfa, PatientSettings, VerifyEmailGate } from './account';
-import { NexaLauncher } from './nexa-launcher';
+import { Auth, EmailVerificationDialog, Mfa, VerifyEmailGate } from './account';
 import { Alert, api, Brand, Card, setAccessToken, startupSession, Toast } from './ui';
 import './workspace-refinement.css';
 
@@ -22,6 +21,8 @@ const Nutrition = lazy(() => import('./wellness').then(module => ({default: modu
 const Preventive = lazy(() => import('./wellness').then(module => ({default: module.Preventive})));
 const Wellness = lazy(() => import('./wellness').then(module => ({default: module.Wellness})));
 const Assistant = lazy(() => import('./assistant').then(module => ({ default: module.Assistant })));
+const PatientSettings = lazy(() => import('./patient-settings').then(module => ({default: module.PatientSettings})));
+const NexaLauncher = lazy(() => import('./nexa-launcher').then(module => ({default: module.NexaLauncher})));
 
 const hosted = process.env.NEXT_PUBLIC_WELLNEXA_HOSTED === '1';
 
@@ -131,10 +132,9 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       const resetting = location.hash.startsWith('#reset=');
       const identity = resetting ? null : startupSession(abort.signal);
       if (hosted && !collegeDemo && identity) {
-        let probeTimer = 0;
-        const slow = new Promise<null>(resolve => { probeTimer = window.setTimeout(() => resolve(null), 1100); });
-        const session = await Promise.race([identity, slow]);
-        window.clearTimeout(probeTimer);
+        // A valid session response already attests normal mode. Don't start a
+        // second request solely because the same response is slow to arrive.
+        const session = await identity;
         if (!active || abort.signal.aborted) return;
         if (session && !session.unavailable && session.normalMode) {
           setEmailRequired(true);
@@ -384,7 +384,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     <nav className="bottom-nav" aria-label="Mobile navigation">{mobileLinks.map(([key,label,Icon]: any) => <button key={key} className={activePage===key?'selected':''} aria-current={activePage===key?'page':undefined} onClick={() => go(key)}><Icon size={18} aria-hidden="true"/><span>{mobileLabels[key] || label}</span></button>)}
       <button type="button" className={menu || !mobileLinks.some(([key]: any) => key === activePage) ? 'selected' : undefined}
         onClick={() => setMenu(true)} aria-expanded={menu} aria-controls="workspace-drawer" aria-haspopup="dialog"><Menu size={19} aria-hidden="true"/><span>More</span></button></nav>
-    {role === 'patient' && activePage !== 'assistant' && <NexaLauncher key={user.id} openFull={() => go('assistant')}/>}
+    {role === 'patient' && activePage !== 'assistant' && <Suspense fallback={null}><NexaLauncher key={user.id} openFull={() => go('assistant')}/></Suspense>}
     {verificationDialog}
     <Toast value={notice} clear={clearNotice}/>
   </div>;

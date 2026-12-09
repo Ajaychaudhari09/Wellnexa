@@ -24,3 +24,28 @@ for (const attested of [true, false]) {
     }
   });
 }
+
+test('a slow verified session does not wait for a redundant status request', async ({page}) => {
+  let releaseSession!: () => void;
+  const resumeSession = new Promise<void>(resolve => { releaseSession = resolve; });
+  let sessionRequests = 0;
+  let statusRequests = 0;
+  await page.route(/\/api\/auth\/me\?startup=1$/, async route => {
+    sessionRequests++;
+    await resumeSession;
+    await route.fulfill({status: 200, json: {signed_out: true}, headers: {
+      'x-wellnexa-workspace-mode': 'normal', 'x-wellnexa-refresh': 'none',
+    }});
+  });
+  await page.route('**/api/status', route => {
+    statusRequests++;
+    return route.fulfill({status: 503, headers: {'access-control-allow-origin':'*'}});
+  });
+  await page.goto('/workspace');
+  await expect.poll(() => sessionRequests).toBe(1);
+  await expect(page.getByRole('heading', {name: 'Sign in', exact: true})).toBeVisible();
+  await page.waitForTimeout(1400); // Exceeds the old 1100 ms fallback timer.
+  releaseSession();
+  await expect(page.getByRole('button', {name: 'Sign in', exact: true})).toBeEnabled();
+  expect(statusRequests).toBe(0);
+});
