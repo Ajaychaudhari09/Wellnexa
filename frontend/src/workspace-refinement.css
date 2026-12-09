@@ -512,3 +512,16 @@
     box-shadow: none;
   }
 }
+
+.layout[data-workspace-role] .dashboard-start {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+.layout[data-workspace-role] .dashboard-start p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  line-height: 1.45;
+}
+.layout[data-workspace-role] .dashboard-grid { align-items: start; }

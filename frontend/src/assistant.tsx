@@ -156,7 +156,7 @@ export function Assistant({ version, change }: any) {
   }
 
   return (
-    <section className="nexa-shell" aria-label="Nexa conversations">
+    <section className="nexa-shell" data-empty={!messages.length} aria-label="Nexa conversations">
       <aside className={'nexa-history' + (showHistory ? ' nexa-history-open' : '')} aria-label="Chat history">
         <div className="nexa-history-head">
           <strong>Chat history</strong>
@@ -187,7 +187,6 @@ export function Assistant({ version, change }: any) {
         <div className="nexa-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-busy={busy}>
           {!messages.length && (
             <div className="nexa-welcome">
-              <NexaMascot size={64} />
               <h2>What’s on your mind?</h2>
               <p>Ask about food, nutrients, sleep, movement, hydration or mental well-being in your own words.</p>
               <div className="nexa-suggestions" aria-label="Example questions">{topics.map(({ question: example }) => (

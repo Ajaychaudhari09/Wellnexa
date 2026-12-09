@@ -50,6 +50,9 @@ export function Dashboard({ info, user, go, run }: any) {
   const today = info.today;
   const days = series(today, 7);
   const goals = info.profile.goals || {};
+  const stepSeries = days.map(d => metricValue(fitness,'steps',d));
+  const hasActivity = stepSeries.some(value => value !== null);
+  const hasFood = rows.some((row: any) => row.kind === 'food' && row.day === today);
   const steps = metricValue(fitness, 'steps', today);
   const water = metricValue(fitness, 'water', today);
   const sleep = metricValue(fitness, 'sleep', today);
@@ -63,11 +66,12 @@ export function Dashboard({ info, user, go, run }: any) {
     {label:'Steps today', value:steps === null ? '—' : count(steps), detail: goals.steps ? 'of ' + count(goals.steps) + ' step goal' : 'Daily movement', icon:Footprints, destination:'fitness'},
     {label:'Water intake', value:water === null ? '—' : count(water) + ' L', detail:goals.water ? 'of ' + goals.water + ' L goal' : 'Logged today', icon:Droplets, destination:'fitness'},
     {label:'Sleep logged', value:sleep === null ? '—' : count(sleep) + ' hr', detail:goals.sleep ? 'of ' + goals.sleep + ' hr goal' : 'Logged today', icon:Moon, destination:'fitness'}
-  ];
+  ].filter((_, index) => [info.doses.length > 0, steps !== null, water !== null, sleep !== null][index]);
+  const hasDetails = hasActivity || next || info.doses.length > 0 || hasFood || vitals.length > 0 || mood;
   return <div className="dashboard">
     <PageHead title={'Hello, ' + name + '.'}>
       <span className="date-chip"><CalendarDays size={17} aria-hidden="true"/>{day(today)}</span>
-      <button type="button" className="button primary" onClick={() => go('care')}><CalendarDays size={17} aria-hidden="true"/>Manage appointments</button>
+      {due.length > 0 && <button type="button" className="button secondary" onClick={() => go('reminders')}><Bell size={16} aria-hidden="true"/>{due.length} due {due.length === 1 ? 'reminder' : 'reminders'}</button>}
     </PageHead>
     <section className="dashboard-shortcuts" aria-labelledby="dashboard-shortcuts-title">
       <h2 id="dashboard-shortcuts-title">Quick actions</h2>
@@ -76,47 +80,50 @@ export function Dashboard({ info, user, go, run }: any) {
           ['records', 'Reports & results', 'Upload or review a report', FileText],
           ['medicines', 'Today’s medicines', 'Check or log a dose', PillIcon],
           ['nutrition', 'Food log', 'Record a meal', Utensils],
-          ['assistant', 'Nexa assistant', 'Ask a wellness question', Sparkles],
+          ['care', 'Book a visit', 'Find an available doctor', CalendarDays],
         ].map(([page, label, hint, Icon]: any) => <button type="button" key={page} onClick={() => go(page)}>
           <span className="shortcut-icon"><Icon size={19} aria-hidden="true"/></span><span><strong>{label}</strong><small>{hint}</small></span><ChevronRight size={15} aria-hidden="true"/>
         </button>)}
       </div>
     </section>
-    <div className="section-heading"><h2>Today at a glance</h2><button className="text-button muted" onClick={() => go('reminders')}><Bell size={16}/>{due.length ? due.length + ' due ' + (due.length === 1 ? 'reminder' : 'reminders') : 'Reminders'}<ChevronRight size={15}/></button></div>
-    <div className="stats">{stats.map(item => <button key={item.label} className="stat" onClick={() => go(item.destination)}>
-      <span className="stat-icon"><item.icon size={19} aria-hidden="true"/></span><span className="stat-name">{item.label}</span>
-      <strong>{item.value}</strong><small>{item.detail}</small>
-    </button>)}</div>
-    <div className="grid dashboard-grid">
-      <Card title="Activity overview" note="Your steps over the last 7 days" action={<LinkButton onClick={() => go('fitness')}>View activity</LinkButton>}>
-        <div className="chart-value"><strong>{steps === null ? '—' : count(steps)}</strong><span>steps today</span></div>
-        <Chart points={days.map(d => metricValue(fitness,'steps',d))} labels={labels(days)} legend="Total steps logged each day"/>
-      </Card>
-      <Card title="Upcoming appointment" action={<LinkButton onClick={() => go('care')}>View all</LinkButton>}>
-        {next ? <div className="next-appointment">
+    {stats.length > 0 && <>
+      <div className="section-heading"><h2>Today at a glance</h2></div>
+      <div className="stats">{stats.map(item => <button type="button" key={item.label} className="stat" onClick={() => go(item.destination)}>
+        <span className="stat-icon"><item.icon size={19} aria-hidden="true"/></span><span className="stat-name">{item.label}</span>
+        <strong>{item.value}</strong><small>{item.detail}</small>
+      </button>)}</div>
+    </>}
+    {!hasDetails && <section className="dashboard-start" aria-label="Getting started">
+      <strong>No health activity yet</strong>
+      <p>Use a quick action above to add your first record. Your activity will appear here as you go.</p>
+    </section>}
+    {hasDetails && <div className="grid dashboard-grid">
+      {hasActivity && <Card title="Activity overview" note="Your steps over the last 7 days" action={<LinkButton onClick={() => go('fitness')}>View activity</LinkButton>}>
+        {steps !== null && <div className="chart-value"><strong>{count(steps)}</strong><span>steps today</span></div>}
+        <Chart points={stepSeries} labels={labels(days)} legend="Total steps logged each day"/>
+      </Card>}
+      {next && <Card title="Upcoming appointment" action={<LinkButton onClick={() => go('care')}>View all</LinkButton>}>
+        <div className="next-appointment">
           <div className="doctor-avatar"><Stethoscope size={26}/></div><div><h3>{next.doctor_name || next.external || 'Clinician'}</h3><span>{next.reason || 'Medical appointment'}</span></div>
           <div className="next-time"><Clock3 size={17}/>{when(next.when, info.profile.timezone)}</div>
           <Pill value={next.status}/>
-        </div> : <Empty Icon={CalendarDays} action={<button className="button small secondary" onClick={() => go('care')}>Find a doctor</button>}>No upcoming visits are scheduled.</Empty>}
-      </Card>
-      <Card title="Today’s medicines" note="Keep track of each scheduled dose." action={<LinkButton onClick={() => go('medicines')}>Medicines</LinkButton>}>
-        {info.doses.length ? info.doses.slice(0,4).map((item: any) => <DoseRow key={item.medicine + item.time} item={item} d={today} run={run}/>) :
-          <Empty Icon={PillIcon} action={<button className="button small secondary" onClick={() => go('medicines')}>Add medicine</button>}>There are no medicines scheduled today.</Empty>}
-      </Card>
-      <Card title="Nutrition today" action={<LinkButton onClick={() => go('nutrition')}>Food log</LinkButton>}>
+        </div>
+      </Card>}
+      {info.doses.length > 0 && <Card title="Today’s medicines">
+        {info.doses.slice(0,4).map((item: any) => <DoseRow key={item.medicine + item.time} item={item} d={today} run={run}/>)}
+      </Card>}
+      {hasFood && <Card title="Nutrition today">
         <div className="chart-value"><strong>{macros.kcal === null ? 'Unknown' : count(macros.kcal)}</strong><span>kcal {calTarget ? 'of ' + count(calTarget) : 'logged'}</span></div>
         {calTarget && macros.kcal !== null && <Progress value={macros.kcal} max={calTarget} label="Calories toward target"/>}
         <div className="macros compact">{[['protein','Protein'],['carbs','Carbs'],['fat','Fat']].map(([key,label]) => <div key={key}><strong>{macros[key] === null ? 'Unknown' : count(macros[key]) + ' g'}</strong><small>{label}</small></div>)}</div>
-      </Card>
-      <Card title="Latest vital readings" action={<LinkButton onClick={() => go('records')}>Health records</LinkButton>}>
-        {vitals.length ? vitals.map((item: any) => <Row key={item.id} title={title(item.metric)} note={day(item.day)}><strong>{item.value} {units[item.metric]}</strong></Row>) :
-          <Empty Icon={Activity} action={<button className="button small secondary" onClick={() => go('records')}>Log a reading</button>}>No vital readings have been logged.</Empty>}
-      </Card>
-      <Card title="Wellness check-in" action={<LinkButton onClick={() => go('wellness')}>Wellness</LinkButton>}>
-        {mood ? <Row Icon={Heart} title={'Mood ' + mood.mood + ' / 5'} note={'Stress ' + mood.stress + ' / 5 · Today'}/> :
-          <Empty Icon={Heart} action={<button className="button small secondary" onClick={() => go('wellness')}>Log mood</button>}>Take a moment to check in with yourself.</Empty>}
-      </Card>
-    </div>
+      </Card>}
+      {vitals.length > 0 && <Card title="Latest vital readings">
+        {vitals.map((item: any) => <Row key={item.id} title={title(item.metric)} note={day(item.day)}><strong>{item.value} {units[item.metric]}</strong></Row>)}
+      </Card>}
+      {mood && <Card title="Wellness check-in" action={<LinkButton onClick={() => go('wellness')}>Wellness</LinkButton>}>
+        <Row Icon={Heart} title={'Mood ' + mood.mood + ' / 5'} note={'Stress ' + mood.stress + ' / 5 · Today'}/>
+      </Card>}
+    </div>}
   </div>;
 }
 
