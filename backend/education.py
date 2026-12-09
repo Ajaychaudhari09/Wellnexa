@@ -10,13 +10,17 @@ from .assistant_scope import unrelated_task
 from .auth import attempt, authenticate, transaction
 from .care import patient
 from .health import get_profile, lab_status, owned, save
-from .store import audit, connect, entries, nexa_provider_choice, operator_policy, set_nexa_provider_choice
+from .store import audit, connect, entries, nexa_provider_choice, operator_policy, set_nexa_provider_choice, unpack
 from .wellness_notes import EXTRA_BY_TOPIC, PRACTICAL_NOTES
 
 router = APIRouter(prefix="/api/education", tags=["Education"])
 NOTICE = "For general education. For personal medical or nutrition advice, talk to a qualified clinician."
 GEMINI_CONSENT = "public-wellness-v1"
-MODEL = "wellnexa-grounded-extractive-v2"
+MODEL = "wellnexa-grounded-extractive-v3"
+FOLLOW_UP = re.compile(
+    r"(?:(?:can you |could you )?(?:tell me more(?: about (?:that|it))?|explain (?:that|it) further|"
+    r"give me (?:some )?more tips)|any more tips|more tips|aur batao|thoda aur batao)[?.!]*"
+)
 CRISIS = re.compile(r"\b(suicid\w*|self[- ]harm|kill myself|end my life|end it all|want to die|hurt myself|take my own life|no reason to live)\b", re.I)
 EMERGENCY = re.compile(r"\b(can'?t breathe|cannot breathe|severe (bleeding|breathlessness|chest pain|allergic reaction)|"
                        r"face droop\w*|difficulty speaking|slurred speech|one[- ]sided (weakness|numbness)|"
@@ -86,7 +90,7 @@ def ml_status(user=Depends(patient), db=Depends(transaction, scope="function")):
             "gemini_choice": nexa_provider_choice(db, user["id"]) if eligible else None,
             "chat_threads": True,
             "retrieval_version": MODEL,
-            "retrieval_method": "Topic and alias normalization; ranked TF-IDF over reviewed summaries",
+            "retrieval_method": "Ranked reviewed summaries and same-chat follow-ups with citations",
             "answer_method": "Cited reviewed excerpts; optional Gemini editorial planning or loopback selection"}
 
 
@@ -149,7 +153,28 @@ def _record_evidence(db, owner, question):
     return sorted(matches, key=lambda match: -match[0])[:4]
 
 
-def advice(db, owner, question, allow_records, deferred=None):
+def previous_public_source(db, owner, thread_id):
+    # Chat payloads are encrypted. Bound the owner-scoped lookback and inspect
+    # sources only on the latest matching turn; never borrow from another chat.
+    recent = db.execute("""SELECT * FROM entries WHERE owner=? AND kind='chat'
+                            ORDER BY created DESC,id DESC LIMIT 32""", (owner,))
+    latest = None
+    ambiguous = False
+    for row in recent:
+        turn = unpack(row)
+        if turn.get("thread_id") != thread_id:
+            continue
+        if not latest or turn["created"] > latest["created"]:
+            latest, ambiguous = turn, False
+        elif turn["created"] == latest["created"]:
+            ambiguous = True
+    if not latest or ambiguous or latest.get("use_records") or latest.get("record_based") or latest.get("flag"):
+        return None
+    sources = latest.get("sources", [])
+    return sources[0] if len(sources) == 1 and sources[0].get("url") else None
+
+
+def advice(db, owner, question, allow_records, deferred=None, *, previous_source=None):
     restricted = safety_response(question)
     if restricted is not None:
         return restricted
@@ -172,10 +197,17 @@ def advice(db, owner, question, allow_records, deferred=None):
         reviewed = [p for p in evidence.catalog(rows)
                     if not (REFUSE.search(p.summary) or emergency(p.summary) or crisis(p.summary))]
         urls = {p.url for p in reviewed}
-        query_terms = set(evidence.terms(question))
-        reviewed.extend(p for topic, p in EXTRA_BY_TOPIC.items() if topic in query_terms and p.url not in urls)
-        chosen, public_labels = evidence.retrieve(question, reviewed, intent=intent_info["intent"])
-        if not allow_records and chosen and public_labels:
+        topic_question = previous_source["title"] if previous_source else question
+        query_terms = set(evidence.terms(topic_question))
+        reviewed.extend(p for topic, p in EXTRA_BY_TOPIC.items()
+                        if (topic in query_terms or (previous_source and p.citation() == previous_source))
+                        and p.url not in urls)
+        if previous_source:
+            # Revalidate the prior citation against the current review catalog.
+            # The chat's previous answer, question and records never enter retrieval.
+            reviewed = [p for p in reviewed if p.citation() == previous_source]
+        chosen, public_labels = evidence.retrieve(topic_question, reviewed, intent=intent_info["intent"])
+        if not allow_records and not previous_source and chosen and public_labels:
             # The optional model only receives approved public evidence and labels derived
             # from approved public titles, not the question, identifier, or saved records.
             if deferred is not None:
@@ -197,6 +229,8 @@ MORE = re.compile(r"\b(?:benefits?|how can|how do|why|difference|tips?|explain|3
 
 def answer_budget(question):
     phrasing = evidence.normalized(question)
+    if FOLLOW_UP.fullmatch(phrasing):
+        return 350
     if DETAIL.search(phrasing):
         return 500
     if len(phrasing.split()) >= 12 or MORE.search(phrasing):
@@ -259,7 +293,14 @@ def chat(data: S.Question, request: Request):
         pilot = (not data.use_records and data.gemini_consent == GEMINI_CONSENT
                  and gemini_provider.allowed_for(user)
                  and nexa_provider_choice(db, user["id"]) == GEMINI_CONSENT)
-        result = restricted or advice(db, user["id"], data.question, data.use_records, deferred if pilot else None)
+        context = (
+            previous_public_source(db, user["id"], data.thread_id)
+            if not restricted and not data.use_records and data.thread_id
+            and FOLLOW_UP.fullmatch(evidence.normalized(data.question))
+            else None
+        )
+        result = restricted or advice(db, user["id"], data.question, data.use_records, deferred if pilot else None,
+                                      previous_source=context)
         permitted = (bool(deferred) and pilot
                      and attempt(db, f"gemini:user:{user['id']}", 5, 3600)
                      and attempt(db, "gemini:global", 50, 86400))
@@ -284,8 +325,10 @@ def _save_chat(db, user, data, answer):
     if output["flag"] in ("crisis", "emergency"):
         audit(db, user["id"], "red_flag", "assistant")
     thread = {"thread_id": data.thread_id} if data.thread_id else {}
-    result = save(db, user, "chat", {"question": data.question, "use_records": data.use_records, **thread, **output})
-    return {**result, "question": data.question, "created": time.time(), **thread, **output}
+    timestamp = time.time()
+    result = save(db, user, "chat", {"question": data.question, "created": timestamp,
+                                    "use_records": data.use_records, **thread, **output})
+    return {**result, "question": data.question, "created": timestamp, **thread, **output}
 
 @router.get("/chat")
 def history(db=Depends(transaction, scope="function"), user=Depends(patient)):
