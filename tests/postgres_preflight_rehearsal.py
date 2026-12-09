@@ -1,12 +1,13 @@
 """Optional restricted PostgreSQL role rehearsal in an empty loopback test DB."""
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from alembic.command import upgrade
 from alembic.config import Config
-from sqlalchemy import create_engine, inspect
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.engine import make_url
 
 from migrations.preflight import REQUIRED, USER_UPDATE, database_issues, postgres_report_issues
@@ -46,8 +47,20 @@ def run(url):
     runtime_engine = create_engine(runtime_url)
     with runtime_engine.begin() as conn:
         conn.exec_driver_sql("SET TRANSACTION READ ONLY")
+        statements = []
+        def record(_conn, _cursor, query, *_args):
+            statements.append(query)
+        event.listen(conn, "before_cursor_execute", record)
         assert not (issues := database_issues(conn, allow_runtime_rls=use_report_rls)), issues
         assert not postgres_report_issues(conn)
+        assert len(statements) < 25, len(statements)
+        print(f"Schema and permission preflight made {len(statements)} SQL calls.")
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(f'REVOKE SELECT ON public.entries FROM "{app_role}"')
+    with runtime_engine.begin() as conn:
+        assert "Runtime login needs SELECT on public.entries." in database_issues(conn, allow_runtime_rls=use_report_rls)
+    with migration_engine.begin() as conn:
+        conn.exec_driver_sql(f'GRANT SELECT ON public.entries TO "{app_role}"')
     runtime_engine.dispose()
     print("PostgreSQL preflight accepts restricted runtime login; refuses migration-owner privileges.")
 
@@ -66,6 +79,7 @@ def run(url):
                           WELLNEXA_STATE=state, WELLNEXA_ENV="", WELLNEXA_DEMO="0", RENDER="false",
                           EMAIL_PROVIDER="", WELLNEXA_DOCUMENT_STORAGE="postgres" if use_report_rls else "")
         from backend.main import app
+        from backend.store import connect
 
         with TestClient(app, headers={"X-WellNexa-Request": "1"}) as client:
             signed_up = client.post("/api/auth/register", json={
@@ -75,10 +89,18 @@ def run(url):
             assert signed_up.status_code == 201, signed_up.text
             assert client.get("/api/auth/me").status_code == 200
             assert client.get("/api/health/workspace").status_code == 200
+            # The dashboard can read and append its audit event while an unrelated
+            # request holds the normal PostgreSQL write lock.
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                with connect():
+                    result = executor.submit(client.get, "/api/health/workspace").result(timeout=3)
+                    assert result.status_code == 200, result.text
+            actor = signed_up.json()["id"]
+            with connect(write=False) as db:
+                assert db.execute("SELECT 1 FROM audit WHERE actor=? AND category='patient_workspace'", (actor,)).fetchone()
             if use_report_rls:
                 import fitz
                 from backend import files
-                from backend.store import connect
                 with fitz.open() as pdf:
                     page = pdf.new_page()
                     page.insert_text((60, 60), "Synthetic lab report. Hemoglobin: 13.2 g/dL.")
@@ -104,6 +126,8 @@ def run(url):
                 "password": "Synthetic-Rehearsal-Only-3", "confirmation": "DELETE MY ACCOUNT",
             })
             assert deleted.status_code == 200, deleted.text
+            with connect(write=False) as db:
+                assert not db.execute("SELECT 1 FROM audit WHERE actor=? OR subject=?", (actor, actor)).fetchone()
             if use_report_rls:
                 with connect(write=False) as db:
                     assert not db.execute("SELECT 1 FROM documents WHERE id=?", (ident,)).fetchone()

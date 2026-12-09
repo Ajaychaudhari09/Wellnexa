@@ -69,6 +69,57 @@ def hosted_url(value, project):
     return url.set(drivername="postgresql+psycopg")
 
 
+def table_privilege_issues(conn, names, allow_runtime_rls):
+    """Check the same per-table permissions in three database round trips."""
+    expected = [(name, permission) for name in names for permission in REQUIRED.get(name, ())]
+    grants = {(name, permission): allowed for name, permission, allowed in conn.execute(text("""
+        SELECT name, permission, has_table_privilege('public.' || name, permission)
+        FROM unnest(CAST(:names AS text[]), CAST(:permissions AS text[])) AS checks(name, permission)
+    """), {"names": [name for name, _ in expected], "permissions": [perm for _, perm in expected]}).tuples()}
+
+    properties = {row["name"]: row for row in conn.execute(text("""
+        SELECT checks.name, pg_has_role(c.relowner, 'MEMBER') AS owner_member,
+               has_table_privilege(c.oid, 'TRUNCATE') AS can_truncate,
+               row_security_active(c.oid) AS rls_active,
+               (:allow_rls AND EXISTS (
+                   SELECT 1 FROM pg_policies
+                   WHERE schemaname='public' AND tablename=checks.name
+                     AND policyname='wellnexa_runtime_access' AND roles=ARRAY[current_user]::name[]
+                     AND cmd='ALL' AND permissive='PERMISSIVE' AND qual='true' AND with_check='true'
+               )) AS exact_policy
+        FROM unnest(CAST(:names AS text[])) AS checks(name)
+        JOIN pg_catalog.pg_class c ON c.oid=to_regclass('public.' || checks.name)
+    """), {"names": names, "allow_rls": allow_runtime_rls}).mappings()}
+
+    client_access = {(name, role): granted for name, role, granted in conn.execute(text("""
+        SELECT checks.name, clients.role,
+            CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=clients.role)
+            THEN has_any_column_privilege(CAST(clients.role AS name), 'public.' || checks.name, 'SELECT,INSERT,UPDATE,REFERENCES')
+               OR has_table_privilege(CAST(clients.role AS name), 'public.' || checks.name, 'DELETE,TRUNCATE,TRIGGER')
+            ELSE false END
+        FROM unnest(CAST(:names AS text[])) AS checks(name)
+        CROSS JOIN unnest(CAST(:roles AS text[])) AS clients(role)
+    """), {"names": names, "roles": list(CLIENT_ROLES)}).tuples()}
+
+    issues = []
+    for name in names:
+        target = f"public.{name}"
+        for privilege in REQUIRED.get(name, ()):
+            if not grants[name, privilege]:
+                issues.append(f"Runtime login needs {privilege} on {target}.")
+        checked = properties[name]
+        if checked["owner_member"]:
+            issues.append(f"Runtime login owns or can act as the owner of {target}.")
+        if checked["can_truncate"]:
+            issues.append(f"Runtime login can truncate {target}.")
+        if name in REQUIRED and checked["rls_active"] and not checked["exact_policy"]:
+            issues.append(f"Runtime row-security policies for {target} require isolated CRUD review.")
+        for role in CLIENT_ROLES:
+            if client_access[name, role]:
+                issues.append(f"Browser-facing Supabase role {role} has grants on {target}.")
+    return issues
+
+
 def database_issues(conn, *, allow_runtime_rls=False, allow_pending_reminder=False):
     """Inspect privilege and schema metadata using the exact runtime login."""
     issues = []
@@ -81,8 +132,12 @@ def database_issues(conn, *, allow_runtime_rls=False, allow_pending_reminder=Fal
         SELECT has_schema_privilege('public','CREATE') OR has_database_privilege(current_database(),'CREATE')
     """)).scalar_one():
         issues.append("Runtime login can create schema objects.")
+    role_checks = dict(conn.execute(text("""
+        SELECT role, pg_has_role(CAST(role AS name), 'MEMBER')
+        FROM unnest(CAST(:roles AS text[])) AS r(role)
+    """), {"roles": list(DANGEROUS_ROLES)}).tuples().all())
     for role in DANGEROUS_ROLES:
-        if conn.execute(text("SELECT pg_has_role(:role,'MEMBER')"), {"role": role}).scalar_one():
+        if role_checks[role]:
             issues.append(f"Runtime login is a member of {role}.")
     inspector = inspect(conn)
     names = {table.name for table in metadata.tables.values() if table.schema in (None, "public")} | {"alembic_version"}
@@ -109,38 +164,8 @@ def database_issues(conn, *, allow_runtime_rls=False, allow_pending_reminder=Fal
         if table.schema in (None, "public") and table.name in tables:
             if not set(table.c.keys()) <= columns_by_table.get(table.name, set()):
                 issues.append(f"Missing modeled columns in public.{table.name}.")
-    for name in sorted(names & tables):
-        target = f"public.{name}"
-        for privilege in REQUIRED.get(name, ()):
-            if not conn.execute(text("SELECT has_table_privilege(:table,:privilege)"),
-                                {"table": target, "privilege": privilege}).scalar_one():
-                issues.append(f"Runtime login needs {privilege} on {target}.")
-        if conn.execute(text("""
-            SELECT pg_has_role(c.relowner,'MEMBER') FROM pg_catalog.pg_class c
-            WHERE c.oid=CAST(:table AS regclass)
-        """), {"table": target}).scalar_one():
-            issues.append(f"Runtime login owns or can act as the owner of {target}.")
-        if conn.execute(text("SELECT has_table_privilege(:table,'TRUNCATE')"), {"table": target}).scalar_one():
-            issues.append(f"Runtime login can truncate {target}.")
-        if name in REQUIRED and conn.execute(text("SELECT row_security_active(CAST(:table AS regclass))"),
-                                             {"table": target}).scalar_one():
-            exact_policy = allow_runtime_rls and conn.execute(text("""
-                SELECT EXISTS (SELECT 1 FROM pg_policies
-                 WHERE schemaname='public' AND tablename=:name AND policyname='wellnexa_runtime_access'
-                   AND roles=ARRAY[current_user]::name[] AND cmd='ALL'
-                   AND permissive='PERMISSIVE' AND qual='true' AND with_check='true')
-            """), {"name": name}).scalar_one()
-            if not exact_policy:
-                issues.append(f"Runtime row-security policies for {target} require isolated CRUD review.")
-        for role in CLIENT_ROLES:
-            public_access = conn.execute(text("""
-                SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname=:role)
-                  THEN has_any_column_privilege(:role,:table,'SELECT,INSERT,UPDATE,REFERENCES')
-                       OR has_table_privilege(:role,:table,'DELETE,TRUNCATE,TRIGGER')
-                  ELSE false END
-            """), {"role": role, "table": target}).scalar_one()
-            if public_access:
-                issues.append(f"Browser-facing Supabase role {role} has grants on {target}.")
+    if present:
+        issues.extend(table_privilege_issues(conn, present, allow_runtime_rls))
     if conn.execute(text("""
         SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace WHERE nspname='wellnexa_ops')
     """)).scalar_one() and conn.execute(text("""
@@ -163,15 +188,16 @@ def database_issues(conn, *, allow_runtime_rls=False, allow_pending_reminder=Fal
             issues.append("Required PostgreSQL audit triggers are missing or disabled.")
     if "users" in tables:
         user_columns = columns_by_table.get("users", set())
+        protected = [column for column in ("role", "verified") if column in user_columns]
+        updates = dict(conn.execute(text("""
+            SELECT col, has_column_privilege('public.users', col, 'UPDATE')
+            FROM unnest(CAST(:columns AS text[])) AS checked(col)
+        """), {"columns": [*USER_UPDATE, *protected]}).tuples().all())
         for column in USER_UPDATE:
-            if not conn.execute(text("SELECT has_column_privilege('public.users',:col,'UPDATE')"),
-                                {"col": column}).scalar_one():
+            if not updates[column]:
                 issues.append(f"Runtime login needs UPDATE on public.users.{column}.")
-        for column in ("role", "verified"):
-            if column not in user_columns:
-                continue
-            if conn.execute(text("SELECT has_column_privilege('public.users',:col,'UPDATE')"),
-                            {"col": column}).scalar_one():
+        for column in protected:
+            if updates[column]:
                 issues.append(f"Runtime login can change privileged public.users.{column}.")
     if "audit" in tables:
         if not conn.execute(text("""

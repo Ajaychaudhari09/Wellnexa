@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 
 from . import food_barcode, food_label, nlp, schemas as S, storage
-from .auth import attempt, authenticate, digest, transaction
+from .auth import attempt, audit_identity, audit_transaction, authenticate, authorization, digest, transaction
 from .care import appointments, patient, timestamp
 from .fitness_sync import HISTORY_KIND, fingerprint, history_id, remember_key
 from .fitness_trends import daily_fitness_rows, trend_summary
@@ -16,6 +16,7 @@ from .portions import CATALOG_PORTIONS, scaled_amount
 from .store import ROOT, audit, connect, entries, now, put, uid, unpack
 
 router = APIRouter(prefix="/api", tags=["Patient health"])
+workspace_patient = authorization("patient", identity_dep=audit_identity)
 HEALTH = ("profile", "lab", "medicine", "dose", "vital", "fitness", "food", "mood", "journal", "prescription", "condition", "note", "reminder", "document", "chat")
 SUMMARY = tuple(k for k in HEALTH if k not in ("journal", "chat", "document"))
 DELETABLE = {"lab", "vital", "fitness", "food", "mood", "journal", "prescription", "condition", "document", "medicine", "reminder"}
@@ -274,7 +275,7 @@ def schedule(db, user, rows, visits, profile, *, stamp=None, indexed=None):
 
 
 @router.get("/health/workspace")
-def workspace(db=Depends(transaction, scope="function"), user=Depends(patient)):
+def workspace(db=Depends(audit_transaction, scope="function"), user=Depends(workspace_patient)):
     rows = entries(db, user["id"], (*SUMMARY, "reminder_state"))
     profile = next((item for item in rows if item["kind"] == "profile"), {})
     day = local_day(profile)

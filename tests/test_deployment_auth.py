@@ -170,7 +170,7 @@ def test_readiness_is_noisy_only_in_status_not_response_details(monkeypatch):
     def unavailable(**_):
         raise RuntimeError("internal diagnostic should not be disclosed")
 
-    monkeypatch.setattr(main, "connect", unavailable)
+    monkeypatch.setattr(main, "database_ping", unavailable)
     result = client.get("/ready")
     assert result.status_code == 503
     assert result.json() == {"ok": False}

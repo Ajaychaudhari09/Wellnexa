@@ -99,7 +99,7 @@ def public(user):
             "needs_mfa": user["role"] in ("doctor", "admin") and not user["totp"]}
 
 
-def authenticate(request, db):
+def authenticate(request, db, *, hold_for_audit=False):
     auth_header = request.headers.get("authorization", "")
     token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else request.cookies.get("wn_access")
     try:
@@ -109,8 +109,9 @@ def authenticate(request, db):
         raise HTTPException(401, "Sign in to continue.") from None
     if claims.get("purpose"):
         raise HTTPException(401, "Sign in to continue.")
+    row_lock = " FOR KEY SHARE OF u FOR SHARE OF s" if USE_POSTGRES and hold_for_audit else ""
     user = db.execute("""SELECT u.*,s.id AS session FROM users u JOIN sessions s ON s.user_id=u.id
-                        WHERE u.id=? AND s.id=? AND s.revoked=0 AND s.expires>?""",
+                        WHERE u.id=? AND s.id=? AND s.revoked=0 AND s.expires>?""" + row_lock,
                       (claims["sub"], claims["sid"], now())).fetchone()
     if (not user or not account_active(db, user["id"])
             or (user["role"] == "admin" and not admin_allowed_here(request))):
@@ -127,6 +128,19 @@ def identity(request: Request, db=Depends(transaction, scope="function")):
     return authenticate(request, db)
 
 
+def audit_transaction(request: Request):
+    # Only for endpoints that read records and append an audit event.
+    # Domain mutations continue to use the serialized transaction dependency.
+    with connect(audit_only=True) as db:
+        yield db
+
+
+def audit_identity(request: Request, db=Depends(audit_transaction, scope="function")):
+    # Keep this account and session stable until the audit insert commits.
+    # In particular, deletion must not anonymize the audit before this event.
+    return authenticate(request, db, hold_for_audit=True)
+
+
 def email_verification_required():
     return PRODUCTION or (os.getenv("WELLNEXA_DEMO") != "1"
                           and os.getenv("WELLNEXA_REQUIRE_VERIFIED_EMAIL") == "1")
@@ -137,8 +151,8 @@ def require_verified_email(user):
         raise HTTPException(403, "Verify your email before using WellNexa health features.")
 
 
-def authorization(*roles, verified=False, require_email=True):
-    def authorized(user=Depends(identity)):
+def authorization(*roles, verified=False, require_email=True, identity_dep=identity):
+    def authorized(user=Depends(identity_dep)):
         if user["role"] not in roles or public(user)["needs_mfa"] or (verified and not user["verified"]):
             raise HTTPException(403, "This account cannot perform that action.")
         if require_email:

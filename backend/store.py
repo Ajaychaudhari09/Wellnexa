@@ -394,13 +394,13 @@ class _PgConn:
 
 
 @contextmanager
-def connect(write=True):
+def connect(write=True, *, audit_only=False):
     if USE_POSTGRES:
         with _pg_engine(DATABASE_URL, PRODUCTION).begin() as conn:
             if not write:
                 conn.exec_driver_sql("SET TRANSACTION READ ONLY")
             conn.exec_driver_sql("SET LOCAL search_path TO public")
-            if write:
+            if write and not audit_only:
                 # Preserve BEGIN IMMEDIATE semantics until domain operations have fine-grained locks.
                 # ponytail: one DB-level write lock; use finer-grained row locks before scaling.
                 conn.exec_driver_sql("SELECT pg_catalog.pg_advisory_xact_lock(629734465298105602)")
@@ -420,6 +420,16 @@ def connect(write=True):
         raise
     finally:
         db.close()
+
+
+def database_ping():
+    # A fixed SELECT 1 needs no schema search path, permissions change, or write lock.
+    if USE_POSTGRES:
+        with _pg_engine(DATABASE_URL, PRODUCTION).connect() as conn:
+            conn.exec_driver_sql("SELECT 1").scalar_one()
+        return
+    with connect(write=False) as db:
+        db.execute("SELECT 1").fetchone()
 
 
 REMINDER_TABLES = {"reminder_preferences", "reminder_delivery"}

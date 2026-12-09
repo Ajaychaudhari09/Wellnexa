@@ -13,7 +13,7 @@ from starlette.datastructures import MutableHeaders
 from . import auth, care, demo_booking, education, email_service, files, food_label, health, patient_export, reminders, schemas as S, storage
 from pydantic import Field
 
-from .store import ON_RENDER, PRODUCTION, ROOT, account_active, audit, connect, entries, initialize, local_admin_enabled, local_admin_request, now, put, uid
+from .store import ON_RENDER, PRODUCTION, ROOT, account_active, audit, connect, database_ping, entries, initialize, local_admin_enabled, local_admin_request, now, put, uid
 
 STATIC = ROOT / "frontend" / "dist"
 DEMO = not PRODUCTION and os.getenv("WELLNEXA_DEMO") == "1"
@@ -213,8 +213,7 @@ def health_check():
 def readiness():
     """Check database reachability without writing data or exposing connection details."""
     try:
-        with connect(write=False) as db:
-            db.execute("SELECT 1").fetchone()
+        database_ping()
     except Exception:
         return JSONResponse({"ok": False}, status_code=503)
     return {"ok": True}
