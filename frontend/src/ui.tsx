@@ -23,9 +23,12 @@ export function setAccessToken(token: string | null) {
 async function apiResponse(path: string, method: string, data?: unknown, retry = true, signal?: AbortSignal): Promise<Response> {
   const scope = authScope;
   signal?.throwIfAborted();
-  const reqHeaders: Record<string, string> = { ...headers };
-  if (accessToken) reqHeaders['Authorization'] = `Bearer ${accessToken}`;
-  const init: RequestInit = { method, credentials: 'include', headers: reqHeaders, signal };
+  const publicStatus = path === '/status' && method === 'GET' && data === undefined
+    && process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO !== '1';
+  // The normal startup check is public. The hosted classroom still needs its gate cookie.
+  const reqHeaders: Record<string, string> = publicStatus ? {} : { ...headers };
+  if (accessToken && !publicStatus) reqHeaders['Authorization'] = `Bearer ${accessToken}`;
+  const init: RequestInit = { method, credentials: publicStatus ? 'omit' : 'include', headers: reqHeaders, signal };
   if (data instanceof FormData) init.body = data;
   else if (data !== undefined) {
     init.body = JSON.stringify(data);
@@ -35,7 +38,7 @@ async function apiResponse(path: string, method: string, data?: unknown, retry =
   const response = await fetch((authRequest ? AUTH_BASE : API_BASE) + '/api' + path, init);
   signal?.throwIfAborted();
   const sessionAbsent = path === '/auth/me' && response.headers.get('X-WellNexa-Refresh') === 'none';
-  if (response.status === 401 && !sessionAbsent && retry && scope === authScope && (!authRequest || recoverableAuth.has(path))) {
+  if (response.status === 401 && !publicStatus && !sessionAbsent && retry && scope === authScope && (!authRequest || recoverableAuth.has(path))) {
     if (!refresh) {
       const abort = new AbortController();
       const rotate = async () => {

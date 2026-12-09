@@ -55,6 +55,20 @@ def test_public_virtual_booking_is_explicit_patient_owned_and_not_a_clinician(mo
             assert not db.execute("SELECT 1 FROM users WHERE id=?", (fake_doctor,)).fetchone()
         assert not other.get("/api/appointments").json()
         assert starts[0] in other.get(slot_path).json()["slots"]
+        # One reservation read powers the whole directory, without changing
+        # which appointments block this patient or the other patient.
+        queries = []
+        with store.connect(write=False) as db:
+            class CountReads:
+                def execute(self, sql, parameters=()):
+                    queries.append(str(sql))
+                    return db.execute(sql, parameters)
+
+            own_directory = care.doctors(CountReads(), {"id": patient_id})
+        assert sum("FROM appointments" in query for query in queries) == 1
+        own_simulations = {row["next_available"] for row in own_directory if row.get("demo_booking") == "simulation"}
+        other_simulations = {row["next_available"] for row in other.get("/api/doctors").json() if row.get("demo_booking") == "simulation"}
+        assert own_simulations == {starts[1]} and other_simulations == {starts[0]}
         assert other.get(f"{slot_path}?reschedule_id={ident}").status_code == 404
         assert other.patch(f"/api/appointments/{ident}", json={"status": "cancelled"}).status_code == 404
         assert patient.post("/api/grants", json={
@@ -78,6 +92,10 @@ def test_public_virtual_booking_is_explicit_patient_owned_and_not_a_clinician(mo
         assert patient.post("/api/appointments", json={
             "doctor": clinician, "when": at(clinic_time),
         }).json()["status"] == "requested"
+        # A real clinician's reserved appointment blocks that clinician for
+        # both patients, but only the booker's own timeline for simulations.
+        assert next(row for row in other.get("/api/doctors").json() if row["id"] == clinician)["next_available"] is None
+        assert other.get(f"/api/doctors/{clinician}/slots").json()["slots"] == []
         # Disabling does not recast saved simulations as real visits.
         monkeypatch.delenv("WELLNEXA_PUBLIC_SIMULATION_BOOKINGS")
         assert patient.get(slot_path).status_code == 404

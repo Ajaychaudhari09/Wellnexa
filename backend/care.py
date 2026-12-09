@@ -1,5 +1,6 @@
 import os
 from bisect import bisect_right
+from collections import defaultdict
 from datetime import datetime
 from hashlib import sha256
 
@@ -97,11 +98,14 @@ def free_slots(db, clinician_record, clock, owner=None, ignore=None):
         (slots[0] - VISIT_SECONDS, slots[-1] + VISIT_SECONDS, clinician_record["id"], owner)).fetchall()
     occupied = sorted(row["slot"] for row in booked if row["id"] != ignore)
 
-    def available(slot):
-        i = bisect_right(occupied, slot - VISIT_SECONDS)
-        return i == len(occupied) or occupied[i] >= slot + VISIT_SECONDS
+    return list(open_slots(slots, occupied))
 
-    return [slot for slot in slots if available(slot)]
+
+def open_slots(slots, occupied):
+    for slot in slots:
+        i = bisect_right(occupied, slot - VISIT_SECONDS)
+        if i == len(occupied) or occupied[i] >= slot + VISIT_SECONDS:
+            yield slot
 
 
 def require_published_slot(db, clinician_record, slot, clock):
@@ -173,22 +177,44 @@ def remove_availability(slot: int, db=Depends(transaction, scope="function"), us
 
 @router.get("/doctors")
 def doctors(db=Depends(transaction, scope="function"), user=Depends(patient)):
+    clinicians = [
+        row for row in db.execute("SELECT id,name,email FROM users WHERE role='doctor' AND verified=1 AND totp IS NOT NULL ORDER BY name")
+        if demo_booking.fixture_allowed(row["email"]) and account_active(db, row["id"])
+    ]
+    simulations = demo_booking.public_profiles()
+    if not clinicians and not simulations:
+        return []
+    clock = now()
+    patient_slots, doctor_slots = [], defaultdict(list)
+    # Read each relevant reservation once. No appointment details or other patient IDs leave this query.
+    for booking in db.execute("""SELECT doctor,slot,status,(patient=?) AS own_visit
+        FROM appointments WHERE slot>? AND slot<? AND (
+            (patient=? AND status IN ('requested','approved','scheduled')) OR
+            (doctor IN (SELECT id FROM users WHERE role='doctor' AND verified=1 AND totp IS NOT NULL)
+             AND status IN ('requested','approved'))
+        ) ORDER BY slot""", (user["id"], clock - VISIT_SECONDS, clock + BOOKING_HORIZON + VISIT_SECONDS, user["id"])):
+        if booking["own_visit"]:
+            patient_slots.append(booking["slot"])
+        if booking["status"] in ("requested", "approved") and booking["doctor"]:
+            doctor_slots[booking["doctor"]].append(booking["slot"])
     result = []
-    for row in db.execute("SELECT id,name,email FROM users WHERE role='doctor' AND verified=1 AND totp IS NOT NULL ORDER BY name"):
-        if not demo_booking.fixture_allowed(row["email"]) or not account_active(db, row["id"]):
-            continue
+    for row in clinicians:
+        ident = row["id"]
         mode = demo_booking.mode_for(row["email"])
-        entry = {"id": row["id"], "name": row["name"],
-                 "next_available": next(iter(free_slots(db, row, now(), user["id"])), None)}
+        occupied = sorted(patient_slots + doctor_slots[ident])
+        entry = {"id": ident, "name": row["name"],
+                 "next_available": next(open_slots(published_slots(db, row, clock), occupied), None)}
         if mode:
             entry["demo_booking"] = mode
             if row["email"] in demo_booking.SPECIALTIES:
                 entry["specialty"] = demo_booking.SPECIALTIES[row["email"]]
         result.append(entry)
-    for ident, (name, specialty) in demo_booking.public_profiles().items():
-        clinic = {"id": ident, "email": None}
-        result.append({"id": ident, "name": name, "specialty": specialty, "demo_booking": "simulation",
-                       "next_available": next(iter(free_slots(db, clinic, now(), user["id"])), None)})
+    if simulations:
+        first_id = next(iter(simulations))
+        times = published_slots(db, {"id": first_id, "email": None}, clock)
+        next_available = next(open_slots(times, patient_slots), None)
+        result.extend({"id": ident, "name": name, "specialty": specialty, "demo_booking": "simulation",
+                       "next_available": next_available} for ident, (name, specialty) in simulations.items())
     return result
 
 

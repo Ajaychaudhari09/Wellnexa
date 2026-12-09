@@ -66,9 +66,13 @@ test('startup checks the existing session while the backend readiness check is w
   let refreshes = 0;
   page.on('request', request => { if (new URL(request.url()).pathname === '/api/auth/refresh') refreshes++; });
   const identity = page.waitForRequest(request => new URL(request.url()).pathname === '/api/auth/me');
+  const status = page.waitForRequest(request => new URL(request.url()).pathname === '/api/status');
   await page.goto('/workspace');
   try {
     expect((await identity).method()).toBe('GET');
+    const statusRequest = await status;
+    expect(statusRequest.method()).toBe('GET');
+    expect(statusRequest.headers()['x-wellnexa-request']).toBeUndefined();
     await expect(page.getByRole('status').filter({hasText:'Connecting to WellNexa'})).toBeVisible();
     await expect(page.getByRole('heading',{name:'Sign in',exact:true})).toBeVisible();
     const submit = page.getByRole('button', {name:'Sign in', exact:true});
