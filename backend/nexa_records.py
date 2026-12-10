@@ -35,7 +35,7 @@ FITNESS = re.compile(r"\b(?:fitness|activity(?! level)|health connect|pedometer|
 VITAL = re.compile(r"\b(?:vitals?|blood pressure|bp|pulse|heart rate|(?:glucose|blood sugar) (?:reading|log|measurement))\b")
 WELLNESS = re.compile(r"\b(?:mood|stress|mental wellness|mental health check[- ]?ins?|wellness check[- ]?ins?|journal)\b")
 MEDICINE = re.compile(r"\b(?:medicines?|medications?|meds|dawai|dava|dawa|prescriptions?|adherence|doses?|refills?|did i take)\b")
-DASHBOARD = re.compile(r"\b(?:dashboard|health overview|health summary|summari[sz]e my health)\b")
+DASHBOARD = re.compile(r"\b(?:dashboard|health overview|health summary|summari[sz]e (?:all )?my (?:saved )?health|all my (?:saved )?health records)\b")
 TIME_CONTEXT = re.compile(r"\b(?:today|yesterday|latest|recent|history|trend|logged|tracking|last|past)\b|\d{4}-\d{2}-\d{2}")
 RELATIVE_WINDOW = re.compile(r"\b(?:last|past|previous)\s+(7|seven|30|thirty)\s+days\b")
 LAB_REPORT = re.compile(r"\b(?:lab(?:oratory)? (?:reports?|results?|tests?|values?)|(?:blood|urine) (?:tests?|reports?|work)|"
@@ -460,6 +460,48 @@ def _vital_summary(db, owner, wording, today, selected):
                  + ". These are saved measurements, not an interpretation or diagnosis.", title)
 
 
+def _overview_labs(db, owner):
+    title = "Your saved laboratory results"
+    rows = [row for row in entries(db, owner, ("lab",)) if row.get("day") and row.get("name")
+            and row.get("unit") and isinstance(row.get("value"), (int, float)) and math.isfinite(row["value"])]
+    if not rows:
+        return _line("No confirmed laboratory results are saved.", title)
+    latest = max(row["day"] for row in rows)
+    recent = [row for row in rows if row["day"] == latest]
+    def has_bounds(row):
+        low, high = row.get("low"), row.get("high")
+        return all(isinstance(value, (int, float)) and math.isfinite(value) for value in (low, high)) and low < high
+
+    bounded = [row for row in recent if has_bounds(row)]
+    outside = [row for row in bounded if not row["low"] <= row["value"] <= row["high"]]
+    shown = (outside + [row for row in recent if row not in outside])[:4]
+    values = "; ".join(f"{row['name'][:60]}: {_lab_number(row['value'])} {row['unit'][:24]}" for row in shown)
+    return _line(f"Lab results dated {latest}: {len(recent)} confirmed; {len(outside)} outside their printed range; "
+                 f"{len(recent) - len(bounded)} without a comparable printed range. Selected results: {values}.", title)
+
+
+def _overview_profile(profile):
+    metrics = (("steps", "steps"), ("water", "L water"), ("sleep", "h sleep"),
+               ("exercise", "min exercise"), ("weight", "kg weight goal"))
+    goals = profile.get("goals") or {}
+    values = [f"{_lab_number(goals[key])} {unit}" for key, unit in metrics
+              if isinstance(goals.get(key), (int, float)) and math.isfinite(goals[key]) and goals[key] > 0]
+    if profile.get("diet") in {"vegetarian", "vegan", "omnivore"}:
+        values.append(f"{profile['diet']} food preference")
+    return _line("Saved goals and preferences: " + "; ".join(values) + "." if values else
+                 "No supported health goals or food preference are saved.", "Your saved goals and preferences")
+
+
+def _overview_document_counts(db, owner):
+    # A count from the index, not a read of prescriptions, OCR, or private notes.
+    counts = {row[0]: row[1] for row in db.execute(
+        "SELECT kind, count(*) FROM entries WHERE owner=? AND kind IN (?,?) GROUP BY kind",
+        (owner, "prescription", reviewed_reports.KIND)).fetchall()}
+    return _line(f"Saved documents: {counts.get('prescription', 0)} prescription(s) and "
+                 f"{counts.get(reviewed_reports.KIND, 0)} reviewed report note(s). "
+                 "Open the relevant section to see the details.", "Your saved document counts")
+
+
 def summarize(db, owner, wording):
     if THIRD_PARTY.search(wording):
         return [_line("I can only summarize records from your own signed-in WellNexa account.", "WellNexa record scope")]
@@ -481,8 +523,9 @@ def summarize(db, owner, wording):
         is_profile = False
     if "active_calories" in fitness and not FOOD_CONTEXT.search(wording):
         is_food = False
-    dashboard = bool(DASHBOARD.search(wording)) and not any((is_profile, is_food, is_visit, is_reminder, is_lab,
-                                                             is_fitness, is_wellness, is_medicine, is_vital))
+    dashboard = bool(DASHBOARD.search(wording))
+    if dashboard:
+        is_profile = is_food = is_visit = is_reminder = is_lab = is_fitness = is_wellness = is_medicine = is_vital = False
     if not any((is_profile, is_food, is_visit, is_reminder, is_lab, is_fitness, is_wellness, is_medicine, is_vital, dashboard)):
         return []
     profile = get_profile(db, owner)
@@ -509,12 +552,14 @@ def summarize(db, owner, wording):
     if is_vital:
         result.append(_vital_summary(db, owner, wording, today, _requested(wording, VITAL_METRICS)))
     if dashboard:
-        result.extend(_lab_summary(db, owner, "latest confirmed lab reports", today))
-        result.append(_vital_summary(db, owner, wording, today, VITAL_METRICS))
-        result.extend((_fitness_summary(db, owner, wording, today, ["steps", "water", "sleep"]),
-                       _food_summary(db, owner, wording, today),
-                       _wellness_summary(db, owner, wording, today),
-                       _medicine_summary(db, owner, wording, today, tz)))
+        result.extend((_overview_labs(db, owner),
+                       _vital_summary(db, owner, "past 7 days", today, VITAL_METRICS),
+                       _overview_profile(profile),
+                       _fitness_summary(db, owner, "today", today, ["steps", "water", "sleep", "exercise"]),
+                       _food_summary(db, owner, "today", today),
+                       _wellness_summary(db, owner, "past 7 days", today),
+                       _medicine_summary(db, owner, "medicine adherence over the past 7 days", today, tz),
+                       _overview_document_counts(db, owner)))
     if is_visit or is_reminder or dashboard:
         user = {"role": "patient", "id": owner}
         stamp = now()

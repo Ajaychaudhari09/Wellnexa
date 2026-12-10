@@ -15,8 +15,9 @@ const topics = [
   { label: 'Nutrition', question: 'What foods contain protein and fiber?' },
   { label: 'Hydration', question: 'What are practical tips for staying hydrated?' },
 ];
+const HEALTH_OVERVIEW = 'Summarize my saved health overview';
 const recordExamples = [
-  'Summarize my saved health overview',
+  HEALTH_OVERVIEW,
   'Summarize my latest confirmed lab report',
   'Show my fitness over the past 7 days',
   'Show my mood and stress check-ins',
@@ -150,6 +151,7 @@ export function Assistant({ version, change }: any) {
         ...(useGemini && !records ? { gemini_consent: GEMINI_CONSENT } : {}),
       });
       setRecent(items => [...items, item]); setQuestion('');
+      if (clean === HEALTH_OVERVIEW) setOwn(false);
     } catch (err) { setError((err as Error).message); }
     finally { sending.current = false; setBusy(false); input.current?.focus(); }
   }
@@ -193,15 +195,19 @@ export function Assistant({ version, change }: any) {
             <div className="nexa-welcome">
               <h2>What’s on your mind?</h2>
               <p>Ask about wellness, find a section such as Health records, or turn on saved records to ask about your own activity.</p>
-              <div className="nexa-suggestions" aria-label="Example questions">{topics.map(({ question: example }) => (
-                <button type="button" className="button secondary" key={example} onClick={() => { setQuestion(example); input.current?.focus(); }}>
+              <div className="nexa-suggestions" aria-label="Example questions">
+                <button type="button" className="button secondary" onClick={() => { setOwn(true); setQuestion(HEALTH_OVERVIEW); input.current?.focus(); }}>
+                  <Sparkles size={16} /> Summarize my saved health
+                </button>
+                {topics.map(({ question: example }) => (
+                <button type="button" className="button secondary" key={example} onClick={() => { setOwn(false); setQuestion(example); input.current?.focus(); }}>
                   <BookOpen size={16} />{example}
                 </button>
               ))}</div>
             </div>
           )}
           {messages.map(item => <NexaAnswer key={item.id} item={item} />)}
-          {busy && <p className="nexa-typing" role="status">Checking reviewed sources…</p>}
+          {busy && <p className="nexa-typing" role="status">{own ? 'Checking your saved records…' : 'Checking reviewed sources…'}</p>}
           <div ref={end} aria-hidden="true" />
         </div>
         <div className="nexa-composer-wrap">

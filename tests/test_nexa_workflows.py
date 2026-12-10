@@ -34,6 +34,13 @@ def test_health_overview_requires_consent_and_combines_confirmed_owner_records(m
     from fastapi.testclient import TestClient
     from backend.main import app
     from backend.store import put
+    from backend import nexa_records, reviewed_reports
+
+    real_entries = nexa_records.entries
+    def scoped_entries(db, owner, kinds, **kwargs):
+        assert not set(kinds) & {"document", "journal", "note", "chat"}, kinds
+        return real_entries(db, owner, kinds, **kwargs)
+    monkeypatch.setattr(nexa_records, "entries", scoped_entries)
 
     def no_provider(*args, **kwargs):
         pytest.fail("Private health records must not reach an external model.")
@@ -56,6 +63,10 @@ def test_health_overview_requires_consent_and_combines_confirmed_owner_records(m
         question = {"question": "Summarize my saved health overview", "use_records": True}
         assert patient.post("/api/education/chat", json=question).status_code == 403
         assert patient.put("/api/health/consent", json={"allow_ai_analysis": True, "allow_doctor_sharing": False}).status_code == 200
+        assert patient.put("/api/health/profile", json={
+            "diet": "vegetarian", "birth": "1993-08-15", "lifestyle": "private lifestyle text",
+            "goals": {"steps": 6500, "sleep": 8},
+        }).status_code == 200
         today = patient.get("/api/health/workspace").json()["today"]
         with connect() as db:
             for user, label, value in ((owner_id, "Synthetic Analyte", 42), (other_id, "Other Account Analyte", 818)):
@@ -63,6 +74,10 @@ def test_health_overview_requires_consent_and_combines_confirmed_owner_records(m
                                      "document": uuid4().hex, "candidate_id": uuid4().hex})
             put(db, owner_id, "vital", {"metric": "pulse", "value": 67, "day": today})
             put(db, owner_id, "document", {"name": "Unconfirmed Draft Analyte", "type": "report", "status": "needs_review"})
+            put(db, owner_id, "prescription", {"medicines": [{"name": "Unneeded prescription name"}]})
+            put(db, owner_id, reviewed_reports.KIND, {"document": uuid4().hex, "report_type": "PATHOLOGY", "reviewed_at": 1})
+            put(db, other_id, "prescription", {"medicines": [{"name": "Unneeded other account medication"}]})
+            put(db, owner_id, "mood", {"day": today, "mood": 3, "stress": 2, "journal": "private journal text"})
         response = patient.post("/api/education/chat", json=question)
         assert response.status_code == 200, response.text
         result = response.json()
@@ -71,3 +86,17 @@ def test_health_overview_requires_consent_and_combines_confirmed_owner_records(m
         assert "67 bpm" in result["answer"]
         assert "Other Account Analyte" not in result["answer"]
         assert "Unconfirmed Draft Analyte" not in result["answer"]
+
+        assert "6500 steps" in result["answer"] and "vegetarian food preference" in result["answer"]
+        assert "1 prescription(s) and 1 reviewed report note(s)" in result["answer"]
+        for title in ("Your saved laboratory results", "Your recorded vital readings",
+                      "Your saved goals and preferences", "Your saved nutrition log",
+                      "Your wellness check-ins", "Your saved Medicines records",
+                      "Your saved document counts", "Your saved appointments", "Your in-app reminders"):
+            assert title in {item["title"] for item in result["sources"]}
+        assert all("record" not in item for item in result["sources"])
+        for private in (owner_id, other_id, "1993-08-15", "private lifestyle text", "private journal text",
+                        "Synthetic Health Summary", "Unneeded prescription name", "Unneeded other account medication"):
+            assert private not in result["answer"]
+        assert patient.put("/api/health/consent", json={"allow_ai_analysis": False, "allow_doctor_sharing": False}).status_code == 200
+        assert patient.post("/api/education/chat", json=question).status_code == 403

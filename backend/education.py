@@ -238,9 +238,9 @@ def answer_budget(question):
     phrasing = evidence.normalized(question)
     if FOLLOW_UP.fullmatch(phrasing):
         return 350
-    if DETAIL.search(phrasing):
+    if DETAIL.search(phrasing) or nexa_records.DASHBOARD.search(phrasing):
         return 500
-    if len(phrasing.split()) >= 12 or MORE.search(phrasing) or nexa_records.DASHBOARD.search(phrasing):
+    if len(phrasing.split()) >= 12 or MORE.search(phrasing):
         return 350
     return 200
 
