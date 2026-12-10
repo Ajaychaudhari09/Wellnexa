@@ -58,13 +58,16 @@ function nextMinute(now: number) {
 function SlotPicker({ doctor, visit, version, tz }: {doctor: string; visit?: string; version: number; tz?: string}) {
   const clock = useClock(true, 15000);
   const [date, setDate] = useState('');
+  const [slotValue, setSlotValue] = useState('');
   const [retry, setRetry] = useState(0);
   const slots = useLoad(doctor ? '/doctors/' + encodeURIComponent(doctor) + '/slots' +
     (visit ? '?reschedule_id=' + encodeURIComponent(visit) : '') : null, version + retry, false, true);
   if (!doctor) return null;
   const zone = tz || Intl.DateTimeFormat().resolvedOptions().timeZone;
   const formatDay = new Intl.DateTimeFormat('sv-SE', {year:'numeric', month:'2-digit', day:'2-digit', timeZone:zone});
+  const formatChip = new Intl.DateTimeFormat('en-IN', {weekday:'short', day:'numeric', month:'short', timeZone:zone});
   const formatTime = new Intl.DateTimeFormat('en-IN', {hour:'numeric', minute:'2-digit', timeZone:zone, timeZoneName:'shortOffset'});
+  const formatShortTime = new Intl.DateTimeFormat('en-IN', {hour:'numeric', minute:'2-digit', timeZone:zone});
   return <>
     {slots.error && <button type="button" className="button secondary small" onClick={() => setRetry(n => n + 1)}>Reload available times</button>}
     <State state={slots}>{({slots: values}: {slots: number[]}) => {
@@ -74,13 +77,30 @@ function SlotPicker({ doctor, visit, version, tz }: {doctor: string; visit?: str
         grouped.set(key, [...(grouped.get(key) || []), slot]);
       }
       const selected = grouped.has(date) ? date : '';
+      const daySlots = grouped.get(selected) || [];
+      const activeSlot = daySlots.some(s => String(s) === slotValue) ? slotValue : '';
       if (!grouped.size) return <p role="status">{visit ? 'This doctor has no other open times right now.' : 'This doctor has no open times. Choose another doctor or check back later.'}</p>;
       return <>
+        <div className="calendar-strip" role="group" aria-label="Quick calendar dates">
+          {Array.from(grouped.keys()).slice(0, 7).map(key => {
+            const label = formatChip.format(new Date(key + 'T12:00:00'));
+            return <button key={key} type="button" className={'calendar-day' + (selected === key ? ' selected' : '')}
+              aria-pressed={selected === key} onClick={() => { setDate(key); setSlotValue(''); }}>{label}</button>;
+          })}
+        </div>
         <Field label="Available date" name="bookingDate" value={selected} required
-          onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setDate(event.target.value)}
+          onChange={(event: React.ChangeEvent<HTMLSelectElement>) => { setDate(event.target.value); setSlotValue(''); }}
           options={ [['', 'Choose a date'], ...Array.from(grouped.keys()).map(key => [key, day(key)])]}/>
-        <Field key={selected} label="Available time" name="slot" required disabled={!selected}
-          hint={'30-minute visit · ' + zone} options={ [['', 'Choose a time'], ...(grouped.get(selected) || []).map(slot =>
+        {daySlots.length > 0 && <div className="slot-pills" role="group" aria-label="Quick time slots">
+          {daySlots.slice(0, 12).map(slot => {
+            const str = String(slot);
+            return <button key={str} type="button" className={'slot-pill' + (activeSlot === str ? ' selected' : '')}
+              aria-pressed={activeSlot === str} onClick={() => setSlotValue(str)}>{formatShortTime.format(slot * 1000)}</button>;
+          })}
+        </div>}
+        <Field key={selected} label="Available time" name="slot" value={activeSlot} required disabled={!selected}
+          onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setSlotValue(event.target.value)}
+          hint={'30-minute visit · ' + zone} options={ [['', 'Choose a time'], ...daySlots.map(slot =>
             [String(slot), formatTime.format(slot * 1000)])]}/>
       </>;
     }}</State>

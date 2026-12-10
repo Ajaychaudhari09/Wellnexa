@@ -544,6 +544,35 @@
 .layout[data-workspace-role] .grid.columns,
 .layout[data-workspace-role] .dashboard-grid { align-items: stretch; }
 .layout[data-workspace-role] :is(.row-end > strong, .chart-value strong) { font-variant-numeric: tabular-nums; }
+.layout[data-workspace-role] .calendar-strip,
+.layout[data-workspace-role] .slot-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.layout[data-workspace-role] .calendar-day,
+.layout[data-workspace-role] .slot-pill {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  color: var(--ink);
+  font-size: .8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.layout[data-workspace-role] .calendar-day:hover,
+.layout[data-workspace-role] .slot-pill:hover {
+  background: var(--tint);
+  border-color: var(--workspace-border-control);
+}
+.layout[data-workspace-role] .calendar-day.selected,
+.layout[data-workspace-role] .slot-pill.selected {
+  background: var(--purple);
+  color: var(--white);
+  border-color: var(--purple);
+}
 
 /* From the HTML prototype: consistent density across all workspace sections. */
 @media (min-width: 900px) and (hover:hover) and (pointer:fine) {
