@@ -66,6 +66,12 @@ FOOD_ALIASES = {
     "almonds": ("Almonds", 28.0),
     "badam": ("Almonds", 28.0),
 }
+SURVEY_RECIPE_NAMES = {
+    "palak paneer": "Palak paneer",
+    "dal with ghee": "Dal (with ghee)",
+    "daal with ghee": "Dal (with ghee)",
+}
+GRAMS = re.compile(r"(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b")
 
 
 def normalize_medical_term(term: str) -> str:
@@ -85,13 +91,26 @@ def parse_food_text(text: str, food_catalog: dict) -> dict:
         clause = clause.strip()
         if not clause:
             continue
+        normalized = normalize_query(clause)
+        grams_match = GRAMS.search(clause)
+        # A named prepared dish must not fall back to its generic ingredient.
+        recipe = next((name for alias, name in SURVEY_RECIPE_NAMES.items()
+                       if re.search(rf"\b{alias}\b", normalized)), None)
+        if recipe:
+            if grams_match and recipe in food_catalog and 0.1 <= float(grams_match[1]) <= 5000:
+                grams = float(grams_match[1])
+                food = food_catalog[recipe]
+                nutrients = {k: round(food[k] * grams / 100, 1) for k in ("kcal", "protein", "carbs", "fat")}
+                items.append({"food": recipe, "grams": grams, "nutrients": nutrients})
+            else:
+                unresolved.append(clause)
+            continue
         matched = False
         for alias in sorted(FOOD_ALIASES, key=len, reverse=True):
             canonical, default_g = FOOD_ALIASES[alias]
             if re.search(rf"\b{re.escape(alias)}\b", clause) and canonical in food_catalog:
-                m_g = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b", clause)
-                if m_g:
-                    grams = float(m_g.group(1))
+                if grams_match:
+                    grams = float(grams_match[1])
                 else:
                     m_num = re.search(
                         r"\b(\d+(?:\.\d+)?|one|two|three|four|five|half|an?|ek|do|teen|char|paanch|aadha)\b",

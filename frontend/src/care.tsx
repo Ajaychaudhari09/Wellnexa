@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useState } from 'react';
 import { EmailVerification } from './account';
+import { CatalogNameField } from './catalog-name-field';
 import { Bell, CalendarDays, ClipboardPlus, Clock3, FileText, HeartHandshake, LockKeyhole, Pill as PillIcon, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Add, Alert, api, AppointmentRow, Card, Confirm, DialogForm, Field, Empty, Form, Modal, PageHead, Pill, Row, State, day, title, useLoad, when } from './ui';
 
@@ -12,7 +13,7 @@ export function PrescriptionFields() {
   const [lines, setLines] = useState(1);
   return <><div className="prescription-fields">{Array.from({length: lines}, (_, i) => <fieldset key={i}>
     <legend>Medicine {i + 1}</legend><div className="form-grid">
-      <Field label="Medicine name" name={'name' + i} required maxLength={200}/>
+      <CatalogNameField kind="medicine" label="Medicine name" name={'name' + i} required maxLength={200}/>
       <Field label="Dose as written" name={'dose' + i} required maxLength={200}/>
       <Field label="Frequency" name={'frequency' + i} required maxLength={200}/>
       <Field label="Duration" name={'duration' + i} required maxLength={200}/>

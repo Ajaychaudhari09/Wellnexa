@@ -5,9 +5,9 @@ from decimal import Decimal, ROUND_HALF_UP
 from math import isfinite
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 
-from . import food_barcode, food_label, nlp, reviewed_reports, schemas as S, storage
+from . import food_barcode, food_catalog, food_label, nlp, reviewed_reports, schemas as S, storage
 from .auth import attempt, audit_identity, audit_transaction, authenticate, authorization, digest, transaction
 from .care import appointments, patient, timestamp
 from .fitness_sync import HISTORY_KIND, fingerprint, history_id, remember_key
@@ -25,7 +25,18 @@ FIT_LIMITS = {"steps": 100000, "exercise": 1440, "sleep": 24, "water": 30, "weig
 FIT = set(FIT_LIMITS)
 WITH_OPEN = ROOT / "data"
 with (WITH_OPEN / "food.csv").open() as file:
-    FOODS = {row["name"]: {**row, **{key: float(row[key]) for key in MACROS}} for row in csv.DictReader(file)}
+    FOODS = {}
+    for row in csv.DictReader(file):
+        fdc_id, portion_unit, portion_g = (row.pop(key) for key in ("fdc_id", "portion_unit", "portion_g"))
+        fiber_g, sodium_mg = (row.pop(key) for key in ("fiber_g", "sodium_mg"))
+        food = {**row, **{key: float(row[key]) for key in MACROS}}
+        if fdc_id:
+            food.update(source_kind="survey_recipe", source_label="USDA FNDDS 2021–2023 recipe estimate",
+                        source_url=f"https://fdc.nal.usda.gov/food-details/{fdc_id}/nutrients",
+                        fiber=float(fiber_g) if fiber_g else None,
+                        sodium=float(Decimal(sodium_mg) / 1000) if sodium_mg else None)
+        food["portions"] = {portion_unit: float(portion_g)} if portion_unit else CATALOG_PORTIONS.get(row["name"], {})
+        FOODS[row["name"]] = food
 with (WITH_OPEN / "reference_ranges.csv").open() as file:
     REFERENCES = {(row["name"].casefold(), row["unit"].casefold()): row for row in csv.DictReader(file)
                   if row["reviewer"] and row["review_date"] and row["source"]}
@@ -490,7 +501,16 @@ def record_dose(ident: str, data: S.Dose, db=Depends(transaction, scope="functio
 
 @router.get("/health/foods")
 def foods(user=Depends(patient)):
-    return [{**food, "portions": CATALOG_PORTIONS.get(food["name"], {})} for food in FOODS.values()]
+    return list(FOODS.values())
+
+
+@router.get("/health/foods/search")
+def search_foods(q: str = Query("", max_length=100), category: str = Query("", max_length=30),
+                 limit: int = Query(24, ge=1, le=60), offset: int = Query(0, ge=0, le=5000),
+                 user=Depends(patient)):
+    if category and category not in food_catalog.CATEGORIES:
+        raise HTTPException(422, "Choose a listed food category.")
+    return food_catalog.search(q, category, limit, offset)
 
 
 @router.post("/health/foods/barcode")
@@ -594,22 +614,28 @@ def _save_scanned_food(db, user, ident, payload):
 
 
 def food_entry(data: S.Food, today):
-    food = FOODS.get(data.food)
+    food = FOODS.get(data.food) or food_catalog.get(data.food)
     if not food:
         raise HTTPException(422, "Choose a food from the catalog.")
     if data.day > today:
         raise HTTPException(422, "Choose today or an earlier date.")
     grams = data.grams
     entry = data.model_dump(mode="json", exclude={"portion"})
+    if "catalog_key" in food:
+        entry.update(food=food["name"], catalog_key=food["catalog_key"])
     if data.portion:
-        factor = CATALOG_PORTIONS.get(data.food, {}).get(data.portion.unit)
+        factor = food["portions"].get(data.portion.unit)
         if factor is None:
             raise HTTPException(422, "This food does not have that portion unit. Choose grams or an available portion.")
         grams = scaled_amount(data.portion.amount, factor)
         if not 0.1 <= grams <= 5000:
             raise HTTPException(422, "Choose a portion between 0.1 and 5000 g.")
         entry.update(grams=grams, entered_amount=data.portion.amount, entered_unit=data.portion.unit)
-    return {**entry, "nutrients": {key: round(food[key] * grams / 100, 2) for key in MACROS}}
+    provenance = {key: food[key] for key in ("source_kind", "source_label", "source_url") if key in food}
+    nutrients = {key: round(food[key] * grams / 100, 2) for key in MACROS}
+    if food.get("source_kind") == "survey_recipe":
+        nutrients.update(food_barcode.portion_nutrients({key: food[key] for key in ("fiber", "sodium")}, grams))
+    return {**entry, **provenance, "nutrients": nutrients}
 
 
 @router.post("/health/foods", status_code=201)
@@ -638,7 +664,8 @@ def plan(db=Depends(transaction, scope="function"), user=Depends(patient)):
         raise HTTPException(409, "Set a calorie target or complete your adult profile first.")
     diet = profile.get("diet", "omnivore")
     allergens = {a.lower().strip().rstrip("s") for a in profile.get("allergies", [])}
-    eligible = [f for f in FOODS.values() if (diet == "omnivore" or f["diet"] == "vegan" or diet == f["diet"])
+    eligible = [f for f in FOODS.values() if f.get("source_kind") != "survey_recipe"
+                and (diet == "omnivore" or f["diet"] == "vegan" or diet == f["diet"])
                 and not allergens.intersection(a.rstrip("s") for a in f["allergens"].split("|"))
                 and not any(a in f["name"].lower() for a in allergens if len(a) > 2)]
     if len(eligible) < 4:

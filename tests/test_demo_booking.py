@@ -1,12 +1,13 @@
 """Verify local-only fixture admission and booking through reminder delivery."""
 
+from datetime import datetime
 from queue import Queue
 import socketserver
 import threading
 
 from fastapi.testclient import TestClient
 
-from backend import demo_booking, health, main, reminders, store
+from backend import care, demo_booking, health, main, reminders, store
 from test_reminder_delivery import MailpitCapture, at
 
 HEADERS = {"X-WellNexa-Request": "1"}
@@ -80,7 +81,10 @@ def test_demo_booking_updates_priority_and_delivers_one_private_email(monkeypatc
                     db.execute("DELETE FROM entries WHERE owner=? AND kind IN ('medicine','dose')", (account["id"],))
                 assert patient.post("/api/grants", json={"doctor": auto[0]["id"], "categories": ["labs"],
                                                         "days": 3}).status_code == 422
-                due = (store.now() // 1800 + 52) * 1800
+                clock = store.now()
+                slots = patient.get(f"/api/doctors/{auto[0]['id']}/slots").json()["slots"]
+                due = next(slot for slot in slots if slot >= clock + 26 * 3600
+                           and datetime.fromtimestamp(slot, care.DEMO_CLINIC_ZONE).hour <= 14)
                 new = patient.post("/api/appointments", json={"doctor": auto[0]["id"], "when": at(due),
                                                                "reason": "Synthetic private booking reason"})
                 assert new.status_code == 201, new.text
@@ -113,7 +117,7 @@ def test_demo_booking_updates_priority_and_delivers_one_private_email(monkeypatc
                 assert not reminders.dispatch_one(account["id"], "mailpit", due - 3600)
                 assert server.messages.empty()
 
-                moved = due + 86400
+                moved = next(slot for slot in slots if slot >= due + 86400)
                 response = patient.patch(f"/api/appointments/{ident}/time", json={"when": at(moved)})
                 assert response.json()["status"] == "approved"
                 assert current_reminder(moved - 86401)["occurrence_at"] == moved

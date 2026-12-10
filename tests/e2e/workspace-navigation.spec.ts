@@ -3,8 +3,9 @@ import { expect, test } from '@playwright/test';
 const workspacePath = '/api/health/workspace';
 const workspace = (url: string) => new URL(url).pathname === workspacePath;
 
-test('patient navigation skips redundant workspace reads but mutations and visits refresh', async ({ page }) => {
+test('patient navigation coalesces recent reads but mutations and time-sensitive pages refresh', async ({ page }) => {
   await page.emulateMedia({reducedMotion:'reduce'});
+  await page.clock.install();
   let initial = true;
   let release!: () => void;
   const firstRead = new Promise<void>(done => {release = done;});
@@ -45,11 +46,22 @@ test('patient navigation skips redundant workspace reads but mutations and visit
   expect(data.rows).toEqual(expect.arrayContaining([expect.objectContaining({kind:'food',food:'Banana',grams:71})]));
   await expect(page.getByRole('status').filter({hasText:/Logged Banana/})).toBeVisible();
 
-  for (const link of ['Doctors & visits', 'Medicines', 'Health records']) {
-    const freshRead = page.waitForResponse(response => workspace(response.url()) && response.ok());
+  const beforeRecent = reads;
+  for (const link of ['Medicines', 'Health records']) {
     await nav.getByRole('button',{name:link,exact:true}).click();
+    await expect(page.getByRole('heading',{name:link,exact:true})).toBeVisible();
+  }
+  expect(reads).toBe(beforeRecent);
+
+  for (const link of ['Doctors & visits', 'Reminders']) {
+    const freshRead = page.waitForResponse(response => workspace(response.url()) && response.ok());
+    await nav.getByRole('button',{name:link,exact:link !== 'Reminders'}).click();
     await freshRead;
   }
+  await page.clock.runFor(5_100);
+  const afterWindow = page.waitForResponse(response => workspace(response.url()) && response.ok());
+  await nav.getByRole('button',{name:'Health records',exact:true}).click();
+  await afterWindow;
 });
 
 test('role switches and same-account re-login wait for their own fresh workspace', async ({ page }) => {

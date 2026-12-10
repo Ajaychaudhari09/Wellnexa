@@ -722,3 +722,38 @@
   .public-auth.auth-page { display: block; }
   .public-auth .auth-mobile-brand { display: flex; }
 }
+
+
+/* Keep small panels compact; don't stretch them alongside much longer lists.
+   A single panel or the last Overview card uses the full row, not half of it. */
+.layout[data-workspace-role] :is(.grid.columns:not(.doctor-records), .dashboard-grid) { align-items: start; }
+.layout[data-workspace-role] :is(.grid.columns, .dashboard-grid) > .card:only-child,
+.layout[data-workspace-role] .dashboard-grid > .card:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.layout[data-workspace-role] .dashboard .stats {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+}
+@media (min-width: 841px) {
+  .layout[data-workspace-role] .dashboard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.layout[data-workspace-role] .account-name { max-inline-size: min(15vw, 12rem); }
+.layout[data-workspace-role] .account-name :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (min-width: 681px) and (max-width: 899px) {
+  .layout[data-workspace-role] .topbar-left :is(.crumb-divider, strong),
+  .layout[data-workspace-role] .topbar :is(.demo-tag-detail, .feedback-trigger span) { display: none; }
+  .layout[data-workspace-role] .topbar .feedback-trigger { min-width: 44px; justify-content: center; }
+}
+@media (min-width: 841px) and (max-width: 1080px) {
+  .layout[data-workspace-role] .grid.columns .data-row:has(.row-end button) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .layout[data-workspace-role] .grid.columns .data-row .row-end:has(button) {
+    grid-column: 2;
+    max-width: 100%;
+    justify-content: flex-start;
+  }
+}

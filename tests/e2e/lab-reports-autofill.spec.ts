@@ -122,6 +122,7 @@ test('uploading kidney, bone, blood PDFs and scanned thyroid PNG autofills Lab f
       // Confirm and save extracted rows into Lab results
       await reviewDialog.getByRole('button', { name: 'Confirm and save selected results', exact: true }).click();
       await expect(reviewDialog.getByText(/results? linked to your lab records/i)).toBeVisible({ timeout: 15_000 });
+      await expect(reviewDialog.getByRole('region', { name: 'Confirmed report summary' })).toBeVisible();
       await reviewDialog.getByRole('button', { name: 'Close' }).first().click();
 
       // Verify updated Lab results card displays the saved test immediately

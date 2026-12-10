@@ -1,0 +1,7 @@
+.catalog-name { min-width: 0; }
+.catalog-name-options { display: flex; flex-wrap: wrap; gap: .375rem; margin-top: .375rem; }
+.catalog-name-options .button { min-height: 36px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.catalog-name-options small { flex-basis: 100%; }
+@media (pointer: coarse) { .catalog-name-options .button { min-height: 44px; } }
+
+.records-stack { display: grid; gap: 1rem; }

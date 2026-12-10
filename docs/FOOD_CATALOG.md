@@ -8,6 +8,8 @@ record IDs: orange 169097, broccoli 170379, strawberries 167762, cucumber
 169986, tomato 170457 and baked russet potato 170030. Recognize preparation
 (plain, raw or baked) and do not apply a generic row to another recipe.
 
+For the separate survey-based recipe rows, see [Indian dishes in Food Log](INDIAN_FOOD_CATALOG.md).
+
 A browser-side [TensorFlow.js MobileNet model](https://github.com/tensorflow/tfjs-models/tree/master/mobilenet)
 suggests a small set of supported foods from a single-item image. The first
 scan fetches published model weights from Google's static TensorFlow storage;

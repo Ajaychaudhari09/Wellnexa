@@ -1,0 +1,59 @@
+'use client';
+
+import { useEffect, useId, useState } from 'react';
+import { Field } from './ui';
+import { catalogMatches, medicineBuckets } from './catalog-names.mjs';
+import './catalog-name-field.css';
+
+const medicineLists = new Map<string, Promise<string[]>>();
+
+function loadList(bucket: string) {
+  const existing = medicineLists.get(bucket);
+  if (existing) return existing;
+  const request = fetch('/catalog/rx-' + bucket + '.txt', { credentials:'omit' }).then(response => {
+    if (!response.ok) throw new Error('Catalog unavailable');
+    return response.text();
+  }).then(text => text.split('\n').filter(Boolean)).catch(error => {
+    medicineLists.delete(bucket);
+    throw error;
+  });
+  medicineLists.set(bucket, request);
+  return request;
+}
+
+export function CatalogNameField({ kind, defaultValue = '', ...props }: {kind: 'medicine' | 'lab'; defaultValue?: string; [key: string]: any}) {
+  const id = useId();
+  const [value, setValue] = useState(defaultValue);
+  const [searching, setSearching] = useState(false);
+  const [medicines, setMedicines] = useState<string[]>([]);
+  const [loading, setLoading] = useState(false);
+  const bucketKey = kind === 'medicine' && searching && value.trim().length >= 2 ? medicineBuckets(value).join(',') : '';
+  useEffect(() => {
+    if (!bucketKey) return;
+    let active = true;
+    setLoading(true);
+    Promise.all(bucketKey.split(',').map(loadList)).then(lists => {
+      if (active) setMedicines(lists.flat());
+    }).catch(() => {
+      if (active) setMedicines([]);
+    }).finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => { active = false; };
+  }, [bucketKey]);
+  const matches = searching && !loading ? catalogMatches(kind, value, medicines) : [];
+  return <div className="catalog-name"
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearching(false); }}
+    onKeyDown={event => { if (event.key === 'Escape' && searching) { event.stopPropagation(); setSearching(false); } }}>
+    <Field {...props} id={id} value={value} autoComplete="off" onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
+      setValue(event.target.value); setSearching(true);
+    }}/>
+    {matches.length > 0 && <div className="catalog-name-options" role="group" aria-label={kind === 'lab' ? 'Lab test suggestions' : 'Medicine name suggestions'}>
+      {matches.map((match: {value: string; label: string}) => <button key={match.value} type="button"
+        className="button small secondary" onClick={() => { setValue(match.value); setSearching(false); document.getElementById(id)?.focus(); }}>
+        {match.label}
+      </button>)}
+      {kind === 'medicine' && <small>Generic names from <a href="https://www.nlm.nih.gov/research/umls/rxnorm/overview.html" target="_blank" rel="noreferrer">NLM RxNorm</a>. Verify the exact medicine and enter the dose as prescribed.</small>}
+    </div>}
+  </div>;
+}

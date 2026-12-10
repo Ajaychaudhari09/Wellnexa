@@ -62,3 +62,16 @@ test('photo suggestions use only a supported top label with clear confidence', a
   assert.equal(photoFoodSuggestion({className:'plate', probability:0.95}), '');
   assert.equal(photoFoodSuggestion({className:'banana', probability:NaN}), '');
 });
+
+test('search finds prepared Indian recipe variants without conflating plain ingredients', async () => {
+  const {foodCatalogMatches} = await import('../frontend/src/nutrition.mjs');
+  const foods = ['Idli (plain)', 'Cooked dal (lentils)', 'Dal (with ghee)', 'Paneer', 'Palak paneer',
+    'Puri', 'Pakora (vegetable)', 'Vegetable biryani (with butter)'].map(name => ({name}));
+  assert.equal(foodCatalogMatches(foods, 'idly')[0].name, 'Idli (plain)');
+  assert.equal(foodCatalogMatches(foods, 'dal with ghee')[0].name, 'Dal (with ghee)');
+  assert.equal(foodCatalogMatches(foods, 'palak paneer')[0].name, 'Palak paneer');
+  assert.equal(foodCatalogMatches(foods, 'paneer')[0].name, 'Paneer');
+  assert.equal(foodCatalogMatches(foods, 'veg biriyani')[0].name, 'Vegetable biryani (with butter)');
+  assert.equal(foodCatalogMatches(foods, 'pakoda')[0].name, 'Pakora (vegetable)');
+  assert.deepEqual(foodCatalogMatches(foods, 'chicken biryani'), []);
+});

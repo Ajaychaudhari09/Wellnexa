@@ -3,6 +3,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Bell, CalendarDays, Check, ChevronRight, ClipboardList, Clock3, Droplets, FileText, Footprints, Heart, Moon, Pill as PillIcon, ScanLine, Sparkles, Stethoscope, UploadCloud, Utensils, X } from 'lucide-react';
 import { Add, after, Alert, api, AppointmentRow, Card, Chart, Confirm, count, day, DialogForm, downloadBlob, Empty, Field, Form, LinkButton, Modal, number, PageHead, Pill, Progress, readOriginalDocument, Row, State, title, units, useLoad, when } from './ui';
 import { prescriptionInput, PrescriptionFields } from './care';
+import { CatalogNameField } from './catalog-name-field';
 import { writtenDurationEnd, writtenReminderDraft, writtenStockUnits } from './prescription-draft.mjs';
 
 export function metricValue(items: any[], metric: string, d: string) {
@@ -164,7 +165,7 @@ function MedicineFields({ initial = {}, today }: any) {
     {linked && <Alert>Draft from a saved prescription. Confirm the start date and check every reminder time before saving.
       {initial.duration && <> Written duration: {initial.duration}.</>}</Alert>}
     <div className="form-grid">
-      <Field label="Medicine name" name="name" defaultValue={initial.name || ''} required maxLength={200}/>
+      <CatalogNameField kind="medicine" label="Medicine name" name="name" defaultValue={initial.name || ''} required maxLength={200}/>
       <Field label="Dose as prescribed" name="dose" defaultValue={initial.dose || ''} required maxLength={200}/>
       <Field label="Frequency from prescription" name="frequency" defaultValue={initial.frequency || ''} required maxLength={200}/>
       <Field label="First reminder time" name="first" type="time" step={60} defaultValue={draftTimes[0]} required/>
@@ -348,7 +349,7 @@ function MedicineRow({ item, setTarget, setModal, change }: any) {
 
 export function LabFields({ candidate = {}, today, requireDate = false, prefix = '', sharedDate = false }: any) {
   return <div className="form-grid">
-    <Field label="Test name" name={prefix + 'name'} defaultValue={candidate.name || ''} required maxLength={200}/>
+    <CatalogNameField kind="lab" label="Test name" name={prefix + 'name'} defaultValue={candidate.name || ''} required maxLength={200}/>
     <Field label="Result value" name={prefix + 'value'} type="number" step="any" defaultValue={candidate.value ?? ''} required/>
     <Field label="Unit" name={prefix + 'unit'} defaultValue={candidate.unit || ''} placeholder="g/dL" required maxLength={200}/>
     <Field label="Result date" name={prefix + 'day'} type="date" defaultValue={candidate.day || (requireDate ? undefined : today)} max={today} required={!sharedDate} hint={sharedDate ? 'Leave blank to use the shared date.' : undefined}/>
@@ -362,6 +363,29 @@ function labInput(v: any, document?: string) {
 }
 
 // Keep scanned values editable. Saving links the selected rows to this source document in one request.
+function SavedLabReportSummary({ candidates }: {candidates: any[]}) {
+  const results = candidates.filter(row => row.status === 'confirmed' && row.confirmed)
+    .map(row => ({ id: row.candidate_id, ...row.confirmed }));
+  if (!results.length) return null;
+  const status = (row: any) => !Number.isFinite(row.low) || !Number.isFinite(row.high) || row.low >= row.high
+    ? 'Range not recorded' : row.value < row.low ? 'Below printed range' : row.value > row.high ? 'Above printed range' : 'Within printed range';
+  const rank = (row: any) => ['Above printed range', 'Below printed range', 'Within printed range', 'Range not recorded'].indexOf(status(row));
+  return <section className="document-candidates" aria-label="Confirmed report summary">
+    <h3>Report summary</h3>
+    <p className="muted">This compares the values you confirmed with ranges printed on this report. It isn’t a diagnosis.</p>
+    <div className="action-row">
+      {['Within printed range','Above printed range','Below printed range','Range not recorded'].map(label =>
+        <Pill key={label} value={results.filter(row => status(row) === label).length + ' ' + label.toLowerCase()}/>)}
+    </div>
+    <details className="extracted"><summary>See confirmed values and units</summary>
+      {[...results].sort((a,b) => rank(a) - rank(b)).map(row =>
+        <Row key={row.id} title={row.name} note={row.value + ' ' + row.unit + ' · ' + day(row.day)}>
+          <span>{status(row)}{Number.isFinite(row.low) && Number.isFinite(row.high) ? ' (' + row.low + '–' + row.high + ')' : ''}</span>
+        </Row>)}
+    </details>
+  </section>;
+}
+
 function LabBatchReview({ item, today, onSaved }: any) {
   const [excluded, setExcluded] = useState<Set<string>>(() => new Set());
   const [savedIds, setSavedIds] = useState<Set<string>>(() => new Set());
@@ -575,6 +599,7 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
       {item.status === 'failed' && <p className="muted">Retry extraction, or close this dialog and use {isLab ? 'Add lab result' : 'Add prescription'} to record the details yourself.</p>}
       {item.error && <Alert danger>{item.error}</Alert>}
       {item.warnings?.map((warning: string) => <Alert key={warning}>{warning}</Alert>)}
+      {isLab && !narrative && <SavedLabReportSummary candidates={item.candidates || []}/>}
       {isLab && !narrative && !['queued','running','failed'].includes(item.status) && <LabBatchReview key={item.id} item={item} today={today}
         onSaved={() => { setRevision(n => n + 1); change(); }}/>}
       {!!item.eye_findings?.length && <div className="document-candidates">
@@ -650,7 +675,9 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
             {isLab ? <LabFields candidate={candidate} today={today} requireDate/> :
               <>
                 <p className="muted">The product strength and the dose taken are separate. Leave the medicine unconfirmed if the original doesn’t clearly specify the schedule; you can save a private note instead.</p>
-                <div className="form-grid">{[['name','Medicine name'],['dose','Dose to take'],['frequency','Frequency'],['duration','Duration']].map(([key,label]) => <Field key={key} label={label} name={key + '0'} defaultValue={key === 'dose' && !candidate.source_text ? '' : candidate[key] || ''} required maxLength={200}/>)}</div>
+                <div className="form-grid"><CatalogNameField kind="medicine" label="Medicine name" name="name0"
+                  defaultValue={candidate.name || ''} required maxLength={200}/>
+                  {[['dose','Dose to take'],['frequency','Frequency'],['duration','Duration']].map(([key,label]) => <Field key={key} label={label} name={key + '0'} defaultValue={key === 'dose' && !candidate.source_text ? '' : candidate[key] || ''} required maxLength={200}/>)}</div>
                 <Field label="Prescription instructions (including strength and form)" name="instructions" area defaultValue={[
                   candidate.strength && 'Printed strength or pack size: ' + candidate.strength,
                   candidate.form && 'Printed dosage form: ' + candidate.form,
@@ -699,7 +726,7 @@ export function Records({ info, change, version, withDocumentAccess, go }: any) 
         <button type="button" className="button secondary small" onClick={() => go('nutrition','food-label')}>Scan a food label</button>
       </div>
     </Card>}
-    {tab === 'labs' && <div className="grid columns">
+    {tab === 'labs' && <div className="records-stack">
       <Card title="Confirmed lab results">{labs.length ? labs.map((item: any) => <Row Icon={Activity} key={item.id} title={item.name} note={item.value + ' ' + item.unit + ' · ' + day(item.day)}>
         <Pill value={item.range_status}/><button className="button secondary small" onClick={() => {setTarget(item);setModal('explain');}}>Details</button>
         <button className="button secondary small" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button>

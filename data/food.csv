@@ -1,28 +1,40 @@
-name,diet,allergens,kcal,protein,carbs,fat
-Oats (dry),vegan,oats,379,13.2,67.7,6.5
-Banana,vegan,banana,89,1.1,22.8,0.3
-Cooked brown rice,vegan,rice,123,2.7,25.6,1.0
-Cooked lentils,vegan,lentils|legumes,116,9.0,20.1,0.4
-Firm tofu,vegan,soy|soya|tofu,144,17.3,2.8,8.7
-Cooked chickpeas,vegan,chickpea|legumes,164,8.9,27.4,2.6
-Cooked quinoa,vegan,quinoa,120,4.4,21.3,1.9
-Carrots,vegan,carrot,41,0.9,9.6,0.2
-Apple,vegan,apple,52,0.3,13.8,0.2
-Almonds,vegan,almond|tree nut|nuts,579,21.2,21.6,49.9
-Plain yogurt,vegetarian,milk|dairy|yogurt,61,3.5,4.7,3.3
-Whole egg,omnivore,egg,155,12.6,1.1,10.6
-Roasted chicken breast,omnivore,chicken,165,31.0,0,3.6
-Cooked salmon,omnivore,fish|salmon|seafood,208,20.4,0,13.4
-Roti (whole wheat),vegan,wheat|gluten,297,9.8,59.0,1.7
-Cooked dal (lentils),vegan,lentils|legumes,116,9.0,20.1,0.4
-Paneer,vegetarian,milk|dairy|paneer,265,18.3,1.2,20.8
-Orange (raw),vegan,orange,47,0.94,11.75,0.12
-Broccoli (raw),vegan,broccoli,34,2.82,6.64,0.37
-Strawberries (raw),vegan,strawberry,32,0.67,7.68,0.30
-Cucumber with peel (raw),vegan,cucumber,15,0.65,3.63,0.11
-Pineapple (raw),vegan,pineapple,50,0.54,13.12,0.12
-Lemon without peel (raw),vegan,lemon,29,1.10,9.32,0.30
-Red bell pepper (raw),vegan,bell pepper,26,0.99,6.03,0.30
-Cauliflower (raw),vegan,cauliflower,25,1.92,4.97,0.28
-Tomato (raw),vegan,tomato,18,0.88,3.89,0.20
-Baked russet potato with skin,vegan,potato,95,2.63,21.44,0.13
+name,diet,allergens,kcal,protein,carbs,fat,fdc_id,portion_unit,portion_g,fiber_g,sodium_mg
+Oats (dry),vegan,oats,379,13.2,67.7,6.5,,,,,
+Banana,vegan,banana,89,1.1,22.8,0.3,,,,,
+Cooked brown rice,vegan,rice,123,2.7,25.6,1.0,,,,,
+Cooked lentils,vegan,lentils|legumes,116,9.0,20.1,0.4,,,,,
+Firm tofu,vegan,soy|soya|tofu,144,17.3,2.8,8.7,,,,,
+Cooked chickpeas,vegan,chickpea|legumes,164,8.9,27.4,2.6,,,,,
+Cooked quinoa,vegan,quinoa,120,4.4,21.3,1.9,,,,,
+Carrots,vegan,carrot,41,0.9,9.6,0.2,,,,,
+Apple,vegan,apple,52,0.3,13.8,0.2,,,,,
+Almonds,vegan,almond|tree nut|nuts,579,21.2,21.6,49.9,,,,,
+Plain yogurt,vegetarian,milk|dairy|yogurt,61,3.5,4.7,3.3,,,,,
+Whole egg,omnivore,egg,155,12.6,1.1,10.6,,,,,
+Roasted chicken breast,omnivore,chicken,165,31.0,0,3.6,,,,,
+Cooked salmon,omnivore,fish|salmon|seafood,208,20.4,0,13.4,,,,,
+Roti (whole wheat),vegan,wheat|gluten,297,9.8,59.0,1.7,,,,,
+Cooked dal (lentils),vegan,lentils|legumes,116,9.0,20.1,0.4,,,,,
+Paneer,vegetarian,milk|dairy|paneer,265,18.3,1.2,20.8,,,,,
+Orange (raw),vegan,orange,47,0.94,11.75,0.12,,,,,
+Broccoli (raw),vegan,broccoli,34,2.82,6.64,0.37,,,,,
+Strawberries (raw),vegan,strawberry,32,0.67,7.68,0.30,,,,,
+Cucumber with peel (raw),vegan,cucumber,15,0.65,3.63,0.11,,,,,
+Pineapple (raw),vegan,pineapple,50,0.54,13.12,0.12,,,,,
+Lemon without peel (raw),vegan,lemon,29,1.10,9.32,0.30,,,,,
+Red bell pepper (raw),vegan,bell pepper,26,0.99,6.03,0.30,,,,,
+Cauliflower (raw),vegan,cauliflower,25,1.92,4.97,0.28,,,,,
+Tomato (raw),vegan,tomato,18,0.88,3.89,0.20,,,,,
+Baked russet potato with skin,vegan,potato,95,2.63,21.44,0.13,,,,,
+Dal (with ghee),vegetarian,milk|dairy|lentils|legumes,145,8.60,19.17,4.31,2707427,cup,240,7.5,309
+Idli (plain),vegan,peas|legumes,128,6.36,24.98,0.35,2708346,piece,38,5.8,252
+Dosa (plain),vegan,mustard|lentils|legumes,210,5.70,37.04,4.05,2708347,,,1.8,309
+Upma (semolina),vegan,wheat|gluten|mustard,87,1.98,13.81,2.64,2709128,cup,170,1.3,98
+Palak paneer,vegetarian,milk|dairy,101,5.42,4.28,7.02,2709631,cup,200,0.9,242
+Vegetable biryani (with butter),vegetarian,milk|dairy|peas|legumes,109,1.93,17.91,3.20,2708985,cup,172,1.2,177
+Naan (whole wheat),vegetarian,wheat|gluten,311,11.09,50.23,7.28,2707613,,,5.2,508
+Paratha (whole wheat),vegetarian,wheat|gluten,326,6.36,45.35,13.20,2707715,piece,70,9.6,452
+Puri,vegan,wheat|gluten,409,6.84,39.23,24.94,2707714,piece,36,3.5,170
+Samosa (potato and pea),vegetarian,wheat|gluten|milk|dairy|peas|legumes,310,5.14,33.16,17.47,2708730,,,1.8,388
+Pakora (vegetable),vegan,chickpeas|legumes,125,4.92,16.24,4.77,2710066,piece,12,3.2,380
+Vada (lentil),vegan,lentils|legumes,266,12.75,33.25,9.73,2709130,piece,30,5.8,315

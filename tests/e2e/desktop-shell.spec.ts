@@ -37,6 +37,11 @@ test('desktop patient overview keeps the sidebar and lays out real summaries wit
   await expect(page.locator('.sidebar')).toBeVisible();
   await expect(page.getByRole('navigation',{name:'Mobile navigation'})).toBeHidden();
   await expect(page.getByRole('heading',{name:'Nutrition today',exact:true})).toBeVisible();
+  const cardWidths = await page.locator('.dashboard-grid > .card').evaluateAll(cards =>
+    cards.map(card => card.getBoundingClientRect().width));
+  expect(cardWidths.length).toBeGreaterThanOrEqual(2);
+  expect(Math.abs(cardWidths[0] - cardWidths[1])).toBeLessThan(2);
+  if (cardWidths.length % 2 === 1) expect(cardWidths.at(-1)!).toBeGreaterThan(1.9 * cardWidths[0]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

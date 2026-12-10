@@ -6,6 +6,7 @@ import { labels, metricValue, series } from './patient';
 import { FoodBarcode, FoodLabel, LoggedFoodNutrients } from './food-barcode';
 import { FoodPhoto } from './food-photo';
 import './food-catalog.css';
+import './wellness-layout.css';
 import { weeklyCheckins, weeklyFitness } from './wellness-summary.mjs';
 import { foodCatalogMatches, foodTotals, measuredAmount, nutrientFields, portionText, servingEstimate } from './nutrition.mjs';
 
@@ -13,6 +14,69 @@ function nutrientSummary(nutrients: any) {
   return nutrientFields.map(([key, unit]) =>
     typeof nutrients?.[key] === 'number' && Number.isFinite(nutrients[key]) ? count(nutrients[key]) + ' ' + unit : unit + ' unknown',
   ).join(' · ');
+}
+
+function catalogPortionDetails(item: any, grams: number) {
+  return [
+    Number.isFinite(item?.fiber) ? count(item.fiber * grams / 100) + ' g fiber' : '',
+    Number.isFinite(item?.sodium) ? count(item.sodium * grams * 10) + ' mg sodium' : '',
+  ].filter(Boolean).map(value => ' · ' + value).join('');
+}
+
+function CatalogSource({ item }: { item: any }) {
+  if (!item) return null;
+  const source = item.source_label || 'WellNexa’s bundled food catalog';
+  const sourceUrl = typeof item.source_url === 'string' && item.source_url.startsWith('https://fdc.nal.usda.gov/') ? item.source_url : null;
+  return <small className="catalog-source">Source: {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noreferrer">{source}</a> : source}.
+    {item.source_kind === 'survey_recipe' && ' Reference recipe estimate; your ingredients, oil and serving size may differ.'}</small>;
+}
+
+function loggedOptionalNutrients(rows: any[]) {
+  return ([['fiber', 'Fiber', 'g', 1], ['sodium', 'Sodium', 'mg', 1000]] as const).flatMap(([key, label, unit, scale]) => {
+    const values = rows.map(row => row.nutrients?.[key]).filter(value => Number.isFinite(value));
+    if (!values.length) return [];
+    const amount = values.reduce((total, value) => total + value, 0);
+    return [label + ': ' + count(amount * scale) + ' ' + unit + (values.length < rows.length ? ' (' + values.length + ' of ' + rows.length + ' entries)' : '')];
+  });
+}
+
+function ExpandedFoodCatalog({ choose }: {choose: (food: any) => void}) {
+  const [query, setQuery] = useState('');
+  const [term, setTerm] = useState('');
+  const [category, setCategory] = useState('');
+  const [offset, setOffset] = useState(0);
+  const [retry, setRetry] = useState(0);
+  const [categories, setCategories] = useState<Array<{id: string; label: string}>>([]);
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setTerm(query.trim()); setOffset(0); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [query]);
+  const state = useLoad('/health/foods/search?' + new URLSearchParams({q:term, category, offset:String(offset), limit:'12'}), retry);
+  const found = state.data;
+  useEffect(() => {
+    if (found?.categories) setCategories(found.categories);
+  }, [found]);
+  return <section className="catalog-expanded" aria-label="Browse foods by category">
+    <div className="form-grid">
+      <Field label="Search the full catalog" type="search" value={query} placeholder="Try lentils, apple or noodles"
+        maxLength={80} onChange={(event: React.ChangeEvent<HTMLInputElement>) => setQuery(event.target.value)}/>
+      <Field label="Food category" value={category}
+        options={ [['', 'All categories'], ...categories.map(item => [item.id, item.label])]}
+        onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {setCategory(event.target.value);setOffset(0);}}/>
+    </div>
+    {state.error ? <Alert danger>Couldn’t load this catalog page. <button type="button" className="text-button" onClick={() => setRetry(n => n + 1)}>Try again</button></Alert> :
+      state.pending ? <p role="status">Loading foods…</p> : found?.items?.length ? <>
+        <div className="food-catalog" role="group" aria-label="Full catalog results">
+          {found.items.map((item: any) => <button className="button secondary" type="button" key={item.catalog_key} onClick={() => choose(item)}>
+            {item.name}
+          </button>)}
+        </div>
+        {(offset > 0 || found.next_offset != null) && <div className="action-row">
+          <button className="button secondary small" type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 12))}>Previous foods</button>
+          <button className="button secondary small" type="button" disabled={found.next_offset == null} onClick={() => setOffset(found.next_offset)}>More foods</button>
+        </div>}
+      </> : <p className="muted">No matching foods. Try another category, use a shorter name or scan the package label.</p>}
+  </section>;
 }
 
 const foodMeals = ['Breakfast', 'Lunch', 'Dinner', 'Snack'];
@@ -45,9 +109,15 @@ export function Nutrition({ info, change, version, go, initial }: any) {
   const [foodName, setFoodName] = useState('');
   const [foodAmount, setFoodAmount] = useState('');
   const [foodUnit, setFoodUnit] = useState('g');
+  const [browseFood, setBrowseFood] = useState(false);
+  const [expandedChoice, setExpandedChoice] = useState<any>(null);
+  const [repeatKey, setRepeatKey] = useState('');
+  const repeatState = useLoad(modal === 'food' && repeatKey ? '/health/foods/search?' + new URLSearchParams({q:repeatKey, limit:'1'}) : null);
+  const repeatFood = repeatState.data?.items?.find((item: any) => item.catalog_key === repeatKey);
   const catalog = new Map<string, any>((foods.data ?? []).map((item: any) => [item.name, item]));
   const estimates = (nlResult?.items ?? []).map((item: any, i: number) => servingEstimate(catalog.get(item.food), Number(portions[i])));
-  const match = (foods.data ?? []).find((item: any) => item.name.toLowerCase() === foodName.trim().toLowerCase());
+  const match = expandedChoice || repeatFood ||
+    (foods.data ?? []).find((item: any) => item.name.toLowerCase() === foodName.trim().toLowerCase());
   const suggestions = foodCatalogMatches(foods.data ?? [], foodName);
   const unitOptions = match?.portions ?? {};
   const gramFactor = foodUnit === 'g' ? 1 : unitOptions[foodUnit];
@@ -58,10 +128,16 @@ export function Nutrition({ info, change, version, go, initial }: any) {
     return item.entered_unit ? portionText(item.entered_amount, item.entered_unit) + ' (' + amount + ')' : amount;
   }
   function pickFood(name: string) {
+    setExpandedChoice(null);setRepeatKey('');
     setFoodName(name);setFoodUnit('g');setFoodAmount('');
   }
+  function chooseExpanded(item: any) {
+    setExpandedChoice(item);setRepeatKey('');setBrowseFood(false);
+    setFoodName(item.name);setFoodUnit('g');setFoodAmount('');
+  }
   function openFood(item?: any, photoFood?: string) {
-    setScanNotice(null);
+    setScanNotice(null);setBrowseFood(false);setExpandedChoice(null);
+    setRepeatKey(typeof item?.catalog_key === 'string' ? item.catalog_key : '');
     setFoodName(photoFood ?? item?.food ?? '');
     const available = catalog.get(item?.food)?.portions ?? {};
     const unit = item?.entered_unit && available[item.entered_unit] ? item.entered_unit : 'g';
@@ -122,6 +198,7 @@ export function Nutrition({ info, change, version, go, initial }: any) {
   const target = info.indicators.calorie_target;
   const logged = info.rows.filter((r: any) => r.kind === 'food');
   const all = logged.filter((r: any) => r.day === dayFilter);
+  const optionalTotals = loggedOptionalNutrients(all);
   const recent = Array.from(new Map<string, any>(
     logged.filter((item: any) => typeof item.grams === 'number').sort((a: any, b: any) => a.day.localeCompare(b.day) || (a.created || 0) - (b.created || 0))
       .map((item: any) => [JSON.stringify([item.food, item.meal]), item]),
@@ -188,18 +265,21 @@ export function Nutrition({ info, change, version, go, initial }: any) {
       {parseError && <Alert danger>{parseError}</Alert>}
       {nlResult && <div className="subsection" style={{marginTop: '12px'}}>
         {nlResult.items?.length ? <>
-          <p className="muted">Check each portion and meal type. Source: WellNexa’s bundled food catalog (per 100 g). Estimates vary with recipes and brands. Unlisted nutrients are unknown.</p>
+          <p className="muted">Check each portion and meal type. Estimates vary with recipes and brands. Unlisted nutrients are unknown.</p>
           {foods.error && <Alert danger>The food catalog couldn’t load. <button type="button" className="text-button" onClick={() => retryCatalog(n => n + 1)}>Try again</button></Alert>}
           <div className="form-grid">
             <Field label="Meal type" options={foodMeals} value={mealType} disabled={busy} onChange={(e: any) => setMealType(e.target.value)}/>
             <Field label="Meal date" type="date" value={draftDay} max={info.today} disabled={busy} onChange={(e: any) => setDraftDay(e.target.value)}/>
           </div>
           {nlResult.items.map((it: any, i: number) => (
-            <Row key={i} Icon={Apple} title={it.food} note={estimates[i]
-              ? nutrientSummary(estimates[i]) : 'An estimate needs a catalog match and a portion of 0.1–5000 g.'}>
-              <Field label={it.food + ' portion (g)'} type="number" min="0.1" max="5000" step="0.1" value={portions[i]} disabled={busy}
-                onChange={(e: any) => setPortions(portions.map((value, index) => index === i ? e.target.value : value))}/>
-            </Row>
+            <div key={i}>
+              <Row Icon={Apple} title={it.food} note={estimates[i]
+                ? nutrientSummary(estimates[i]) + catalogPortionDetails(catalog.get(it.food), Number(portions[i])) : 'An estimate needs a catalog match and a portion of 0.1–5000 g.'}>
+                <Field label={it.food + ' portion (g)'} type="number" min="0.1" max="5000" step="0.1" value={portions[i]} disabled={busy}
+                  onChange={(e: any) => setPortions(portions.map((value, index) => index === i ? e.target.value : value))}/>
+              </Row>
+              <CatalogSource item={catalog.get(it.food)}/>
+            </div>
           ))}
           {nlResult.assumptions?.map((a: string, i: number) => <p className="muted" key={i}>{a}</p>)}
           {nlResult.unresolved?.length > 0 && <p className="muted">Not matched: {nlResult.unresolved.join(', ')}. Those items won’t be logged.</p>}
@@ -212,9 +292,12 @@ export function Nutrition({ info, change, version, go, initial }: any) {
       <div className="chart-value top-gap"><strong>{totals.kcal === null ? 'Unknown' : count(totals.kcal)}</strong><span>kcal {target ? 'of ' + count(target) : 'logged'}</span></div>
       {target && totals.kcal !== null && <Progress max={target} value={totals.kcal} label="Energy toward calorie target"/>}
       <div className="macros">{[['protein','Protein'],['carbs','Carbohydrates'],['fat','Fat']].map(([key,label]) => <div key={key}><strong>{totals[key] === null ? 'Unknown' : count(totals[key]) + ' g'}</strong><small>{label}</small></div>)}</div>
+      {optionalTotals.length > 0 && <p className="muted">{optionalTotals.join(' · ')}</p>}
       <p className="muted">Totals cover foods logged on this date. Values come from the bundled catalog, a confirmed barcode lookup, or a reviewed package label.</p>
       <p className="muted">{info.indicators.estimated_calories ? 'Estimated adult needs: ' + count(info.indicators.estimated_calories) + ' kcal/day (Mifflin–St Jeor and activity level).' : 'Complete your adult profile to see an estimated target.'}</p>
     </Card>
+  </div>}
+  {tab === 'log' && <div className="wellness-grid">
     {recent.length > 0 && <Card title="Repeat a recent food" note="Start with an editable copy for today. Nothing is logged until you confirm.">
       {recent.map(item => <Row key={item.id} Icon={Apple} title={item.food} note={displayAmount(item) + ' · ' + item.meal + ' · ' + day(item.day)}>
         <button type="button" className="button secondary small" disabled={busy} aria-label={'Repeat ' + item.food + ' (' + item.meal + ')'} onClick={() => openFood(item)}>Repeat</button>
@@ -225,7 +308,9 @@ export function Nutrition({ info, change, version, go, initial }: any) {
         const rows = all.filter((item: any) => item.meal === meal);
         return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <div key={item.id}><Row Icon={Apple} title={item.food} note={displayAmount(item) + (item.barcode ? ' · Packaged food' : item.source === 'Reviewed package label' ? ' · Reviewed package label' : '') + ' · ' + nutrientSummary(item.nutrients)}>
           <button className="button secondary small" onClick={() => {setSelected(item);setModal('delete');}}>Delete</button>
-        </Row>{(item.barcode || item.source === 'Reviewed package label') && <LoggedFoodNutrients barcode={item.barcode} nutrients={item.nutrients}/>}</div>)}</div> : null;
+        </Row>{(item.barcode || item.source === 'Reviewed package label' || item.source_kind === 'survey_recipe') &&
+          <LoggedFoodNutrients barcode={item.barcode} nutrients={item.nutrients}/>}
+        {item.source_kind === 'survey_recipe' && <CatalogSource item={item}/>}</div>)}</div> : null;
       }) : <Empty Icon={Apple} action={<button className="button secondary" onClick={() => openFood()}>Log food</button>}>No foods were logged for this date.</Empty>}
     </Card>
   </div>}
@@ -261,7 +346,7 @@ export function Nutrition({ info, change, version, go, initial }: any) {
       savingFood.current = true;
       try {
         const measure = foodUnit === 'g' ? { grams: converted } : { portion: { amount: Number(foodAmount), unit: foodUnit } };
-        await api('/health/foods','POST',{ food, ...measure, meal: v.meal, day: v.day });
+        await api('/health/foods','POST',{ food:match.catalog_key || food, ...measure, meal: v.meal, day: v.day });
         showSavedFood(v.day, food);
       } finally { savingFood.current = false; }
     }}>
@@ -274,6 +359,11 @@ export function Nutrition({ info, change, version, go, initial }: any) {
         {suggestions.map((item: any) => <button key={item.name} type="button" className="button secondary"
           aria-pressed={match?.name === item.name} onClick={() => pickFood(item.name)}>{item.name}</button>)}
       </div> : <p className="muted">No catalog matches. Try a shorter food name, or scan a packaged-food label.</p>}
+    {!expandedChoice && !repeatKey && <button className="button secondary small" type="button" aria-expanded={browseFood}
+      onClick={() => setBrowseFood(value => !value)}>{browseFood ? 'Hide full food catalog' : 'Browse full food catalog'}</button>}
+    {browseFood && <ExpandedFoodCatalog choose={chooseExpanded}/>}
+    {repeatKey && repeatState.pending && <p role="status">Loading the saved food’s catalog entry…</p>}
+    {repeatKey && !repeatState.pending && !repeatFood && <p className="muted">This catalog entry is unavailable. Search for the food again or scan its label.</p>}
     <div className="form-grid"><Field label="Portion unit" options={[[ 'g', 'Grams (g)'],
       ...Object.entries(unitOptions).map(([key, value]) => [key, key[0].toUpperCase() + key.slice(1) + ' (about ' + value + ' g)'])]}
       value={foodUnit} onChange={(e: any) => {setFoodUnit(e.target.value);setFoodAmount('');}}/>
@@ -281,8 +371,9 @@ export function Nutrition({ info, change, version, go, initial }: any) {
       value={foodAmount} onChange={(e: any) => setFoodAmount(e.target.value)}/>
     <Field label="Meal" name="meal" options={foodMeals} defaultValue={foodDraft.meal}/>
     <Field label="Date" name="day" type="date" defaultValue={foodDraft.day} max={info.today} required/></div>
-    <p className="muted">{manualEstimate ? (foodUnit === 'g' ? '' : 'Estimated weight: ' + converted + ' g · ') + nutrientSummary(manualEstimate) + ' · Source: WellNexa’s bundled food catalog.'
+    <p className="muted">{manualEstimate ? (foodUnit === 'g' ? '' : 'Estimated weight: ' + converted + ' g · ') + nutrientSummary(manualEstimate) + catalogPortionDetails(match, converted!)
       : 'Select a catalog food and enter a quantity to preview the estimate.'}</p>
+    <CatalogSource item={match}/>
   </DialogForm>}
   {modal === 'replace-groceries' && <Confirm title="Replace grocery list?" close={close} label="Use meal plan"
     onSave={replaceGroceries}>This will replace the existing list and clear its checkmarks.</Confirm>}
@@ -302,8 +393,11 @@ const metrics = [
 
 export function Fitness({ info, change, version, go }: any) {
   const [syncRetry, retrySync] = useState(0);
-  const syncInfo = useLoad('/health/sync/status', version + syncRetry, true);
-  const mlTrends = useLoad('/health/analytics/trends', version, true);
+  const [showSync, setShowSync] = useState(false);
+  const [showTrends, setShowTrends] = useState(false);
+  const syncInfo = useLoad(showSync ? '/health/sync/status' : null, version + syncRetry, true);
+  const mlTrends = useLoad(showTrends ? '/health/analytics/trends' : null, version, true);
+  const [chartMetric, setChartMetric] = useState('steps');
   const [modal, setModal] = useState('');
   const [metric, setMetric] = useState<string>('steps');
   const [target, setTarget] = useState<any>(null);
@@ -316,6 +410,10 @@ export function Fitness({ info, change, version, go }: any) {
     const target = profile.goals?.[key];
     return {key, label, Icon, values, target, ...weeklyFitness(values, target)};
   });
+  const active = weeklyMetrics.find(item => item.key === chartMetric) ?? weeklyMetrics[0];
+  const current = active.values.at(-1) ?? null;
+  const weekly = active.key === 'weight' ? active.values.filter(value => value !== null).at(-1) : active.total;
+  const syncedSteps = active.key === 'steps' && history.some(item => item.day === today && item.metric === 'steps' && item.source === 'health_connect');
   const syncedToday = ['distance', 'active_calories', 'active_minutes'].flatMap((key, index) => {
     const row = history.filter((item: any) => item.day === today && item.metric === key && item.source === 'health_connect')
       .sort((a: any,b: any) => (b.synced_at || b.created) - (a.synced_at || a.created))[0];
@@ -334,46 +432,58 @@ export function Fitness({ info, change, version, go }: any) {
   }
   return <><PageHead title="Fitness & lifestyle" description="Track movement, rest, hydration and weight at your own pace.">
     <button className="button secondary" onClick={() => setModal('goals')}>Edit goals</button><Add onClick={() => openLog('steps')}>Log activity</Add></PageHead>
-  <Card title="Your last 7 days" note="Each row counts days with a record. Days without a log aren’t treated as zero. Goal comparisons use your current targets.">
-    <div className="action-row" role="group" aria-label="Quick fitness actions">
-      <button type="button" className="button secondary small" onClick={() => openLog('exercise')}><Activity size={17}/>Log movement</button>
-      <button type="button" className="button secondary small" onClick={() => openLog('water')}><Droplets size={17}/>Log hydration</button>
-      <button type="button" className="button secondary small" onClick={() => openLog('sleep')}><Moon size={17}/>Log rest</button>
-      <button type="button" className="button secondary small" onClick={() => go('reminders','exercise')}><Bell size={16} aria-hidden="true"/>Set exercise reminder</button>
-    </div>
-    {weeklyMetrics.filter(({key}) => key !== 'weight').map(({key,label,Icon,target,loggedDays,metDays}) =>
-      <Row key={key} Icon={Icon} title={label}
-        note={!loggedDays ? 'No records in this period' : loggedDays + ' of 7 days logged' +
-          (metDays === null ? ' · No daily target set' : ' · Target reached on ' + metDays + ' of ' + loggedDays + ' logged ' + (loggedDays === 1 ? 'day' : 'days'))}>
-        {metDays !== null && <Pill value={count(target) + ' ' + units[key] + ' per day'}/>}
-      </Row>)}
-  </Card>
-  <div className="grid columns">{weeklyMetrics.map(({key,label,Icon,values,target:goal,total}) => {
-    const current = values[values.length-1];
-    const syncedSteps = key === 'steps' && history.some(item => item.day === today && item.metric === key && item.source === 'health_connect');
-    const observed = values.filter((v): v is number => v !== null);
-    const weekly = key === 'weight' ? observed.at(-1) : total;
-    return <Card title={label} key={key} note={goal ? 'Goal: ' + count(goal) + ' ' + units[key] + (key === 'weight' ? '' : ' daily') : 'No goal set'} action={<button className="button secondary small" onClick={() => openLog(key)}>Log {label.toLowerCase()}</button>}>
-      <div className="chart-value"><span className="stat-icon violet"><Icon size={19}/></span><strong>{current === null ? '—' : count(current)}</strong><span>{units[key]} today{syncedSteps ? ' · Health Connect' : ''}</span></div>
-      {goal && key !== 'weight' && (current === null ? <small className="muted">No entry today to compare with your goal.</small> :
-        <progress max={goal} value={Math.min(goal, current)} aria-label={label + ' toward daily goal'}/>)}
-      {observed.length ? <Chart points={values} labels={labels(days)} legend={key === 'weight' ? 'Most recent in the last 7 days: ' + count(weekly) + ' kg' : 'Recorded in the last 7 days: ' + count(weekly) + ' ' + units[key]} style={key === 'weight' ? 'line' : 'bars'} height={118}/> :
-        <div className="empty compact-empty">No {label.toLowerCase()} entries in the last 7 days.</div>}
-    </Card>;
-  })}</div>
-  <div className="grid columns">
-    <Card title="Android Health Connect sync" note="A synced step total replaces manual steps in the chart for the same date. Both entries remain visible in Recent logs."
-      action={<button type="button" className="button secondary small" disabled={syncInfo.pending} onClick={() => {retrySync(n => n + 1);change();}}>Refresh sync status</button>}>
-      {syncInfo.pending ? <p className="muted">Checking device status…</p> : syncInfo.error ? <Alert danger>Could not check device status.</Alert> : <>
+  <div className="wellness-grid">
+    <Card title="Your last 7 days" note="Averages use logged days only.">
+      <dl className="wellness-metrics">
+        {weeklyMetrics.map(({key,label,Icon,loggedDays,metDays,target,total,values}) => {
+          const isWeight = key === 'weight';
+          const headline = isWeight ? values.filter(value => value !== null).at(-1) : total === null ? null : total / loggedDays;
+          const period = isWeight ? 'Latest' : 'Daily average';
+          const daysLogged = loggedDays + ' of 7 days logged';
+          return <div key={key}><dt><Icon size={17} aria-hidden="true"/>{label}</dt><dd>
+            {headline === null || headline === undefined ? <span className="muted">Not logged</span> : <>
+              <strong>{count(headline)} {units[key]}</strong><small>{period} · {daysLogged}</small>
+              {!isWeight && metDays !== null && <small>Goal {count(target)} {units[key]} reached on {metDays} of {loggedDays} logged {loggedDays === 1 ? 'day' : 'days'}</small>}
+            </>}
+          </dd></div>;
+        })}
+      </dl>
+    </Card>
+    <Card title="Daily activity" note="Choose a metric to see the daily entries behind your summary.">
+      <Field label="Show metric" options={metrics.map(([key,label]) => [key,label])} value={active.key} onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setChartMetric(event.target.value)}/>
+      <div className="chart-value top-gap"><strong>{current === null ? 'Not logged today' : count(current) + ' ' + units[active.key]}</strong>
+        {current !== null && <span>{syncedSteps ? 'Today · Health Connect' : 'Today'}</span>}</div>
+      {active.target && active.key !== 'weight' && current !== null && <progress max={active.target} value={Math.min(active.target, current)} aria-label={active.label + ' toward daily goal'}/>}
+      {active.loggedDays ? <Chart points={active.values} labels={labels(days)} legend={active.key === 'weight'
+        ? 'Latest weight in the last 7 days: ' + count(weekly!) + ' kg'
+        : 'Daily ' + active.label.toLowerCase() + ' · last 7 days (' + units[active.key] + ')'} style={active.key === 'weight' ? 'line' : 'bars'} height={138}/> :
+        <p className="muted wellness-copy">Nothing recorded for this metric in the last 7 days. Add the first log below.</p>}
+      <div className="wellness-actions" role="group" aria-label="Quick fitness actions">
+        {metrics.map(([key,label,Icon]) => <button key={key} className="button secondary small" onClick={() => openLog(key)}><Icon size={16} aria-hidden="true"/>Log {label.toLowerCase()}</button>)}
+        <button type="button" className="button secondary small" onClick={() => go('reminders','exercise')}><Bell size={16} aria-hidden="true"/>Set exercise reminder</button>
+      </div>
+    </Card>
+  </div>
+  <div className="wellness-grid wellness-options">
+    <details className="card wellness-disclosure" onToggle={event => setShowSync(event.currentTarget.open)}>
+      <summary>Android Health Connect sync</summary>
+      {showSync && <div className="wellness-disclosure-body">
+      <p className="muted">Synced steps replace the manual total for the same date in the chart. Both entries still appear in Recent logs.</p>
+      <button type="button" className="button secondary small" disabled={syncInfo.pending} onClick={() => {retrySync(n => n + 1);change();}}>Refresh sync status</button>
+      {syncInfo.pending || !syncInfo.data && !syncInfo.error ? <p className="muted" role="status">Checking device status…</p> : syncInfo.error ? <Alert danger>Could not check device status.</Alert> : <>
         <p className="muted">Authorized devices: {syncInfo.data.device_count} · Synced records: {syncInfo.data.synced_records}</p>
         <p className="muted">{syncInfo.data.last_sync ? 'Last sync: ' + new Date(syncInfo.data.last_sync * 1000).toLocaleString()
           : syncInfo.data.device_count ? 'No sync has completed for your authorized devices yet.'
           : 'No active Android device. You can still log activity manually.'}</p>
         {syncedToday.map(item => <Row key={item.key} title={item.label} note="Today · Health Connect"><strong>{count(item.value)} {item.unit}</strong></Row>)}
       </>}
-    </Card>
-    <Card title="Statistical trend signals" note="Averages use days with data in the last seven days. Trends compare recorded days and are not clinical assessments.">
-      {mlTrends.pending ? <p className="muted">Loading fitness statistics…</p> : mlTrends.error ? <Alert danger>Could not load fitness statistics.</Alert> :
+      </div>}
+    </details>
+    <details className="card wellness-disclosure" onToggle={event => setShowTrends(event.currentTarget.open)}>
+      <summary>Statistical trend signals</summary>
+      {showTrends && <div className="wellness-disclosure-body">
+      <p className="muted">Trends compare recorded days and are not clinical assessments.</p>
+      {mlTrends.pending || !mlTrends.data && !mlTrends.error ? <p className="muted" role="status">Loading fitness statistics…</p> : mlTrends.error ? <Alert danger>Could not load fitness statistics.</Alert> :
       metrics.some(([key]) => mlTrends.data?.metrics?.[key]) ? metrics.map(([key, label]) => {
         const v = mlTrends.data.metrics[key];
         if (!v) return null;
@@ -384,7 +494,8 @@ export function Fitness({ info, change, version, go }: any) {
         const trend = v.count >= 3 ? 'Trend: ' + v.direction : 'Trend needs 3 logged days';
         return <Row key={key} Icon={Gauge} title={label} note={average + ' · ' + trend}/>;
       }) : <p className="muted">No fitness data yet. Log an activity to see daily statistics.</p>}
-    </Card>
+      </div>}
+    </details>
   </div>
   <Card title="Recent logs">{history.length ? history.slice(0,50).map((item: any) => <Row key={item.id} title={title(item.metric)}
     note={day(item.day) + (item.source === 'health_connect' ? ' · Health Connect' : item.source ? ' · Synced' : ' · Manual/profile') + (item.detail ? ' · ' + item.detail : '')}>
@@ -405,30 +516,28 @@ export function Fitness({ info, change, version, go }: any) {
 
 const prompts = ['What felt manageable today?', 'What supported you through a difficult moment?', 'What small thing would help you tomorrow?', 'What is one thing you can set aside for now?'];
 const exercises = [
-  {name:'Gentle paced breathing', instruction:'Sit comfortably. Let your breath stay gentle. Try breathing in for four seconds and out for six seconds, if comfortable.', seconds:60},
-  {name:'Grounding pause', instruction:'Notice five things you can see, four you can feel, three you can hear, two you can smell and one you can taste.', seconds:90},
+  {name:'Gentle paced breathing', aim:'Take a quiet break', seconds:60, steps:[
+    'Sit in a comfortable position and let your shoulders relax.',
+    'Breathe in gently, then let the breath out without forcing it.',
+    'Continue at a pace that feels comfortable. You do not have to match a count.',
+  ]},
+  {name:'Grounding pause', aim:'Notice what is around you', seconds:90, steps:[
+    'Pause and notice how your feet, chair or another surface supports you.',
+    'Find a detail you can see, a sound you can hear, and a sensation you can feel.',
+    'Bring your attention back to what you are doing, at your own pace.',
+  ]},
+  {name:'One small next step', aim:'Make a demanding moment more manageable', seconds:0, steps:[
+    'Name one thing you want to make a little easier today.',
+    'Choose one action you can take. It can be as simple as making a list or asking someone for help.',
+    'Decide when you will do it, or give yourself permission to leave it for later.',
+  ]},
 ];
 
-export function Wellness({ info, change, version, go }: any) {
-  const [tab, setTab] = useState('checkin');
-  const [modal, setModal] = useState('');
-  const [target, setTarget] = useState<any>(null);
-  const [crisis, setCrisis] = useState(false);
-  const [prompt, setPrompt] = useState(0);
-  const [timer, setTimer] = useState(0);
-  const [endsAt, setEndsAt] = useState(0);
-  const journal = useLoad(tab === 'journal' ? '/health/journal' : null, version, true);
-  const days = series(info.today,30);
-  const data = info.rows.filter((r: any) => r.kind === 'mood');
-  const week = weeklyCheckins(data, days.slice(-7));
-  const hasChartData = days.some(d => data.some((row: any) => row.day === d));
-  const finish = timer === 0;
-  const avg = (metric: string, d: string) => {
-    const values = data.filter((v: any) => v.day === d);
-    return values.length ? Number((values.reduce((sum: number,v: any) => sum+v[metric],0)/values.length).toFixed(1)) : null;
-  };
+function GuidedExercise({ exercise, close }: { exercise: typeof exercises[number]; close: () => void }) {
+  const [timer, setTimer] = useState(exercise.seconds);
+  const [endsAt, setEndsAt] = useState(() => Date.now() + exercise.seconds * 1000);
   useEffect(() => {
-    if (!endsAt) return;
+    if (!exercise.seconds || !endsAt) return;
     const tick = () => {
       const left = Math.max(0, Math.ceil((endsAt - Date.now()) / 1000));
       setTimer(left);
@@ -437,35 +546,83 @@ export function Wellness({ info, change, version, go }: any) {
     const id = window.setInterval(tick, 250);
     document.addEventListener('visibilitychange', tick);
     return () => {window.clearInterval(id);document.removeEventListener('visibilitychange', tick);};
-  }, [endsAt]);
-  const close = () => {setEndsAt(0);setModal('');};
-  const startExercise = (item: typeof exercises[number]) => {
-    setTarget(item);setTimer(item.seconds);setEndsAt(Date.now() + item.seconds * 1000);setModal('exercise');
+  }, [endsAt, exercise.seconds]);
+  const finish = exercise.seconds === 0 || timer === 0;
+  return <Modal title={exercise.name} close={close}>
+    <ol className="wellness-steps">{exercise.steps.map(step => <li key={step}>{step}</li>)}</ol>
+    {exercise.seconds > 0 && <div className="wellness-timer">
+      <strong className="timer" aria-live="off">{timer > 0 ? timer + 's' : <Check size={30} aria-hidden="true"/>}</strong>
+      <progress aria-label="Exercise time elapsed" max={exercise.seconds} value={exercise.seconds - timer}/>
+    </div>}
+    <p className="muted">{exercise.seconds ? 'Stop any time if you feel uncomfortable. ' : ''}Nothing in this exercise is saved.</p>
+    {exercise.seconds > 0 && <p className="muted" role="status">{finish ? 'Timer finished.' : ''}</p>}
+    <button className="button secondary" onClick={close}>{finish ? 'Done' : 'Stop exercise'}</button>
+  </Modal>;
+}
+
+export function Wellness({ info, change, version, go }: any) {
+  const [tab, setTab] = useState('checkin');
+  const [modal, setModal] = useState('');
+  const [target, setTarget] = useState<any>(null);
+  const [exercise, setExercise] = useState<typeof exercises[number] | null>(null);
+  const [crisis, setCrisis] = useState(false);
+  const [prompt, setPrompt] = useState(0);
+  const journal = useLoad(tab === 'journal' ? '/health/journal' : null, version, true);
+  const days = series(info.today,30);
+  const data = info.rows.filter((r: any) => r.kind === 'mood');
+  const weekDays = days.slice(-7);
+  const week = weeklyCheckins(data, weekDays);
+  const byDay = new Map<string, { mood: number; stress: number; entries: number }>();
+  for (const row of data) {
+    const stats = byDay.get(row.day) ?? {mood:0, stress:0, entries:0};
+    stats.mood += row.mood; stats.stress += row.stress; stats.entries += 1;
+    byDay.set(row.day, stats);
+  }
+  const hasChartData = days.some(day => byDay.has(day));
+  const avg = (metric: 'mood' | 'stress', day: string) => {
+    const stats = byDay.get(day);
+    return stats ? Number((stats[metric] / stats.entries).toFixed(1)) : null;
   };
-  return <><PageHead title="Mental wellness" description="Make time for mood check-ins, private reflection and breathing exercises.">
+  const weekAvg = (metric: 'mood' | 'stress') => {
+    const recorded = weekDays.flatMap(day => {
+      const stats = byDay.get(day);
+      return stats ? [stats[metric] / stats.entries] : [];
+    });
+    return recorded.length ? count(recorded.reduce((sum, value) => sum + value, 0) / recorded.length) : null;
+  };
+  const close = () => setModal('');
+  return <><PageHead title="Mental wellness" description="Check in with yourself, reflect privately or take a short pause.">
     {tab === 'journal' ? <Add onClick={() => setModal('journal')}>Write entry</Add> : <Add onClick={() => setModal('mood')}>Log mood</Add>}
   </PageHead>
   <div className="tabs">{[['checkin','Mood & stress'],['journal','Journal'],['exercises','Exercises']].map(([key,text]) => <button key={key} className={key===tab ? 'selected' : ''} aria-pressed={key===tab} onClick={() => setTab(key)}>{text}</button>)}</div>
   {crisis && <Emergency crisis/>}
   {tab === 'checkin' && <>
-    <Card title="Your private check-in" note="This summary reflects what you chose to record. It isn’t a mental health assessment.">
-      <Row Icon={Heart} title={week.loggedDays + ' of 7 days checked in'}
-        note={week.checkedToday ? 'You’ve already checked in today. You can reflect or pause if you’d like.' :
-          week.loggedDays ? 'No check-in today yet. If you’d like, take a moment to notice how you feel.' :
-          'No check-ins in the last 7 days. You can start with how you feel right now.'}/>
-      <div className="action-row" role="group" aria-label="Check-in actions">
-        <button type="button" className="button secondary small" onClick={() => setModal('mood')}>{week.checkedToday ? 'Add another check-in' : 'Check in now'}</button>
-        <button type="button" className="button secondary small" onClick={() => {setTab('journal');setModal('journal');}}><BookOpen size={17}/>Reflect privately</button>
-        <button type="button" className="button secondary small" onClick={() => go('reminders','wellness')}><Bell size={16} aria-hidden="true"/>Set check-in reminder</button>
-        <button type="button" className="button secondary small" onClick={() => startExercise(exercises[1])}><Wind size={17}/>Take a short pause</button>
-      </div>
-    </Card>
-    <div className="grid columns">{[['mood','Mood'],['stress','Stress']].map(([key,label]) => <Card key={key} title={label + ' over 30 days'} note="Daily average of recorded check-ins (1–5).">
-      {hasChartData ? <Chart points={days.map(d => avg(key,d))} labels={labels(days,true)} legend={label + ' check-ins during the past 30 days'} style="line"/> :
-        <Empty Icon={Heart}>No check-ins were logged in this period.</Empty>}
-    </Card>)}</div>
+    <div className="wellness-grid">
+      <Card title="Your private check-in" note="Last 7 days · A reflection of what you logged, not an assessment.">
+        {week.loggedDays ? <dl className="wellness-metrics wellness-checkin-stats">
+          <div><dt>Days checked in</dt><dd><strong>{week.loggedDays} of 7</strong></dd></div>
+          <div><dt>Average mood</dt><dd><strong>{weekAvg('mood')} / 5</strong></dd></div>
+          <div><dt>Average stress</dt><dd><strong>{weekAvg('stress')} / 5</strong></dd></div>
+        </dl> : <p className="muted wellness-copy">No check-ins in the last 7 days. Start with how you feel today; there’s no right answer.</p>}
+        <div className="wellness-actions" role="group" aria-label="Check-in actions">
+          <button type="button" className="button primary small" onClick={() => setModal('mood')}>{week.checkedToday ? 'Add another check-in' : 'Check in now'}</button>
+          <button type="button" className="button secondary small" onClick={() => go('reminders','wellness')}><Bell size={16} aria-hidden="true"/>Set check-in reminder</button>
+        </div>
+      </Card>
+      <Card title="What would help right now?" note="Try a short exercise or write something for yourself. Neither requires a check-in.">
+        <div className="wellness-actions">
+          <button type="button" className="button secondary small" onClick={() => setExercise(exercises[1])}><Wind size={17} aria-hidden="true"/>Take a short pause</button>
+          <button type="button" className="button secondary small" onClick={() => setExercise(exercises[2])}>Find one small next step</button>
+          <button type="button" className="button secondary small" onClick={() => {setTab('journal');setModal('journal');}}><BookOpen size={17} aria-hidden="true"/>Reflect privately</button>
+        </div>
+        <p className="muted wellness-copy">For extra support, consider talking with someone you trust or a qualified professional.</p>
+      </Card>
+    </div>
+    {hasChartData && <div className="wellness-grid">{(['mood','stress'] as const).map(key => <Card key={key} title={title(key) + ' over 30 days'} note="Daily average of recorded check-ins (1–5). Gaps are days without a check-in.">
+      <Chart points={days.map(d => avg(key,d))} labels={labels(days,true)} legend={title(key) + ' check-ins during the past 30 days'} style="line" height={142}/>
+    </Card>)}</div>}
   </>}
-  {tab === 'journal' && <div className="grid columns">
+  {tab === 'journal' && <div className="wellness-grid">
     <Card title="Private journal" note="Your journal entries stay in your patient portal.">
       <State state={journal}>{(items: any[]) => items.length ? items.map(item => <Row Icon={BookOpen} key={item.id} title={day(item.day)} note={item.body}>
         {item.tags?.length > 0 && <Pill value={item.tags.join(', ')}/>}<button className="button small secondary" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button></Row>) :
@@ -475,13 +632,18 @@ export function Wellness({ info, change, version, go }: any) {
       <button className="button secondary" onClick={() => setPrompt((prompt+1)%prompts.length)}>Next prompt</button>
     </Card>
   </div>}
-  {tab === 'exercises' && <div className="grid columns">{exercises.map(item => <Card key={item.name} title={item.name} note={item.seconds + ' seconds'}>
-    <p className="muted">{item.instruction}</p><button className="button primary" onClick={() => startExercise(item)}><Wind size={18}/>Start exercise</button>
-  </Card>)}</div>}
+  {tab === 'exercises' && <>
+    <div className="wellness-grid">{exercises.map(item => <Card key={item.name} title={item.name} note={item.aim + ' · ' + (item.seconds ? item.seconds + ' seconds' : 'Untimed')}>
+      <p className="muted wellness-copy">{item.steps[0]}</p><button className="button primary small" onClick={() => setExercise(item)}>
+        <Wind size={17} aria-hidden="true"/>Start {item.name.toLowerCase()}
+      </button>
+    </Card>)}</div>
+    <p className="muted wellness-copy">These are general self-care exercises, not treatment. <a href="https://www.who.int/publications/i/item/9789240003927" target="_blank" rel="noreferrer">WHO’s guide to managing stress</a></p>
+  </>}
   {modal === 'mood' && <DialogForm title="How are you feeling?" close={close} label="Save check-in" onDone={change}
     onSave={(v: any) => api('/health/mood','POST',{day:v.day,mood:Number(v.mood),stress:Number(v.stress)})}>
-    <Field label="Mood" name="mood" defaultValue="3" options={ [['1','1 · Very low'],['2','2 · Low'],['3','3 · Okay'],['4','4 · Good'],['5','5 · Very good']]}/>
-    <Field label="Stress" name="stress" defaultValue="3" options={ [['1','1 · Very low'],['2','2 · Low'],['3','3 · Moderate'],['4','4 · High'],['5','5 · Very high']]}/>
+    <Field label="Mood" name="mood" defaultValue="" required options={ [['','Choose how you feel'],['1','1 · Very low'],['2','2 · Low'],['3','3 · Okay'],['4','4 · Good'],['5','5 · Very good']]}/>
+    <Field label="Stress" name="stress" defaultValue="" required options={ [['','Choose your stress level'],['1','1 · Very low'],['2','2 · Low'],['3','3 · Moderate'],['4','4 · High'],['5','5 · Very high']]}/>
     <Field label="Date" name="day" type="date" defaultValue={info.today} max={info.today} required/>
   </DialogForm>}
   {modal === 'journal' && <DialogForm title="Write a journal entry" close={close} label="Save entry" onDone={change} onSave={async (v: any) => {
@@ -489,9 +651,7 @@ export function Wellness({ info, change, version, go }: any) {
   }}><Field label="Entry" name="body" area rows={7} required placeholder={prompts[prompt]}/>
     <Field label="Tags" name="tags" placeholder="rest, gratitude" hint="Optional, separated by commas."/><Field label="Date" name="day" type="date" defaultValue={info.today} max={info.today} required/>
   </DialogForm>}
-  {modal === 'exercise' && <Modal title={target.name} close={close}><p>{target.instruction}</p>
-    <div className="timer" aria-live="off">{finish ? <Check size={44}/> : timer + 's'}</div><p role="status">{finish ? 'Exercise complete.' : 'Stop any time if you feel uncomfortable.'}</p>
-    <button className="button secondary" onClick={close}>{finish ? 'Done' : 'Stop exercise'}</button></Modal>}
+  {exercise && <GuidedExercise exercise={exercise} close={() => setExercise(null)}/>}
   {modal === 'delete' && <Confirm title="Delete journal entry?" close={close} label="Delete entry" onDone={change} onSave={() => api('/health/record/' + target.id,'DELETE')}>This entry will be permanently deleted.</Confirm>}
   </>;
 }

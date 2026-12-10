@@ -12,19 +12,29 @@ const loadCare = () => import('./care');
 const loadWellness = () => import('./wellness');
 const loadAssistant = () => import('./assistant');
 const loadPatientSettings = () => import('./patient-settings');
-const Dashboard = lazy(() => loadPatient().then(module => ({default: module.Dashboard})));
-const Medicines = lazy(() => loadPatient().then(module => ({default: module.Medicines})));
-const Records = lazy(() => loadPatient().then(module => ({default: module.Records})));
+const loadPatientCare = () => loadCare().then(module => module.PatientCare);
+const patientLoaders: Record<string, () => Promise<React.ComponentType<any>>> = {
+  overview: () => loadPatient().then(module => module.Dashboard),
+  records: () => loadPatient().then(module => module.Records),
+  medicines: () => loadPatient().then(module => module.Medicines),
+  care: loadPatientCare,
+  reminders: loadPatientCare,
+  nutrition: () => loadWellness().then(module => module.Nutrition),
+  fitness: () => loadWellness().then(module => module.Fitness),
+  wellness: () => loadWellness().then(module => module.Wellness),
+  preventive: () => loadWellness().then(module => module.Preventive),
+  assistant: () => loadAssistant().then(module => module.Assistant),
+  settings: () => loadPatientSettings().then(module => module.PatientSettings),
+};
+const patientPages = new Map<string, React.ComponentType<any>>();
+
+async function preloadPatientPage(key: string) {
+  if (!patientPages.has(key)) patientPages.set(key, await patientLoaders[key]());
+}
+
 const DoctorPortal = lazy(() => loadCare().then(module => ({default: module.DoctorPortal})));
-const PatientCare = lazy(() => loadCare().then(module => ({default: module.PatientCare})));
 const Feedback = lazy(() => import('./feedback').then(module => ({default: module.Feedback})));
 const AdminPortal = lazy(() => import('./local-admin').then(module => ({default: module.AdminPortal})));
-const Fitness = lazy(() => loadWellness().then(module => ({default: module.Fitness})));
-const Nutrition = lazy(() => loadWellness().then(module => ({default: module.Nutrition})));
-const Preventive = lazy(() => loadWellness().then(module => ({default: module.Preventive})));
-const Wellness = lazy(() => loadWellness().then(module => ({default: module.Wellness})));
-const Assistant = lazy(() => loadAssistant().then(module => ({ default: module.Assistant })));
-const PatientSettings = lazy(() => loadPatientSettings().then(module => ({default: module.PatientSettings})));
 const NexaLauncher = lazy(() => import('./nexa-launcher').then(module => ({default: module.NexaLauncher})));
 
 const hosted = process.env.NEXT_PUBLIC_WELLNEXA_HOSTED === '1';
@@ -42,6 +52,8 @@ const navigation: any = {
 const collegeDemo = process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1';
 const entry = (role: string) => role === 'admin' ? 'users' : 'overview';
 const freshOnEntry = new Set(['care', 'reminders', 'overview', 'medicines', 'records']);
+const timelyRead = new Set(['care', 'reminders']);
+const recentWorkspaceMs = 5_000;
 
 function WorkspaceLoading({message}: {message: string}) {
   return <div className="workspace-wait">
@@ -64,9 +76,10 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const [serviceUnavailable, setServiceUnavailable] = useState(false);
   const [source, setSource] = useState(false);
   const [page, setPage] = useState('');
+  const [pageImport, setPageImport] = useState<{key: string; failed: boolean} | null>(null);
   const [snapshot, setSnapshot] = useState<{owner:string; data:any} | null>(null);
   const info = snapshot && snapshot.owner === user?.id ? snapshot.data : null;
-  const refreshWorkspace = useRef<(() => void) | null>(null);
+  const refreshWorkspace = useRef<((urgent?: boolean) => void) | null>(null);
   const lastWorkspaceRead = useRef(0);
   const visibleWorkspacePage = useRef('');
   const [version, setVersion] = useState(0);
@@ -210,19 +223,28 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     catch (e) {setNotice({text:(e as Error).message,error:true});}
   }
   useEffect(() => {
-    if (user?.role !== 'patient' || emailBlocked || switchingDemo) return;
+    if (user?.role !== 'patient' || user.needs_mfa || emailBlocked || switchingDemo) return;
+    const key = page || 'overview';
+    // Start the selected section beside the data read, not every section at sign-in.
+    let active = true;
+    void preloadPatientPage(key).then(
+      () => { if (active) setPageImport({key, failed:false}); },
+      () => { if (active) setPageImport({key, failed:true}); },
+    );
+    return () => { active = false; };
+  }, [user?.role, user?.needs_mfa, page, emailBlocked, switchingDemo]);
+  useEffect(() => {
+    if (user?.role !== 'patient' || user.needs_mfa || emailBlocked || switchingDemo) return;
     const owner = user.id;
-    // Start downloading the dashboard while the first workspace read is in flight.
-    void loadPatient().catch(() => {});
+    lastWorkspaceRead.current = 0;
     const abort = new AbortController();
     let loading = false;
-    async function load() {
-      if (loading) return;
+    async function load(urgent = false) {
+      if (loading || (!urgent && Date.now() - lastWorkspaceRead.current < recentWorkspaceMs)) return;
       loading = true;
-      lastWorkspaceRead.current = Date.now();
       try {
         const data = await api('/health/workspace', 'GET', undefined, abort.signal);
-        if (!abort.signal.aborted) {setSnapshot({owner, data});setError('');}
+        if (!abort.signal.aborted) {lastWorkspaceRead.current = Date.now();setSnapshot({owner, data});setError('');}
       } catch (e: any) {
         if (!abort.signal.aborted && e.name !== 'AbortError') {
           if (e.status === 401) signedOut();
@@ -231,13 +253,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       } finally {loading = false;}
     }
     refreshWorkspace.current = load;
-    void load();
-    const prefetch = setTimeout(() => {
-      void loadCare().catch(() => {});
-      void loadWellness().catch(() => {});
-      void loadAssistant().catch(() => {});
-      void loadPatientSettings().catch(() => {});
-    }, 150);
+    void load(true);
     const wake = () => { if (!document.hidden) void load(); };
     const interval = setInterval(() => {
       // Keep booking, medication and reminder screens responsive to changes;
@@ -247,20 +263,23 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     document.addEventListener('visibilitychange', wake);
     return () => {
       abort.abort();
-      clearTimeout(prefetch);
       refreshWorkspace.current = null;
       clearInterval(interval);
       document.removeEventListener('visibilitychange', wake);
     };
-  }, [user?.id, user?.role, version, emailBlocked, switchingDemo]);
-  // Cross-role appointments, prescriptions, notes and reminders stay fresh on entry;
-  // ordinary navigation reuses only the snapshot already owned by this session.
+  }, [user?.id, user?.role, user?.needs_mfa, version, emailBlocked, switchingDemo]);
+  // Appointments/reminders recheck on every entry. Other data-heavy reads share
+  // a five-second freshness window, without caching records between sessions.
   useEffect(() => {
     visibleWorkspacePage.current = page;
-    if (freshOnEntry.has(page)) refreshWorkspace.current?.();
+    if (freshOnEntry.has(page)) refreshWorkspace.current?.(timelyRead.has(page));
   }, [page]);
 
+  const warm = (key: string) => {
+    if (user?.role === 'patient' && !patientPages.has(key)) void preloadPatientPage(key).catch(() => {});
+  };
   const go = (key: string, initial = '') => {
+    warm(key);
     setCareInitial(initial);setPage(key);setMenu(false);setProfileMenu(false);
     if (location.hash !== '#' + key) location.hash = key;
     window.scrollTo({top:0});
@@ -325,9 +344,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   const allOptions = navigation[role].flatMap(([,items]: any) => items);
   const currentLabel = allOptions.find(([key]: any) => key === activePage)?.[1] || roleName;
   const common = {info, user, go, change, run, version, withDocumentAccess};
-  const pages: any = {overview:Dashboard, records:Records, medicines:Medicines, care:PatientCare, reminders:PatientCare,
-    nutrition:Nutrition, fitness:Fitness, wellness:Wellness, preventive:Preventive, assistant:Assistant, settings:PatientSettings};
-  const PatientPage = pages[activePage] || Dashboard;
+  const PatientPage = patientPages.get(activePage);
   const refreshDoctor = async () => {
     try {setUser(await api('/auth/me'));change();} catch (e) {setNotice({text:(e as Error).message,error:true});}
   };
@@ -337,7 +354,8 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       <div className="nav-group" key={group || i}>
         {group && <div className="nav-label">{group}</div>}
         {items.map(([key, label, Icon]: any) => <button type="button" key={key} className={'nav-item ' + (activePage === key ? 'nav-active' : '')}
-          aria-current={activePage === key ? 'page' : undefined} onClick={() => go(key)}>
+          aria-current={activePage === key ? 'page' : undefined} onClick={() => go(key)}
+          onPointerEnter={event => { if (event.pointerType === 'mouse') warm(key); }} onFocus={() => warm(key)}>
           <Icon size={19} aria-hidden="true"/><span>{label}</span>{key === 'reminders' && dueCount > 0 && <small aria-label={dueCount + ' due'}>{dueCount}</small>}
         </button>)}
       </div>
@@ -383,8 +401,14 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       </header>
       <main className="main-content" id="main-content" tabIndex={-1}>
         {error && <Alert danger>{error} <button className="text-button" onClick={() => {setError('');change();}}>Try again</button></Alert>}
-        {role === 'patient' && (!info && activePage !== 'assistant' ? (!error && <WorkspaceLoading message="Loading your health workspace…"/>) :
-          <Suspense fallback={<WorkspaceLoading message={activePage === "assistant" ? "Opening Nexa assistant…" : "Opening this section…"}/>}><PatientPage key={user.id + ':' + activePage + (activePage==='care' || activePage==='reminders' ? ':' + careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/></Suspense>)}
+        {role === 'patient' && (pageImport?.key === activePage && pageImport.failed && !PatientPage
+          ? <Alert danger>This section couldn’t open. <button className="text-button" onClick={() => window.location.reload()}>Reload workspace</button></Alert>
+          : !info && activePage !== 'assistant'
+            ? (!error && <WorkspaceLoading message="Loading your health workspace…"/>)
+            : PatientPage
+              ? <PatientPage key={user.id + ':' + activePage + (activePage==='care' || activePage==='reminders' ? ':' + careInitial : '')}
+                  {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/>
+              : <WorkspaceLoading message={activePage === 'assistant' ? 'Opening Nexa assistant…' : 'Opening this section…'}/>)}
         {role === 'doctor' && <Suspense fallback={<WorkspaceLoading message="Opening the doctor portal…"/>}><DoctorPortal key={user.id} page={activePage} {...common} change={refreshDoctor}/></Suspense>}
         {role === 'admin' && localAdmin && <Suspense fallback={<div className="loading" role="status">Opening the local admin console…</div>}><AdminPortal key={user.id + ':' + activePage} page={activePage} user={user} change={change} version={version}/></Suspense>}
         {collegeDemo && <p className="footer">College demo: synthetic data only. Do not upload real health records. Visits are simulations.</p>}
