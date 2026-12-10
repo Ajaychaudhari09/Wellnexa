@@ -1,8 +1,9 @@
 import os
 from bisect import bisect_right
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, time, timedelta
 from hashlib import sha256
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import Field
@@ -79,11 +80,28 @@ AVAILABILITY = "doctor_availability"
 BOOKING_HORIZON = 30 * 86400
 
 
+DEMO_CLINIC_ZONE = ZoneInfo("Asia/Kolkata")
+
+
+def simulated_clinic_slots(clock):
+    # Thirty-minute routine visits, Monday to Saturday, in clinic time.
+    # A session must finish before closing and start at least 30 minutes ahead.
+    today = datetime.fromtimestamp(clock, DEMO_CLINIC_ZONE).date()
+    limit = clock + 14 * 86400
+    slots = []
+    for offset in range(15):
+        day = today + timedelta(days=offset)
+        if day.weekday() == 6:
+            continue
+        first = int(datetime.combine(day, time(9), DEMO_CLINIC_ZONE).timestamp())
+        last = int(datetime.combine(day, time(17), DEMO_CLINIC_ZONE).timestamp())
+        slots.extend(start for start in range(first, last, VISIT_SECONDS) if clock + VISIT_SECONDS <= start < limit)
+    return slots
+
+
 def published_slots(db, clinician_record, clock):
     if clinician_record["id"] in demo_booking.PUBLIC_PROFILES or demo_booking.mode_for(clinician_record["email"]):
-        # Simulated clinics can be rehearsed at any hour, across time zones.
-        first = (clock // VISIT_SECONDS + 1) * VISIT_SECONDS
-        return list(range(first, first + 14 * 86400, VISIT_SECONDS))
+        return simulated_clinic_slots(clock)
     rows = entries(db, clinician_record["id"], [AVAILABILITY])
     return [slot for slot in (rows[0]["slots"] if rows else []) if clock < slot <= clock + BOOKING_HORIZON]
 

@@ -85,7 +85,7 @@ export default function Page() {
       </main>
       <footer className={`${s.wrap} ${s.footer}`}>
         <Link className={s.brand} href="/"><span><HeartPulse size={20} aria-hidden="true" /></span>WellNexa</Link>
-        <p>For health management and education, not diagnosis or emergency care.</p>
+        <p>For health management and education, not emergency care. For 24/7 emergency help in India, <a href="tel:112">call 112</a>.</p>
       </footer>
     </div>
   );

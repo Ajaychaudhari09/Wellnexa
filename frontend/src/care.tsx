@@ -83,7 +83,7 @@ function SlotPicker({ doctor, visit, version, tz }: {doctor: string; visit?: str
       return <>
         <div className="calendar-strip" role="group" aria-label="Quick calendar dates">
           {Array.from(grouped.keys()).slice(0, 7).map(key => {
-            const label = formatChip.format(new Date(key + 'T12:00:00'));
+            const label = formatChip.format(grouped.get(key)![0] * 1000);
             return <button key={key} type="button" className={'calendar-day' + (selected === key ? ' selected' : '')}
               aria-pressed={selected === key} onClick={() => { setDate(key); setSlotValue(''); }}>{label}</button>;
           })}
@@ -163,6 +163,10 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
       {section === 'reminders' && <Add onClick={openReminder}>New reminder</Add>}
     </PageHead>
     {!reminderOnly && <div className="tabs" aria-label="Care sections">{[['appointments','Appointments'], ['sharing','Record sharing']].map(([key,label]) => <button key={key} className={tab === key ? 'selected' : ''} onClick={() => setTab(key)} aria-pressed={tab === key}>{label}</button>)}</div>}
+    {section === 'appointments' && <section className="alert" aria-label="Emergency help">
+      <ShieldCheck size={18} aria-hidden="true"/><div><strong>Emergency help is available 24/7</strong>
+        <p>In India, call <a href="tel:112">112</a> for emergency services. Don’t wait for a booking. WellNexa doesn’t provide emergency care.</p>
+      </div></section>}
     {section === 'appointments' && <div className="grid columns">
       <Card title="Your appointments" note="Clinicians confirm requests before appointment reminders start. External visits are personal logs, not bookings.">
         {info.appointments.length ? info.appointments.map((item: any) => <AppointmentRow key={item.id} item={item} tz={tz}>
@@ -176,7 +180,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
           {item.status === 'scheduled' && item.when * 1000 < Date.now() && <button className="button small secondary" onClick={() => run('/appointments/' + item.id, 'PATCH', {status:'completed'}, 'Appointment completed')}>Mark complete</button>}
         </AppointmentRow>) : <Empty Icon={CalendarDays} action={<button className="button secondary" onClick={() => book()}>{appointmentAction}</button>}>You don’t have any appointments yet.</Empty>}
       </Card>
-      <Card title="Available doctors" note={showsDemo ? "Demo doctors are simulated and cannot provide care." : "Only verified doctors can publish booking availability."}>
+      <Card title="Available doctors" note={showsDemo ? "Demo clinic hours: Monday–Saturday, 9 am–5 pm India time. Simulated doctors cannot provide care." : "Only verified doctors can publish booking availability."}>
         {!!directory.length && <Field label="Find a doctor" type="search" value={doctorQuery}
           placeholder="Name or specialty" maxLength={100}
           onChange={(event: React.ChangeEvent<HTMLInputElement>) => setDoctorQuery(event.target.value)}/>}
@@ -393,9 +397,9 @@ export function DoctorPortal({ page, go, user, change, run, version }: any) {
           <Empty Icon={UserRound}>Patients appear here when they grant access.</Empty>}</State></Card></div></>}
     {page === 'appointments' && <><PageHead title="Appointments" description="Approve requests, complete visits and issue prescriptions."/>
       <Card title="Booking availability" note="Publish 30-minute slots patients can request. Removing a slot does not cancel existing visits.">
-        <State state={availability}>{(data: any) => data.simulated ? <p className="muted">This classroom profile has rolling demo time slots.</p> : <>
+        <State state={availability}>{(data: any) => data.simulated ? <p className="muted">Classroom clinic hours: Monday–Saturday, 9 am–5 pm India time.</p> : <>
           <Form label="Publish time" onDone={change} onSave={(v: any) => api('/doctor/availability', 'POST', {when: dateTime(v.when)})}>
-            <Field label="Open slot starts" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Device time zone. Up to 30 days ahead."/>
+            <Field label="Open slot starts" name="when" type="datetime-local" min={nextMinute(clock)} required hint={'Your device time zone: ' + Intl.DateTimeFormat().resolvedOptions().timeZone + '. Publish up to 30 days ahead.'}/>
           </Form>
           {data.slots.map((slot: number) => <Row key={slot} Icon={CalendarDays} title={when(slot)}>
             <button type="button" className="button secondary small" onClick={() => run('/doctor/availability/' + slot, 'DELETE', undefined, 'Slot removed')}>Remove time</button>
