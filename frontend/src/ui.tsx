@@ -11,11 +11,13 @@ const recoverableAuth = new Set(['/auth/me','/auth/totp/setup','/auth/totp/confi
 let refresh: {task: Promise<Response>; abort: AbortController} | undefined;
 let authScope = 0;
 let accessToken: string | null = null;
+const readCache = new Map<string, { scope: number; data: any }>();
 const headers = { 'X-WellNexa-Request': '1' };
 
 export function setAccessToken(token: string | null) {
   accessToken = token;
   authScope += 1;
+  readCache.clear();
   refresh?.abort.abort();
   refresh = undefined;
 }
@@ -138,10 +140,16 @@ export function useLoad(path: string | null, version: number | string = 0, keepP
   const [state, set] = useState<{key: string; path: string; data: any; error: string; pending: boolean}>();
   useEffect(() => {
     if (!path) return;
+    const scope = authScope;
     const abort = new AbortController();
     let retryTimer: ReturnType<typeof setTimeout> | undefined;
     const read = (attempt: number) => {
-      api(path, 'GET', undefined, abort.signal).then(data => { if (!abort.signal.aborted) set({key, path, data, error: '', pending: false}); })
+      api(path, 'GET', undefined, abort.signal).then(data => {
+        if (!abort.signal.aborted) {
+          if (scope === authScope) readCache.set(path, { scope, data });
+          set({key, path, data, error: '', pending: false});
+        }
+      })
         .catch(error => {
           if (abort.signal.aborted || error.name === 'AbortError') return;
           if (retryReads && attempt < 2 && retryableRead(error)) {
@@ -154,8 +162,11 @@ export function useLoad(path: string | null, version: number | string = 0, keepP
     read(0);
     return () => { abort.abort(); clearTimeout(retryTimer); };
   }, [path, key, keepPrevious, retryReads]);
-  return state?.key === key ? state : keepPrevious && state?.path === path && state?.data
-    ? {...state, error: '', pending: false} : {data: null, error: '', pending: true};
+  if (state?.key === key) return state;
+  if (keepPrevious && state?.path === path && state?.data) return {...state, error: '', pending: false};
+  const cached = path ? readCache.get(path) : undefined;
+  if (cached && cached.scope === authScope) return {key, path: path!, data: cached.data, error: '', pending: false};
+  return {data: null, error: '', pending: true};
 }
 
 export const count = (n: number) => Intl.NumberFormat('en-IN', { maximumFractionDigits: 1 }).format(n);
