@@ -115,44 +115,6 @@ else
   "$VENV_PY" -m pip install -r requirements.lock
 fi
 
-if [[ "$MODE" == "supabase" ]]; then
-  if [[ ! -f ".env" ]]; then
-    echo "Error: .env file not found. Copy .env.example to .env and set DATABASE_URL." >&2
-    exit 1
-  fi
-  APP_URL="http://127.0.0.1:3000"
-  echo "Starting WellNexa local app connected to .env Supabase PostgreSQL at $APP_URL (API http://127.0.0.1:8000)..."
-  echo "Note: Reads and writes go directly to the DATABASE_URL configured in .env."
-  if [[ "$OPEN_BROWSER" -eq 1 ]]; then
-    (
-      sleep 4
-      if command -v cmd.exe >/dev/null 2>&1; then
-        cmd.exe /c start "" "$APP_URL" >/dev/null 2>&1 || true
-      elif command -v xdg-open >/dev/null 2>&1; then
-        xdg-open "$APP_URL" >/dev/null 2>&1 || true
-      elif command -v open >/dev/null 2>&1; then
-        open "$APP_URL" >/dev/null 2>&1 || true
-      fi
-    ) &
-  fi
-  export WELLNEXA_ENV="development"
-  export ENVIRONMENT="local"
-  export WELLNEXA_DEMO="0"
-  export WELLNEXA_PUBLIC_URL="http://127.0.0.1:8000"
-  export FRONTEND_URL="http://127.0.0.1:3000"
-  export ALLOWED_ORIGINS="http://127.0.0.1:3000,http://localhost:3000"
-  export NEXT_PUBLIC_API_URL="http://127.0.0.1:8000"
-  export NEXT_PUBLIC_WELLNEXA_SAME_ORIGIN_AUTH="0"
-
-  "$VENV_PY" -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-access-log &
-  API_PID=$!
-  node node_modules/next/dist/bin/next dev frontend -H 127.0.0.1 -p 3000 &
-  WEB_PID=$!
-  trap 'kill "$API_PID" "$WEB_PID" 2>/dev/null || true' INT TERM EXIT
-  wait "$API_PID" "$WEB_PID"
-  exit $?
-fi
-
 if [[ "$MODE" == "demo" ]]; then
   DB_NAME="wellnexa_demo"
   DB_PORT="55432"
@@ -192,10 +154,11 @@ elif [[ -z "${!DB_URL_VAR:-}" ]]; then
     "$PG_BIN/initdb" -D "$PG_DATA" -U "$DB_NAME" --auth=trust -E UTF8 --no-locale >/dev/null
   fi
 
+  PG_LOG="$(dirname "$PG_DATA")/postgres_${MODE}.log"
   if ! "$PG_BIN/pg_isready" -h 127.0.0.1 -p "$DB_PORT" >/dev/null 2>&1; then
     rm -f "$PG_DATA/postmaster.pid"
     echo "Starting local PostgreSQL on 127.0.0.1:$DB_PORT..."
-    "$PG_BIN/pg_ctl" -D "$PG_DATA" -l "$PG_DATA/postgres.log" -o "-h 127.0.0.1 -p $DB_PORT" start >/dev/null
+    "$PG_BIN/pg_ctl" -D "$PG_DATA" -l "$PG_LOG" -t 120 -o "-h 127.0.0.1 -p $DB_PORT" start </dev/null >/dev/null 2>&1
   fi
 
   "$PG_BIN/psql" -h 127.0.0.1 -p "$DB_PORT" -U "$DB_NAME" -d postgres -tc "SELECT 1 FROM pg_database WHERE datname='$DB_NAME'" | grep -q 1 || \
