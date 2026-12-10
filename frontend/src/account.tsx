@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ClipboardList, LockKeyhole, MailCheck, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Alert, api, Brand, Card, Field, Form, Modal, Row, title, useLoad } from './ui';
+import { councilIssue, emailIssue, nameIssue, passwordIssue, registrationIssue } from './account-validation.mjs';
 import './public-auth.css';
 
 function trimInput(event: React.FormEvent<HTMLInputElement>) {
@@ -12,30 +13,24 @@ function trimInput(event: React.FormEvent<HTMLInputElement>) {
 }
 
 function AuthField({ check, hint, clean, ...props }: {
-  check: (input: HTMLInputElement) => string;
+  check: (value: string) => string;
   hint?: string;
   clean?: (event: React.FormEvent<HTMLInputElement>) => void;
   [key: string]: any;
 }) {
   const [issue, setIssue] = useState('');
   function validate(field: HTMLInputElement) {
-    field.setCustomValidity('');
-    const problem = check(field);
+    const problem = check(field.value);
     field.setCustomValidity(problem);
     setIssue(problem);
   }
   return <Field {...props} aria-invalid={Boolean(issue) || undefined}
-    hint={issue ? <span role="alert">{issue}</span> : hint}
+    hint={<>{hint && <span>{hint}{' '}</span>}<span className="auth-field-error" aria-live="polite" aria-atomic="true">{issue}</span></>}
     onInvalid={(event: React.FormEvent<HTMLInputElement>) => validate(event.currentTarget)}
     onBlur={(event: React.FocusEvent<HTMLInputElement>) => validate(event.currentTarget)}
     onInput={(event: React.FormEvent<HTMLInputElement>) => {
       clean?.(event);
-      if (issue) validate(event.currentTarget);
-      else {
-        const field = event.currentTarget;
-        field.setCustomValidity('');
-        field.setCustomValidity(check(field));
-      }
+      validate(event.currentTarget);
     }}/>;
 }
 
@@ -44,9 +39,7 @@ function EmailField({ defaultValue, signIn = false }: {defaultValue?: string; si
   // without changing the typed address or removing whitespace from its middle.
   return <AuthField label="Email address" name="email" type="email" defaultValue={defaultValue}
     autoComplete={signIn ? 'username' : 'email'} autoCapitalize="none" autoCorrect="off" spellCheck={false}
-    maxLength={254} required clean={trimInput}
-    check={field => !field.value ? 'Enter your email address.'
-      : field.validity.typeMismatch || !/@[^@\s]+\.[^@\s]+$/.test(field.value) ? 'Enter an email address such as name@example.com.' : ''}/>;
+    required clean={trimInput} hint="Example: name@example.com." check={emailIssue}/>;
 }
 
 function EmailVerificationPanel({ email, onVerified }: { email: string; onVerified: () => void | Promise<void> }) {
@@ -320,8 +313,8 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
       <Form key={view} onSave={submit} label={label} submitDisabled={connecting}>
         {view === 'register' && <><div className="role-select" aria-label="Account role">{[['patient','Patient',UserRound],['doctor','Doctor',Stethoscope]].map(([key,text,Icon]: any) => <button type="button" key={key}
           className={key===role ? 'chosen' : ''} aria-pressed={key===role} onClick={() => setRole(key)}><Icon size={19}/>{text}</button>)}</div>
-          <AuthField label="Full name" name="name" autoComplete="name" maxLength={200} required
-            check={field => field.value.trim() ? '' : 'Enter your full name.'}/></>}
+          <AuthField label="Full name" name="name" autoComplete="name" required
+            hint="Example: Asha Patel." check={nameIssue}/></>}
         {view !== 'reset' && view !== 'verify_otp' && <EmailField signIn={view === 'login'}
           defaultValue={view === 'forgot' ? resetEmail : undefined}/>}
         {view === 'verify_otp' && <>
@@ -331,21 +324,18 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
           <Field label="6-digit verification code" name="otp" autoComplete="one-time-code"
             pattern="[0-9]{6}" inputMode="numeric" maxLength={12} onInput={trimInput} required/>
         </>}
-        {view !== 'forgot' && view !== 'verify_otp' && <AuthField label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
+        {view !== 'forgot' && view !== 'verify_otp' && <AuthField label={view==='reset'?'New password':'Password'} name="password" type="password"
           autoComplete={view==='login'?'current-password':'new-password'} required
-          check={field => !field.value ? 'Enter your password.' : view !== 'login' && field.value.length < 10 ? 'Use at least 10 characters.' : ''}
-          hint={view==='register'?'At least 10 characters. Choose a unique password.':undefined}/>}
+          check={value => passwordIssue(value, view !== 'login')}
+          hint={view==='login'?'Enter the password you already use.':'Use 10–128 characters and at least 5 different characters. Try a phrase with several unrelated words.'}/>}
         {view==='register' && role==='doctor' && <>
-          <AuthField label="Issuing State Medical Council" name="council" required maxLength={120}
+          <AuthField label="Issuing State Medical Council" name="council" required
             hint="Use the name printed on your certificate, such as Gujarat Medical Council."
-            check={field => (field.value.match(/\p{L}/gu)?.length ?? 0) < 2 || !/^[\p{L}\p{M}\p{N} .,&'’()-]+$/u.test(field.value.trim())
-              ? 'Enter the issuing council name as printed on your certificate.' : ''}/>
-          <AuthField label="Professional registration number" name="registration" required maxLength={75}
+            check={councilIssue}/>
+          <AuthField label="Professional registration number" name="registration" required
             spellCheck={false} autoCapitalize="none" autoCorrect="off"
-            hint="Copy the number and any prefix from your certificate. Format checks do not verify a license; your doctor account stays pending until reviewed."
-            check={field => !field.value.trim() ? 'Enter the registration number printed on your certificate.'
-              : !/^[a-z0-9][a-z0-9 ./()-]{0,74}$/i.test(field.value.trim()) || !/[0-9]/.test(field.value)
-                ? 'Use the letters, digits, spaces and separators shown on your certificate. Include the number.' : ''}/>
+            hint="Copy the number and any prefix from your certificate (illustrative example: ABC/12345). Format checks do not verify a license; your doctor account stays pending until reviewed."
+            check={registrationIssue}/>
         </>}
         {view === 'register' && role === 'patient' && <div>
           <label className="check"><input type="checkbox" name="nexa_consent" value="public-wellness-v1"/> I’m 18+ and agree to optional Gemini for reviewed wellness sources, if invited.</label>

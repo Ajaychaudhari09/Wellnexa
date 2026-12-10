@@ -216,6 +216,9 @@ def register(data: S.Register, request: Request, response: Response, background_
         if data.role != "patient" or data.registration is not None or data.council is not None or not alias:
             raise HTTPException(422, "Use a classroom patient alias, not a real clinician or email account.")
         values["name"] = "Demo patient " + alias["alias"]
+    else:
+        if not any(char.isalpha() for char in data.name):
+            raise HTTPException(422, "Full name: enter a name with at least one letter.")
     validate_password(data.password)
     if data.role == "doctor":
         council, registration = data.council, data.registration or ""

@@ -16,6 +16,8 @@
 .public-auth .muted,.public-demo .muted{color:var(--auth-muted);line-height:1.5}
 .public-auth .auth-inner .form{gap:12px}
 .public-auth .field input,.public-auth .role-select button{min-height:44px;border-color:var(--auth-line);font-size:1rem}
+.public-auth .field input[aria-invalid="true"]{border-color:var(--danger)}
+.public-auth .auth-field-error{display:block;color:var(--danger);font-weight:600}
 .public-auth .role-select button.chosen{background:var(--auth-soft);border-color:var(--auth-blue);color:var(--auth-ink)}
 .public-auth .button,.public-demo .button{min-height:44px;border-radius:8px}
 .public-auth .button.primary,.public-demo .button.primary{background:var(--auth-blue);border-color:var(--auth-blue);color:white;box-shadow:none}

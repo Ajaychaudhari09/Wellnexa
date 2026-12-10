@@ -1,0 +1,64 @@
+import { expect, test } from '@playwright/test';
+
+test('patient input receives and clears its own message before blur', async ({page}) => {
+  await page.goto('/workspace?mode=register');
+  await expect(page.getByRole('heading',{name:'Create your account',exact:true})).toBeVisible();
+  const name=page.getByLabel('Full name');
+  const email=page.getByLabel('Email address');
+  const password=page.getByLabel('Password',{exact:true});
+  await name.fill('12345');
+  await expect(name).toBeFocused();
+  await expect(page.getByText('Enter a name with at least one letter.',{exact:true})).toBeVisible();
+  await name.fill('આશા પટેલ');
+  await expect(name).not.toHaveAttribute('aria-invalid','true');
+  await email.fill('asha@-example.com');
+  await expect(email).toHaveAttribute('aria-invalid','true');
+  await expect(page.getByText('Enter an email address such as name@example.com.',{exact:true})).toBeVisible();
+  await email.fill('asha+test@example.com');
+  await expect(email).not.toHaveAttribute('aria-invalid','true');
+  await password.fill('short');
+  await expect(password).toBeFocused();
+  await expect(page.getByText('Use at least 10 characters.',{exact:true})).toBeVisible();
+  await password.fill('password1234');
+  await expect(page.getByText('Choose a less common password.',{exact:true})).toBeVisible();
+  await password.fill('aaaaaaaaaa');
+  await expect(page.getByText('Use at least 5 different characters, not repeated characters.',{exact:true})).toBeVisible();
+  await password.fill('Example-Stone-River-28');
+  await expect(password).not.toHaveAttribute('aria-invalid','true');
+  await expect(page.getByText('Use at least 5 different characters, not repeated characters.',{exact:true})).toHaveCount(0);
+});
+
+test('doctor registration provides separate council and certificate-number guidance', async ({page}) => {
+  await page.setViewportSize({width:320,height:750});
+  await page.goto('/workspace?mode=register');
+  await page.getByRole('button',{name:'Doctor',exact:true}).click();
+  const council=page.getByLabel('Issuing State Medical Council');
+  const reg=page.getByLabel('Professional registration number');
+  await council.fill('123');
+  await expect(council).toBeFocused();
+  await expect(page.getByText('Enter the issuing council name as printed on your certificate.',{exact:true})).toBeVisible();
+  await council.fill('Gujarat Medical Council');
+  await expect(council).not.toHaveAttribute('aria-invalid','true');
+  await reg.fill('ABC');
+  await expect(reg).toHaveAttribute('aria-invalid','true');
+  await expect(page.getByText(/Use the letters, digits, spaces and separators shown/)).toBeVisible();
+  await reg.fill('123456');
+  await expect(reg).not.toHaveAttribute('aria-invalid','true');
+  await reg.fill('ABC/12345');
+  await expect(reg).not.toHaveAttribute('aria-invalid','true');
+  await expect(page.getByText(/illustrative example: ABC\/12345/)).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test('sign-in validates format but does not enforce signup password strength', async ({page}) => {
+  await page.goto('/workspace');
+  const email=page.getByLabel('Email address');
+  const password=page.getByLabel('Password',{exact:true});
+  await email.fill('qa@example');
+  await expect(email).toHaveAttribute('aria-invalid','true');
+  await email.fill('qa@example.invalid');
+  await expect(email).not.toHaveAttribute('aria-invalid','true');
+  await password.fill('x');
+  await expect(password).not.toHaveAttribute('aria-invalid','true');
+  await expect(page.getByText('Use at least 10 characters.',{exact:true})).toHaveCount(0);
+});
