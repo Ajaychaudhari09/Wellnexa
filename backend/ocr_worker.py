@@ -480,12 +480,21 @@ def parse(text, kind, page_num=1):
             })
         elif kind == "prescription" and (detected := medicine_line(line)):
             source = line.strip()
-            if (idx + 1 < len(lines) and not any(detected[key] for key in ("dose", "frequency", "duration"))
-                    and PRESCRIPTION_DIRECTION.match(next_line := lines[idx + 1])):
-                combined = medicine_line(source + " " + next_line.strip())
-                if combined and combined["name"] == detected["name"] and combined["dose"]:
-                    detected = combined
-                    source += "\n" + next_line.strip()
+            for next_line in (line.strip() for line in lines[idx + 1:idx + 4]):
+                direction = (not any(detected[key] for key in ("dose", "frequency", "duration"))
+                             and PRESCRIPTION_DIRECTION.match(next_line))
+                schedule = (detected["dose"] and not detected["duration"]
+                            and ((not detected["frequency"] and FREQUENCY.match(next_line))
+                                 or (next_line.casefold().startswith("for ") and DURATION.match(next_line)))
+                            and not (FORM.search(next_line) or STRENGTH.search(next_line) or DOSE.search(next_line)))
+                if not (direction or schedule):
+                    break
+                combined = medicine_line(source.replace("\n", " ") + " " + next_line)
+                if (not combined or combined["name"] != detected["name"] or not combined["dose"]
+                        or not any(combined[key] and not detected[key] for key in ("dose", "frequency", "duration"))):
+                    break
+                detected = combined
+                source += "\n" + next_line
             result.append({
                 **detected,
                 "candidate_id": make_candidate_id(page_num, idx, "prescription", detected),

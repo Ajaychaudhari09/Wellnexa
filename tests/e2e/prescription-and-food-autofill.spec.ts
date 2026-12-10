@@ -23,7 +23,7 @@ with fitz.open() as pdf:
     p = pdf.new_page()
     p.insert_text((50, 60),
         "PRESCRIPTION\\n"
-        "Rx: Tab. Azithromycin 500 mg - 1 tablet once daily for 5 days\\n"
+        "Rx: Tab. Azithromycin 500 mg - 1 tablet\\nonce daily\\nfor 5 days\\n"
     )
     p.get_pixmap(matrix=fitz.Matrix(3, 3)).save(f"{out_dir}/rx-scan.png")
 

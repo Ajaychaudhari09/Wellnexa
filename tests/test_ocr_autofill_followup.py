@@ -58,3 +58,32 @@ def test_wrapped_or_ranged_directions_are_not_guessed():
     assert result[1]["frequency"].endswith("if needed")
     [draft] = parse("DemoDrops eye drops: 1/2 drop once daily", "prescription")
     assert draft["dose"] == "1/2 drop"
+
+
+def test_prescription_autofills_following_frequency_and_duration_without_crossing_rows():
+    result = parse(
+        "DemoDrops eye drops: Instill 1 drop\n"
+        "Twice daily at 08:00 and 20:00\n"
+        "For 5 days if needed\n"
+        "NextDrug tablet: Take 1 tablet\n"
+        "\n"
+        "Once daily for 2 days",
+        "prescription",
+    )
+    first, second = result
+    assert (first["name"], first["dose"], first["frequency"], first["duration"]) == (
+        "DemoDrops", "1 drop", "Twice daily at 08:00 and 20:00 if needed", "5 days",
+    )
+    assert "\nTwice daily" in first["source_text"] and "\nFor 5 days" in first["source_text"]
+    assert second["name"] == "NextDrug" and not second["frequency"] and not second["duration"]
+
+
+def test_prescription_continuation_does_not_absorb_another_medicine_line():
+    first, second = parse(
+        "DemoDrops eye drops: Instill 1 drop\n"
+        "Once daily take 1 tablet of another medicine\n"
+        "NextDrug tablet: Take 1 tablet",
+        "prescription",
+    )
+    assert not first["frequency"]
+    assert second["name"] == "NextDrug" and second["dose"] == "1 tablet"
