@@ -454,6 +454,7 @@ const REPORT_LABELS: Record<string, string> = {
   CT: 'CT scan', ECG: 'ECG report', ECHOCARDIOGRAM: 'Echocardiogram', PATHOLOGY: 'Pathology / biopsy report', DISCHARGE_SUMMARY: 'Discharge summary', ULTRASOUND: 'Ultrasound', IMAGING: 'Imaging report', EYE_EXAM: 'Eye exam',
   BLOOD_LAB: 'Blood / laboratory test', URINALYSIS: 'Urinalysis', CBC: 'Complete blood count',
   LIPID_PROFILE: 'Lipid profile', BLOOD_GLUCOSE: 'Blood glucose', THYROID: 'Thyroid test',
+  KIDNEY_PANEL: 'Kidney function test', LIVER_PANEL: 'Liver function test', BONE_PROFILE: 'Bone & mineral panel',
   MIXED_LAB: 'Mixed laboratory tests', MIXED_REPORT: 'Mixed report types', UNKNOWN: 'Unclassified report',
 };
 

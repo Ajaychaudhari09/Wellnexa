@@ -608,3 +608,87 @@ def test_urine_numeric_rows_preserve_units_and_do_not_route_on_incidental_mri():
     ]
     assert result["candidates"][1]["possible_ocr_character_correction"] is True
     assert "9O.O" in result["candidates"][1]["source_text"]
+
+
+def test_kidney_bone_blood_and_eye_reports_extract_and_save():
+    patient, account = register_patient()
+
+    # 1. Kidney Function Test (KFT) -> KIDNEY_PANEL -> autofill & confirm into Lab results
+    kft_pdf = make_pdf(
+        "KIDNEY FUNCTION TEST\nCollection date: 2026-12-01\n"
+        "Serum Creatinine 1.1 mg/dL (0.7-1.3)\n"
+        "eGFR 82 mL/min/1.73m2\n"
+        "BUN 14 mg/dL (7-20)\n"
+        "Uric acid 5.8 mg/dL (3.5-7.2)\n"
+        "Microalbumin 18 mg/g (0-30)\n"
+    )
+    up_kft = patient.post("/api/health/documents", data={"category": "report"}, files={"file": ("kft.pdf", kft_pdf, "application/pdf")})
+    assert up_kft.status_code == 202
+    assert files.run_one()
+    kft_doc = patient.get("/api/health/documents/" + up_kft.json()["id"]).json()
+    assert kft_doc["report_type"] == "KIDNEY_PANEL" and kft_doc["report_review_mode"] == "lab"
+    assert [(c["name"], c["value"], c["unit"]) for c in kft_doc["candidates"]] == [
+        ("Creatinine", 1.1, "mg/dL"),
+        ("eGFR", 82.0, "mL/min/1.73m2"),
+        ("BUN", 14.0, "mg/dL"),
+        ("Uric acid", 5.8, "mg/dL"),
+        ("Microalbumin", 18.0, "mg/g"),
+    ]
+    conf_kft = patient.post(
+        f"/api/health/documents/{up_kft.json()['id']}/confirm",
+        json={
+            "idempotency_key": "kft-all",
+            "items": [
+                {"candidate_id": c["candidate_id"], "lab": {
+                    "name": c["name"], "value": c["value"], "unit": c["unit"],
+                    "low": c.get("low"), "high": c.get("high"), "day": c.get("day", "2026-12-01"),
+                }}
+                for c in kft_doc["candidates"]
+            ],
+        },
+    )
+    assert conf_kft.status_code == 200 and conf_kft.json()["document_status"] == "confirmed"
+
+    # 2. Bone & Mineral Panel -> BONE_PROFILE -> autofill & confirm into Lab results
+    bone_pdf = make_pdf(
+        "BONE PROFILE\nCollection date: 2026-12-01\n"
+        "25-OH Vitamin D 28.5 ng/mL (30-100)\n"
+        "Calcium 9.4 mg/dL (8.5-10.5)\n"
+        "Alkaline phosphatase 72 U/L (44-147)\n"
+    )
+    up_bone = patient.post("/api/health/documents", data={"category": "report"}, files={"file": ("bone.pdf", bone_pdf, "application/pdf")})
+    assert up_bone.status_code == 202
+    assert files.run_one()
+    bone_doc = patient.get("/api/health/documents/" + up_bone.json()["id"]).json()
+    assert bone_doc["report_type"] == "BONE_PROFILE" and bone_doc["report_review_mode"] == "lab"
+    assert len(bone_doc["candidates"]) == 3
+
+    # 3. Eye Exam -> EYE_EXAM -> structured eye_findings + private review note
+    eye_pdf = make_pdf("EYE EXAM REPORT\nOD IOP 15 mmHg\nOS Sphere -1.25 D\nFindings: Normal optic disc.\n")
+    up_eye = patient.post("/api/health/documents", data={"category": "report"}, files={"file": ("eye.pdf", eye_pdf, "application/pdf")})
+    assert up_eye.status_code == 202
+    assert files.run_one()
+    eye_doc = patient.get("/api/health/documents/" + up_eye.json()["id"]).json()
+    assert eye_doc["report_type"] == "EYE_EXAM" and eye_doc["report_review_mode"] == "narrative"
+    assert len(eye_doc["eye_findings"]) == 2
+    assert patient.patch(f"/api/health/documents/{up_eye.json()['id']}/review-note", json={"note": "Checked eye exam."}).status_code == 200
+
+
+def test_real_tesseract_ocr_extracts_blood_and_kidney_image():
+    from backend.ocr_worker import resolve_tesseract
+    try:
+        resolve_tesseract()
+    except FileNotFoundError:
+        pytest.skip("Tesseract binary not available.")
+    with fitz.open(stream=make_pdf("KIDNEY FUNCTION TEST\nCreatinine 1.2 mg/dL (0.7-1.3)\nHemoglobin 13.4 g/dL (12.0-15.5)"), filetype="pdf") as pdf:
+        raw = pdf[0].get_pixmap(matrix=fitz.Matrix(3, 3)).tobytes("png")
+    patient, _ = register_patient()
+    up = patient.post("/api/health/documents", data={"category": "report"}, files={"file": ("kft-scan.png", raw, "image/png")})
+    assert up.status_code == 202
+    assert files.run_one()
+    doc = patient.get("/api/health/documents/" + up.json()["id"]).json()
+    assert doc["pages"][0]["mode"] == "OCR"
+    assert doc["status"] == "needs_review"
+    names = {c["name"] for c in doc["candidates"]}
+    assert {"Creatinine", "Hemoglobin"} <= names
+

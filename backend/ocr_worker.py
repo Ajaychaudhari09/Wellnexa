@@ -18,8 +18,16 @@ Image.MAX_IMAGE_PIXELS = 24_000_000
 LAB_NAMES = {
     "hemoglobin": "Hemoglobin", "haemoglobin": "Hemoglobin", "hb": "Hemoglobin",
     "glucose": "Glucose", "fasting glucose": "Fasting glucose", "hba1c": "HbA1c",
-    "platelets": "Platelets", "creatinine": "Creatinine", "total cholesterol": "Total cholesterol",
-    "hdl": "HDL", "ldl": "LDL", "triglycerides": "Triglycerides", "tsh": "TSH",
+    "platelets": "Platelets", "creatinine": "Creatinine", "serum creatinine": "Creatinine",
+    "egfr": "eGFR", "urea": "Urea", "blood urea": "Urea", "bun": "BUN", "blood urea nitrogen": "BUN",
+    "uric acid": "Uric acid", "sodium": "Sodium", "potassium": "Potassium", "chloride": "Chloride",
+    "albumin": "Albumin", "microalbumin": "Microalbumin",
+    "calcium": "Calcium", "phosphorus": "Phosphorus", "alkaline phosphatase": "Alkaline phosphatase", "alp": "Alkaline phosphatase",
+    "vitamin d": "Vitamin D", "25-oh vitamin d": "25-OH Vitamin D", "vitamin b12": "Vitamin B12", "ferritin": "Ferritin",
+    "total bilirubin": "Total bilirubin", "bilirubin": "Total bilirubin",
+    "ast": "AST", "alt": "ALT", "sgot": "AST", "sgpt": "ALT",
+    "total cholesterol": "Total cholesterol", "hdl": "HDL", "ldl": "LDL", "triglycerides": "Triglycerides",
+    "tsh": "TSH", "ft3": "FT3", "ft4": "FT4",
     "wbc": "White blood cell count", "white blood cell count": "White blood cell count",
 }
 # Correct O only inside a decimal-shaped value containing at least one actual digit.
@@ -28,11 +36,12 @@ NUMBER = (r"[+\-−]?(?:(?:\d{1,3}(?:,\d{3})+|\d{1,12})(?:\.\d{1,8})?"
           r"|(?=[0-9O.]*[0-9])[0-9O]{1,7}\.[0-9O]{1,7})")
 # Require an actual recognized unit after the numeric result; a number or reference range is not a unit.
 UNITS = re.compile(
-    r"(?:%|(?:mg|mcg|[µμu]g|ng|pg|g|mmol|[µμu]mol|mol|mIU|IU|mU|U|meq|cells)\s*/\s*(?:d[lL]|m[lL]|[lL]|[µμu][lL]|mm[³3])"
+    r"(?:%|m[lL]\s*/\s*min(?:\s*/\s*1\.73\s*m\s*(?:\^?\s*2|[²2]))?|g\s*/\s*cm\s*(?:\^?\s*2|[²2])"
+    r"|(?:mg|mcg|[µμu]g|ng|pg|g|mmol|[µμu]mol|mol|mIU|IU|mU|U|meq|cells)\s*/\s*(?:d[lL]|m[lL]|[lL]|[µμu][lL]|mm[³3]|g)"
     r"|(?:x\s*)?10\s*\^\s*(?:3|6|9|12)\s*/\s*(?:[µμu][lL]|[lL])"
     r"|(?:cells|RBCs?|WBCs?)?\s*/\s*(?:HPF|LPF)|mm\s*/\s*h(?:r|our)?|f[lL]|pg|seconds?|sec)", re.I)
 LAB_LINE = re.compile(
-    rf"^\s*(?P<label>[A-Za-z][A-Za-z0-9 ()%/+.&_-]{{0,75}}?)\s*(?:[:|]\s*|\s+)"
+    rf"^\s*(?P<label>(?:[A-Za-z]|[0-9]{{1,3}}[-, ]?[A-Za-z])[A-Za-z0-9 ()%/+.&_-]{{0,75}}?)\s*(?:[:|]\s*|\s+)"
     rf"(?P<value>{NUMBER})\s*\|?\s*(?P<flag>[HL]\b)?\s*(?P<unit>{UNITS.pattern})"
     rf"(?:\s*[HL]\b)?(?:\s*\|?\s*\(?(?P<low>{NUMBER})\s*[-–—]\s*(?P<high>{NUMBER})\)?)?\s*$", re.I)
 COLLECTION_DATE = re.compile(
@@ -84,7 +93,10 @@ def lab_candidate(line, day):
         base = "L" if exponent[2].casefold() == "l" else "µL"
         unit = f"10^{exponent[1]}/{base}"
     unit = {"g/dl":"g/dL", "mg/dl":"mg/dL", "mg/l":"mg/L", "mmol/l":"mmol/L", "µmol/l":"µmol/L",
-            "miu/l":"mIU/L", "uiu/ml":"µIU/mL", "u/l":"U/L", "iu/l":"IU/L", "fl":"fL"}.get(unit.casefold(), unit)
+            "miu/l":"mIU/L", "uiu/ml":"µIU/mL", "u/l":"U/L", "iu/l":"IU/L", "fl":"fL",
+            "ml/min":"mL/min", "ml/min/1.73m2":"mL/min/1.73m2", "ml/min/1.73 m2":"mL/min/1.73m2",
+            "ml/min/1.73m²":"mL/min/1.73m2", "ml/min/1.73 m²":"mL/min/1.73m2",
+            "g/cm2":"g/cm2", "g/cm^2":"g/cm2", "g/cm²":"g/cm2", "mg/g":"mg/g"}.get(unit.casefold(), unit)
     result = {"name": LAB_NAMES.get(label.casefold(), label), "value": value, "unit": unit, "low": low, "high": high}
     if day:
         result["day"] = day
@@ -130,7 +142,7 @@ REPORT_HEADINGS = [
     ("XRAY", r"(?:X[- ]?RAY|RADIOGRAPHY|RADIOGRAPH)(?: (?:OF (?:THE )?)?(?:(?:LEFT|RIGHT|BILATERAL) )?(?:REPORT|EXAMINATION|RESULTS|CHEST|HAND|WRIST|ELBOW|SHOULDER|ARM|FOOT|ANKLE|KNEE|FEMUR|TIBIA|HIP|PELVIS|BONE|SPINE|SKELETAL)(?: [A-Z0-9()/-]+){0,5})?"),
     ("IMAGING", r"(?:RADIOLOGY|DIAGNOSTIC IMAGING) (?:REPORT|RESULTS)"),
     ("URINALYSIS", r"(?:URINALYSIS|URINE(?: ROUTINE| ANALYSIS| EXAMINATION| MICROSCOPY| TEST)?)(?: (?:REPORT|RESULTS|R/M|R/E)){0,3}"),
-    ("BLOOD_LAB", r"(?:BLOOD (?:TEST|REPORT|RESULTS|PANEL|CHEMISTRY|WORK)|LAB(?:ORATORY)? (?:REPORT|TEST RESULTS|RESULTS)|COMPLETE BLOOD COUNT|CBC|FULL BLOOD COUNT|LIPID PROFILE|THYROID PROFILE|KIDNEY FUNCTION TEST|LIVER FUNCTION TEST)(?: (?:REPORT|RESULTS|PANEL))?"),
+    ("BLOOD_LAB", r"(?:BLOOD (?:TEST|REPORT|RESULTS|PANEL|CHEMISTRY|WORK)|LAB(?:ORATORY)? (?:REPORT|TEST RESULTS|RESULTS)|COMPLETE BLOOD COUNT|CBC|FULL BLOOD COUNT|LIPID PROFILE|THYROID PROFILE|KIDNEY FUNCTION TEST|RENAL FUNCTION TEST|RENAL PANEL|KFT|RFT|LIVER FUNCTION TEST|LFT|BONE PROFILE|MINERAL PANEL|VITAMIN PANEL|METABOLIC PANEL)(?: (?:REPORT|RESULTS|PANEL))?"),
 ]
 REPORT_HEADINGS = [(kind, re.compile(r"^(?:SYNTHETIC )?(?:" + title + r")[ :.-]*$", re.I)) for kind, title in REPORT_HEADINGS]
 SECTION_HEADER = re.compile(
@@ -305,7 +317,13 @@ def infer_report_type(candidates):
         return "LIPID_PROFILE"
     if names & {"glucose", "fasting glucose", "hba1c"}:
         return "BLOOD_GLUCOSE"
-    if "tsh" in names:
+    if names & {"creatinine", "egfr", "urea", "bun", "uric acid", "microalbumin"}:
+        return "KIDNEY_PANEL"
+    if names & {"total bilirubin", "ast", "alt"}:
+        return "LIVER_PANEL"
+    if names & {"25-oh vitamin d", "vitamin d", "calcium", "phosphorus", "alkaline phosphatase"}:
+        return "BONE_PROFILE"
+    if names & {"tsh", "ft3", "ft4"}:
         return "THYROID"
     if names & {name.casefold() for name in LAB_NAMES.values()}:
         return "BLOOD_LAB"
