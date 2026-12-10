@@ -573,6 +573,75 @@
   color: var(--white);
   border-color: var(--purple);
 }
+.app-modal .field :is(input, select, textarea):focus-visible,
+.layout[data-workspace-role] .field :is(input, select, textarea):focus-visible {
+  outline: none;
+  border-color: var(--purple);
+  box-shadow: 0 0 0 3px rgba(21, 92, 170, 0.16);
+}
+.doctor-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-bottom: 4px;
+}
+@media (max-width: 520px) {
+  .doctor-picker-grid { grid-template-columns: 1fr; }
+}
+.doctor-picker-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--white);
+  text-align: left;
+  color: var(--ink);
+  min-height: 52px;
+}
+.doctor-picker-card:hover {
+  background: var(--tint);
+  border-color: var(--workspace-border-control, #7894af);
+}
+.doctor-picker-card.selected {
+  background: var(--tint);
+  border-color: var(--purple);
+  box-shadow: 0 0 0 1px var(--purple);
+}
+.doctor-picker-avatar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: #e5f0fb;
+  color: var(--purple-dark);
+  font-size: .78rem;
+  font-weight: 740;
+}
+.doctor-picker-card.selected .doctor-picker-avatar {
+  background: var(--purple);
+  color: var(--white);
+}
+.doctor-picker-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.doctor-picker-info strong {
+  font-size: .85rem;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.doctor-picker-info small {
+  font-size: .74rem;
+  color: var(--muted);
+  line-height: 1.25;
+}
 
 /* From the HTML prototype: consistent density across all workspace sections. */
 @media (min-width: 900px) and (hover:hover) and (pointer:fine) {
