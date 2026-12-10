@@ -332,8 +332,12 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
         {classroomMode && <Form key={classroomMode} className="top-gap" onSave={classroomAuth} label={classroomMode==='create'?'Create patient account':'Sign in'}>
           <Field label="Classroom alias" name="alias" autoComplete="username" autoCapitalize="none" spellCheck={false}
             minLength={3} maxLength={24} pattern="[A-Za-z][A-Za-z0-9\-]{2,23}" required/>
-          <Field label="Classroom password" name="password" type="password" minLength={10} maxLength={128}
-            autoComplete={classroomMode==='create'?'new-password':'current-password'} required/>
+          <AuthField label="Classroom password" name="password" type="password" minLength={10} maxLength={128}
+            autoComplete={classroomMode==='create'?'new-password':'current-password'} required
+            onFocus={() => setPasswordActive(true)}
+            onValueChange={v => { setPasswordDraft(v); if (v) setPasswordActive(true); }}
+            check={field => passwordProblem(field.value, classroomMode !== 'create')}/>
+          {classroomMode === 'create' && (passwordActive || passwordDraft.length > 0) && <PasswordChecklist value={passwordDraft}/>}
         </Form>}
       </section>
     </div>
@@ -357,7 +361,8 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
         {view === 'register' && <><div className="role-select" aria-label="Account role">{[['patient','Patient',UserRound],['doctor','Doctor',Stethoscope]].map(([key,text,Icon]: any) => <button type="button" key={key}
           className={key===role ? 'chosen' : ''} aria-pressed={key===role} onClick={() => setRole(key)}><Icon size={19}/>{text}</button>)}</div>
           <AuthField label="Full name" name="name" autoComplete="name" maxLength={200} required
-            check={field => field.value.trim() ? '' : 'Enter your full name.'}/></>}
+            check={field => !field.value.trim() ? 'Enter your full name.'
+              : (field.value.match(/\p{L}/gu)?.length ?? 0) < 2 ? 'Enter your full name using at least 2 letters.' : ''}/></>}
         {view !== 'reset' && view !== 'verify_otp' && <EmailField signIn={view === 'login'}
           defaultValue={view === 'forgot' ? resetEmail : undefined}/>}
         {view === 'verify_otp' && <>
