@@ -11,10 +11,11 @@ function trimInput(event: React.FormEvent<HTMLInputElement>) {
   if (field.value !== value) field.value = value;
 }
 
-function AuthField({ check, hint, clean, ...props }: {
+function AuthField({ check, hint, clean, onValueChange, ...props }: {
   check: (input: HTMLInputElement) => string;
-  hint?: string;
+  hint?: React.ReactNode;
   clean?: (event: React.FormEvent<HTMLInputElement>) => void;
+  onValueChange?: (value: string) => void;
   [key: string]: any;
 }) {
   const [issue, setIssue] = useState('');
@@ -25,18 +26,47 @@ function AuthField({ check, hint, clean, ...props }: {
     setIssue(problem);
   }
   return <Field {...props} aria-invalid={Boolean(issue) || undefined}
-    hint={issue ? <span role="alert">{issue}</span> : hint}
+    hint={issue ? <span className="auth-field-error" role="alert">{issue}</span> : hint}
     onInvalid={(event: React.FormEvent<HTMLInputElement>) => validate(event.currentTarget)}
     onBlur={(event: React.FocusEvent<HTMLInputElement>) => validate(event.currentTarget)}
     onInput={(event: React.FormEvent<HTMLInputElement>) => {
       clean?.(event);
-      if (issue) validate(event.currentTarget);
+      const field = event.currentTarget;
+      onValueChange?.(field.value);
+      if (field.value.length > 0 || issue) validate(field);
       else {
-        const field = event.currentTarget;
         field.setCustomValidity('');
         field.setCustomValidity(check(field));
       }
     }}/>;
+}
+
+function passwordProblem(value: string, isLogin: boolean) {
+  if (!value) return 'Enter your password.';
+  if (isLogin) return '';
+  if (value.length < 10) return 'Use at least 10 characters.';
+  if (!/[A-Z]/.test(value)) return 'Add at least 1 uppercase letter (A–Z).';
+  if (!/[a-z]/.test(value)) return 'Add at least 1 lowercase letter (a–z).';
+  if (!/[0-9]/.test(value)) return 'Add at least 1 number (0–9).';
+  if (!/[^A-Za-z0-9\s]/.test(value)) return 'Add at least 1 special character (such as ! @ # -).';
+  if (new Set(value).size < 5) return 'Use at least 5 unique characters.';
+  return '';
+}
+
+function PasswordChecklist({ value }: { value: string }) {
+  const rules = [
+    ['10+ chars', value.length >= 10],
+    ['Uppercase (A–Z)', /[A-Z]/.test(value)],
+    ['Lowercase (a–z)', /[a-z]/.test(value)],
+    ['Number (0–9)', /[0-9]/.test(value)],
+    ['Special (!@#…)', /[^A-Za-z0-9\s]/.test(value)],
+    ['5+ unique chars', new Set(value).size >= 5],
+  ] as const;
+  return <ul className="auth-checklist" aria-label="Password requirements">
+    {rules.map(([label, ok]) => <li key={label} className={ok ? 'met' : ''}>
+      <span aria-hidden="true">{ok ? '✓' : '○'}</span> {label}
+    </li>)}
+  </ul>;
 }
 
 function EmailField({ defaultValue, signIn = false }: {defaultValue?: string; signIn?: boolean}) {
@@ -187,6 +217,11 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
   const [busy, setBusy] = useState(false);
   const [resetEmail, setResetEmail] = useState('');
   const [otpResetToken, setOtpResetToken] = useState('');
+  const [passwordDraft, setPasswordDraft] = useState('');
+  const [passwordActive, setPasswordActive] = useState(false);
+  const [councilDraft, setCouncilDraft] = useState('');
+  const [regDraft, setRegDraft] = useState('');
+  const [certActive, setCertActive] = useState(false);
 
   const view = token ? 'reset' : mode;
   const specs: any = {
@@ -207,6 +242,7 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
   }
   function go(next: string) {
     setMessage(''); setNeedsCode(false); setMode(next);
+    setPasswordDraft(''); setPasswordActive(false); setCouncilDraft(''); setRegDraft(''); setCertActive(false);
     if (next === 'login') { setResetEmail(''); setOtpResetToken(''); clearRegisterEntry(); }
     if (window.location.hash.startsWith('#reset=')) history.replaceState(null, '', window.location.pathname);
     setToken('');
@@ -331,21 +367,40 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
           <Field label="6-digit verification code" name="otp" autoComplete="one-time-code"
             pattern="[0-9]{6}" inputMode="numeric" maxLength={12} onInput={trimInput} required/>
         </>}
-        {view !== 'forgot' && view !== 'verify_otp' && <AuthField label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
-          autoComplete={view==='login'?'current-password':'new-password'} required
-          check={field => !field.value ? 'Enter your password.' : view !== 'login' && field.value.length < 10 ? 'Use at least 10 characters.' : ''}
-          hint={view==='register'?'At least 10 characters. Choose a unique password.':undefined}/>}
+        {view !== 'forgot' && view !== 'verify_otp' && <>
+          <AuthField label={view==='reset'?'New password':'Password'} name="password" type="password" minLength={view==='login'?undefined:10} maxLength={128}
+            autoComplete={view==='login'?'current-password':'new-password'} required
+            onFocus={() => setPasswordActive(true)}
+            onValueChange={v => { setPasswordDraft(v); if (v) setPasswordActive(true); }}
+            check={field => passwordProblem(field.value, view === 'login')}
+            hint={passwordActive && (view==='register' || view==='reset') ? 'At least 10 characters with uppercase, lowercase, number, special character, and 5+ unique characters.' : undefined}/>
+          {(view === 'register' || view === 'reset') && (passwordActive || passwordDraft.length > 0) && <PasswordChecklist value={passwordDraft}/>}
+        </>}
         {view==='register' && role==='doctor' && <>
           <AuthField label="Issuing State Medical Council" name="council" required maxLength={120}
-            hint="Use the name printed on your certificate, such as Gujarat Medical Council."
+            onFocus={() => setCertActive(true)}
+            onValueChange={v => { setCouncilDraft(v); if (v) setCertActive(true); }}
+            hint={certActive || councilDraft.length > 0 ? 'Enter the council name as printed on your certificate (e.g., Maharashtra Medical Council or Gujarat Medical Council).' : undefined}
             check={field => (field.value.match(/\p{L}/gu)?.length ?? 0) < 2 || !/^[\p{L}\p{M}\p{N} .,&'’()-]+$/u.test(field.value.trim())
               ? 'Enter the issuing council name as printed on your certificate.' : ''}/>
           <AuthField label="Professional registration number" name="registration" required maxLength={75}
             spellCheck={false} autoCapitalize="none" autoCorrect="off"
-            hint="Copy the number and any prefix from your certificate. Format checks do not verify a license; your doctor account stays pending until reviewed."
+            onFocus={() => setCertActive(true)}
+            onValueChange={v => { setRegDraft(v); if (v) setCertActive(true); }}
+            hint={certActive || regDraft.length > 0 ? 'Copy the number and any prefix from your certificate (e.g., MMC/2019/048215 or DMC-84219). Format checks do not verify a license; your doctor account stays pending until reviewed.' : undefined}
             check={field => !field.value.trim() ? 'Enter the registration number printed on your certificate.'
-              : !/^[a-z0-9][a-z0-9 ./()-]{0,74}$/i.test(field.value.trim()) || !/[0-9]/.test(field.value)
-                ? 'Use the letters, digits, spaces and separators shown on your certificate. Include the number.' : ''}/>
+              : !/[0-9]/.test(field.value)
+                ? 'Include the registration number digits from your certificate (e.g., MMC/2019/048215 or DMC-84219).'
+                : !/^[a-z0-9][a-z0-9 ./()-]{0,74}$/i.test(field.value.trim())
+                  ? 'Use only letters, digits, spaces, and separators (/ . - ( )) shown on your certificate (e.g., MMC/2019/048215).' : ''}/>
+          {(certActive || councilDraft.length > 0 || regDraft.length > 0) && <div className="cert-example-box">
+            <strong>Medical certificate format examples</strong>
+            <p>Issuing Council: <code>Maharashtra Medical Council</code>, <code>Delhi Medical Council</code>, <code>Gujarat Medical Council</code></p>
+            <p>Registration No.: <code>MMC/2019/048215</code> · <code>DMC-84219</code> · <code>2021/05/12345</code></p>
+            {(councilDraft.trim() || regDraft.trim()) && <p className="cert-live-preview">
+              Preview: <code>{councilDraft.trim() || 'Council name'}</code> · <code>{regDraft.trim() || 'Prefix/Number'}</code>
+            </p>}
+          </div>}
         </>}
         {view === 'register' && role === 'patient' && <div>
           <label className="check"><input type="checkbox" name="nexa_consent" value="public-wellness-v1"/> I’m 18+ and agree to optional Gemini for reviewed wellness sources, if invited.</label>
