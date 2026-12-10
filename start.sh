@@ -11,6 +11,7 @@ Usage: ./start.sh [mode] [options]
 Modes:
   demo          Start local demo mode (default): http://127.0.0.1:3000 (API :8000)
   normal        Start normal local mode: http://localhost:3000 (API :8000)
+  supabase      Start local UI + API connected to .env Supabase PostgreSQL
   admin [mode]  Start Local Admin Console (delegates to demo or normal)
   stop          Stop running local PostgreSQL clusters and WellNexa ports (3000/8000)
 
@@ -26,7 +27,7 @@ OPEN_BROWSER=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
-    demo|normal|admin|stop)
+    demo|normal|supabase|admin|stop)
       if [[ "$MODE" == "admin" && ( "$1" == "demo" || "$1" == "normal" ) ]]; then
         SUBMODE="$1"
       else
@@ -112,6 +113,44 @@ else
     VENV_PY=".venv/bin/python"
   fi
   "$VENV_PY" -m pip install -r requirements.lock
+fi
+
+if [[ "$MODE" == "supabase" ]]; then
+  if [[ ! -f ".env" ]]; then
+    echo "Error: .env file not found. Copy .env.example to .env and set DATABASE_URL." >&2
+    exit 1
+  fi
+  APP_URL="http://127.0.0.1:3000"
+  echo "Starting WellNexa local app connected to .env Supabase PostgreSQL at $APP_URL (API http://127.0.0.1:8000)..."
+  echo "Note: Reads and writes go directly to the DATABASE_URL configured in .env."
+  if [[ "$OPEN_BROWSER" -eq 1 ]]; then
+    (
+      sleep 4
+      if command -v cmd.exe >/dev/null 2>&1; then
+        cmd.exe /c start "" "$APP_URL" >/dev/null 2>&1 || true
+      elif command -v xdg-open >/dev/null 2>&1; then
+        xdg-open "$APP_URL" >/dev/null 2>&1 || true
+      elif command -v open >/dev/null 2>&1; then
+        open "$APP_URL" >/dev/null 2>&1 || true
+      fi
+    ) &
+  fi
+  export WELLNEXA_ENV="development"
+  export ENVIRONMENT="local"
+  export WELLNEXA_DEMO="0"
+  export WELLNEXA_PUBLIC_URL="http://127.0.0.1:8000"
+  export FRONTEND_URL="http://127.0.0.1:3000"
+  export ALLOWED_ORIGINS="http://127.0.0.1:3000,http://localhost:3000"
+  export NEXT_PUBLIC_API_URL="http://127.0.0.1:8000"
+  export NEXT_PUBLIC_WELLNEXA_SAME_ORIGIN_AUTH="0"
+
+  "$VENV_PY" -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --no-access-log &
+  API_PID=$!
+  node node_modules/next/dist/bin/next dev frontend -H 127.0.0.1 -p 3000 &
+  WEB_PID=$!
+  trap 'kill "$API_PID" "$WEB_PID" 2>/dev/null || true' INT TERM EXIT
+  wait "$API_PID" "$WEB_PID"
+  exit $?
 fi
 
 if [[ "$MODE" == "demo" ]]; then
