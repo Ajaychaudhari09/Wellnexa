@@ -26,7 +26,7 @@ def test_metadata_covers_pg_baseline():
     ddl = "\n".join(str(CreateTable(t).compile(dialect=dialect)) for t in metadata.sorted_tables)
     indexes = {i.name: str(CreateIndex(i).compile(dialect=dialect))
                for t in metadata.tables.values() for i in t.indexes}
-    assert len(indexes) == 6
+    assert len(indexes) == 9
     assert "BIGSERIAL" in ddl
     assert "version INTEGER" in ddl
     assert "storage_path TEXT" in ddl
