@@ -35,7 +35,7 @@ FITNESS = re.compile(r"\b(?:fitness|activity(?! level)|health connect|pedometer|
 VITAL = re.compile(r"\b(?:vitals?|blood pressure|bp|pulse|heart rate|(?:glucose|blood sugar) (?:reading|log|measurement))\b")
 WELLNESS = re.compile(r"\b(?:mood|stress|mental wellness|mental health check[- ]?ins?|wellness check[- ]?ins?|journal)\b")
 MEDICINE = re.compile(r"\b(?:medicines?|medications?|meds|dawai|dava|dawa|prescriptions?|adherence|doses?|refills?|did i take)\b")
-DASHBOARD = re.compile(r"\b(?:dashboard|health overview|health summary)\b")
+DASHBOARD = re.compile(r"\b(?:dashboard|health overview|health summary|summari[sz]e my health)\b")
 TIME_CONTEXT = re.compile(r"\b(?:today|yesterday|latest|recent|history|trend|logged|tracking|last|past)\b|\d{4}-\d{2}-\d{2}")
 RELATIVE_WINDOW = re.compile(r"\b(?:last|past|previous)\s+(7|seven|30|thirty)\s+days\b")
 LAB_REPORT = re.compile(r"\b(?:lab(?:oratory)? (?:reports?|results?|tests?|values?)|(?:blood|urine) (?:tests?|reports?|work)|"
@@ -509,6 +509,8 @@ def summarize(db, owner, wording):
     if is_vital:
         result.append(_vital_summary(db, owner, wording, today, _requested(wording, VITAL_METRICS)))
     if dashboard:
+        result.extend(_lab_summary(db, owner, "latest confirmed lab reports", today))
+        result.append(_vital_summary(db, owner, wording, today, VITAL_METRICS))
         result.extend((_fitness_summary(db, owner, wording, today, ["steps", "water", "sleep"]),
                        _food_summary(db, owner, wording, today),
                        _wellness_summary(db, owner, wording, today),

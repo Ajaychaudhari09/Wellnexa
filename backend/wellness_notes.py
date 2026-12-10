@@ -1,4 +1,6 @@
 """Small, reviewed public education additions; never sent to Gemini."""
+import re
+
 from .evidence import Passage
 
 PRACTICAL_NOTES = {
@@ -44,3 +46,43 @@ EXTRA_BY_TOPIC = {
     "iron": Passage("Iron in food", "https://ods.od.nih.gov/factsheets/Iron-Consumer/", "NIH Office of Dietary Supplements",
             "Your body uses iron to make hemoglobin, the protein that carries oxygen in red blood cells. Food sources include beans, lentils, iron-fortified cereals, lean meat and seafood. Pairing plant sources with vitamin C foods such as citrus or peppers can improve absorption. Symptoms or blood tests that suggest low iron should be discussed with a clinician rather than self-treating with supplements."),
 }
+
+MEAL_PLAN = re.compile(r"\b(?:(?:meal|diet|food) (?:plans?|planner|planning)|plan (?:my |some |a day of )?meals|(?:breakfast|lunch|dinner) ideas)\b")
+WELLNESS_PLAN = re.compile(r"\b(?:(?:mental wellness|stress|calming|self-care|grounding) (?:plans?|routine|exercise)|"
+                           r"(?:manage|cope with|ease) (?:everyday |daily |my )?stress|mental wellness check-in)\b")
+DIET_URL = "https://www.who.int/news-room/fact-sheets/detail/healthy-diet"
+STRESS_GUIDE = Passage(
+    "Doing What Matters in Times of Stress",
+    "https://www.who.int/publications/i/item/9789240003927",
+    "World Health Organization",
+    "This WHO guide offers practical skills to practise for a few minutes a day to cope with everyday stress.",
+)
+REQUIRES_PERSONAL_DIET = re.compile(
+    r"\b(?:allerg\w*|intolera\w*|celiac|coeliac|gluten[- ]free|diabet\w*|"
+    r"kidney|renal|pregnan\w*|eating disorder|underweight|prescribed diet|fasting|"
+    r"lose (?:weight|\d+)|rapid weight loss|calorie deficit|\d+\s*(?:kcal|calories))\b"
+)
+
+
+def planning_topic(question):
+    if MEAL_PLAN.search(question):
+        return "meal"
+    if WELLNESS_PLAN.search(question):
+        return "stress"
+    return None
+
+
+def planning_note(topic, question, source):
+    if source.get("publisher") != "World Health Organization":
+        return None
+    if topic == "meal" and source.get("url") == DIET_URL and source.get("title") == "Healthy diet":
+        if REQUIRES_PERSONAL_DIET.search(question):
+            return "I can explain general food groups, but I can’t tailor a plan to a medical condition, allergy, or restrictive intake target. Follow your clinician’s or registered dietitian’s guidance."
+        return ("One-day meal plan example (plant-based): Breakfast: oats with fruit and plain fortified soy yogurt. "
+                "Lunch: dal, whole-wheat roti and seasonal vegetables. Dinner: chickpeas with brown rice and mixed vegetables. "
+                "Swap meals for familiar foods you tolerate. This is a starting point, not an individually prescribed diet or calorie target.")
+    if topic == "stress" and source == STRESS_GUIDE.citation():
+        return ("A short everyday stress check-in: Pause and notice what you’re feeling. Feel your feet on the floor and notice what you can see or hear. "
+                "Choose one small action you can do next, or reach out to someone you trust. "
+                "If stress keeps interfering with daily life, consider talking with a mental health professional. This is a coping exercise, not therapy.")
+    return None

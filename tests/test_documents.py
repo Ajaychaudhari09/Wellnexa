@@ -12,7 +12,6 @@ from backend.main import app
 from backend.store import connect, entries, initialize
 
 HEAD = {"X-WellNexa-Request": "1"}
-PASS = "Magnolia-lantern-2049!"
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +34,7 @@ def register_patient():
     res = c.post("/api/auth/register", json={
         "name": f"DocPatient {tok}",
         "email": f"{tok}@demo.example",
-        "password": PASS,
+        "password": "Qa9!" + uuid4().hex,
         "role": "patient",
     })
     assert res.status_code == 201, res.text
@@ -715,3 +714,71 @@ def test_tabular_document_fills_editable_candidate_without_saving(category, prin
     assert {key: candidate[key] for key in expected} == expected
     assert candidate["source_text"] == printed.splitlines()[-1]
     assert not [r for r in patient.get("/api/health/workspace").json()["rows"] if r["kind"] in ("lab", "prescription")]
+
+
+@pytest.mark.parametrize(("header", "row", "expected"), [
+    ("Investigation | Units | Observed value | Biological reference interval",
+     "TSH | mIU/L | 2.4 | 0.4 to 4.0", ("TSH", 2.4, "mIU/L", 0.4, 4.0)),
+    ("Test  Unit  Result  Flag  Reference range",
+     "ALT  U/L  84  H  7-56", ("ALT", 84, "U/L", 7., 56.)),
+    ("Reference interval | Analyte | Result | Units",
+     "70-99 | Fasting glucose | 102 | mg/dL", ("Fasting glucose", 102, "mg/dL", 70., 99.)),
+    ("Test | Result | Unit | Reference range",
+     "RBC | 3 | /HPF | 0 to 2", ("RBC", 3, "/HPF", 0., 2.)),
+    ("Parameter | Results | Units | Ref. range",
+     "Troponin I | 8 | ng/L | < 15", ("Troponin I", 8, "ng/L", None, None)),
+])
+def test_lab_table_uses_named_columns_without_inventing_values(header, row, expected):
+    from backend.ocr_worker import extract
+
+    body = make_pdf(f"Diagnostic results\nCollection date: 2026-12-01\n{header}\n{row}\n\nInterpretation: Sample note.")
+    result = extract(body, "application/pdf", "report")
+    assert result["report_review_mode"] == "lab"
+    assert len(result["candidates"]) == 1
+    candidate = result["candidates"][0]
+    assert tuple(candidate[key] for key in ("name", "value", "unit", "low", "high")) == expected
+    assert candidate["day"] == "2026-12-01"
+    assert candidate["status"] == "needs_review"
+
+
+def test_lab_table_does_not_convert_qualitative_results_or_imaging_to_numbers():
+    from backend.ocr_worker import extract
+
+    header = "Test | Result | Unit | Reference range"
+    for text in (f"URINALYSIS\n{header}\nUrine glucose | Negative | mg/dL | Negative",
+                 f"X-RAY CHEST\n{header}\nCreatinine | 1.2 | mg/dL | 0.6-1.3"):
+        result = extract(make_pdf(text), "application/pdf", "report")
+        assert not result["candidates"]
+
+
+def test_qualitative_lab_results_prefill_only_a_private_note():
+    from backend.ocr_worker import extract
+
+    body = make_pdf("URINALYSIS\nTest | Result\nUrine glucose | Negative\nProtein | Trace")
+    result = extract(body, "application/pdf", "report")
+    assert result["report_review_mode"] == "narrative"
+    assert result["candidates"] == []
+    assert result["report_sections"] == [{
+        "label": "Reported qualitative results", "text": "Urine glucose: Negative\nProtein: Trace", "source_page": 1,
+    }]
+
+
+def test_same_scan_can_be_uploaded_as_a_prescription_after_report():
+    patient, _ = register_patient()
+    content = make_pdf("SYNTHETIC PRESCRIPTION\nSyntheticDrops 0.5% eye drops: 1 drop in left eye twice daily for 5 days")
+    def upload(category):
+        return patient.post("/api/health/documents", data={"category": category},
+                            files={"file": ("synthetic-drops.pdf", content, "application/pdf")})
+    report = upload("report")
+    prescription = upload("prescription")
+    assert report.status_code == prescription.status_code == 202
+    assert report.json()["id"] != prescription.json()["id"]
+    assert upload("prescription").status_code == 409
+    assert files.run_one() and files.run_one()
+    review = patient.get(f"/api/health/documents/{prescription.json()['id']}").json()
+    assert review["type"] == "prescription"
+    candidate = review["candidates"][0]
+    assert (candidate["dose"], candidate["frequency"], candidate["duration"]) == (
+        "1 drop in left eye", "twice daily", "5 days")
+    report_review = patient.get(f"/api/health/documents/{report.json()['id']}").json()
+    assert report_review["type"] == "report" and not report_review["candidates"]

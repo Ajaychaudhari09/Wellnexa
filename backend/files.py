@@ -133,7 +133,7 @@ def upload(file: UploadFile = File(), category: Literal["report", "prescription"
                              WHERE s.id=? AND s.user_id=? AND s.revoked=0 AND s.expires>? AND u.role='patient'""",
                           (user["session"], ident, now())).fetchone():
             raise HTTPException(401, "Sign in again to upload this document.")
-        existing = next((item for item in entries(db, ident, ["document"]) if item.get("sha256") == digest), None)
+        existing = next((item for item in entries(db, ident, ["document"]) if item.get("sha256") == digest and item.get("type") == category), None)
         if existing:
             return JSONResponse({"detail": "This file has already been uploaded.", "existing_id": existing["id"]}, 409)
         pending = db.execute("""SELECT count(*) FROM documents d JOIN entries e ON e.id=d.id

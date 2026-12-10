@@ -8,13 +8,16 @@ import { NexaMascot } from './nexa-mascot';
 import './nexa-chat.css';
 
 const topics = [
-  { label: 'Food', question: 'What should I eat?' },
+  { label: 'Meal plan', question: 'Give me a simple one-day vegetarian meal plan' },
+  { label: 'Mental wellness', question: 'Guide me through a short everyday stress routine' },
   { label: 'Sleep', question: 'What supports healthy sleep?' },
   { label: 'Activity', question: 'What counts as physical activity?' },
   { label: 'Nutrition', question: 'What foods contain protein and fiber?' },
   { label: 'Hydration', question: 'What are practical tips for staying hydrated?' },
 ];
 const recordExamples = [
+  'Summarize my saved health overview',
+  'Summarize my latest confirmed lab report',
   'Show my fitness over the past 7 days',
   'Show my mood and stress check-ins',
   'Show my medicine doses today',

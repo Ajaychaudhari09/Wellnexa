@@ -12,7 +12,7 @@ from .care import patient
 from .health import get_profile, lab_status, owned, save
 from .nexa_navigation import navigation_answer
 from .store import audit, connect, entries, nexa_provider_choice, operator_policy, set_nexa_provider_choice, unpack
-from .wellness_notes import EXTRA_BY_TOPIC, PRACTICAL_NOTES
+from .wellness_notes import DIET_URL, EXTRA_BY_TOPIC, PRACTICAL_NOTES, STRESS_GUIDE, planning_note, planning_topic
 
 router = APIRouter(prefix="/api/education", tags=["Education"])
 NOTICE = "For general education. For personal medical or nutrition advice, talk to a qualified clinician."
@@ -184,6 +184,7 @@ def advice(db, owner, question, allow_records, deferred=None, *, previous_source
         expanded = ml.INTENT_CLASSIFIER.predict(" ".join(evidence.terms(question)))
         if not expanded["fallback"] and expanded["confidence"] > intent_info["confidence"]:
             intent_info = expanded
+    planner = planning_topic(evidence.normalized(question)) if not previous_source and not allow_records else None
     personal = _record_evidence(db, owner, question) if allow_records else []
     model = None
     if personal:
@@ -198,7 +199,10 @@ def advice(db, owner, question, allow_records, deferred=None, *, previous_source
         reviewed = [p for p in evidence.catalog(rows)
                     if not (REFUSE.search(p.summary) or emergency(p.summary) or crisis(p.summary))]
         urls = {p.url for p in reviewed}
-        topic_question = previous_source["title"] if previous_source else question
+        if (planner == "stress" or (previous_source and previous_source == STRESS_GUIDE.citation())) and STRESS_GUIDE.url not in urls:
+            reviewed.append(STRESS_GUIDE)
+        topic_question = previous_source["title"] if previous_source else (
+            "healthy diet" if planner == "meal" else STRESS_GUIDE.title if planner == "stress" else question)
         query_terms = set(evidence.terms(topic_question))
         reviewed.extend(p for topic, p in EXTRA_BY_TOPIC.items()
                         if (topic in query_terms or (previous_source and p.citation() == previous_source))
@@ -207,8 +211,10 @@ def advice(db, owner, question, allow_records, deferred=None, *, previous_source
             # Revalidate the prior citation against the current review catalog.
             # The chat's previous answer, question and records never enter retrieval.
             reviewed = [p for p in reviewed if p.citation() == previous_source]
+        elif planner:
+            reviewed = [p for p in reviewed if p.url == (DIET_URL if planner == "meal" else STRESS_GUIDE.url)]
         chosen, public_labels = evidence.retrieve(topic_question, reviewed, intent=intent_info["intent"])
-        if not allow_records and not previous_source and chosen and public_labels:
+        if not planner and not allow_records and not previous_source and chosen and public_labels:
             # The optional model only receives approved public evidence and labels derived
             # from approved public titles, not the question, identifier, or saved records.
             if deferred is not None:
@@ -234,7 +240,7 @@ def answer_budget(question):
         return 350
     if DETAIL.search(phrasing):
         return 500
-    if len(phrasing.split()) >= 12 or MORE.search(phrasing):
+    if len(phrasing.split()) >= 12 or MORE.search(phrasing) or nexa_records.DASHBOARD.search(phrasing):
         return 350
     return 200
 
@@ -260,7 +266,14 @@ def _answer(chosen, intent_info, model=None, layout=None, *, question=""):
     if parts and question:
         # Expanded local education is tied to exact source identities. It never
         # changes the Gemini payload, never sends records, and never pads a reply.
+        question_terms = evidence.normalized(question)
+        planner = planning_topic(question_terms) if not any(source.get("record") for source in sources) else None
         for number, source in enumerate(sources, 1):
+            plan = planning_note(planner, question_terms, source)
+            if plan and len(plan.split()) + 1 <= remaining:
+                parts.append(f"{plan} [{number}]")
+                remaining -= len(plan.split()) + 1
+                continue
             note = PRACTICAL_NOTES.get(source.get("url"))
             if not note or (source.get("title"), source.get("publisher")) != (note["title"], note["publisher"]):
                 continue

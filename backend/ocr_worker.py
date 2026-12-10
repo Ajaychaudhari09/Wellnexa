@@ -78,9 +78,13 @@ def collected_day(text):
     return next(iter(values)) if len(values) == 1 else None
 
 
+def normalize_lab_text(text):
+    literal_power = re.sub(r"10([³⁶⁹¹²]+)", lambda m: "10^" + unicodedata.normalize("NFKC", m[1]), text)
+    return unicodedata.normalize("NFKC", literal_power).replace("−", "-").replace("∕", "/").replace("×", "x")
+
+
 def lab_candidate(line, day):
-    literal_power = re.sub(r"10([³⁶⁹¹²]+)", lambda m: "10^" + unicodedata.normalize("NFKC", m[1]), line)
-    clean = unicodedata.normalize("NFKC", literal_power).replace("−", "-").replace("∕", "/").replace("×", "x")
+    clean = normalize_lab_text(line)
     match = LAB_LINE.fullmatch(clean) or LAB_RANGE_THEN_UNIT.fullmatch(clean)
     if not match:
         return None
@@ -111,6 +115,75 @@ def lab_candidate(line, day):
         result["day"] = day
     repaired = any("O" in (match[key] or "").upper() for key in ("value", "low", "high"))
     return result, repaired
+
+
+# Match columns by their printed heading, not by a numeric position guess.
+LAB_COLUMNS = {
+    "name": {"test", "test name", "investigation", "analyte", "parameter", "component"},
+    "value": {"result", "results", "value", "observed value", "observed result", "measured value"},
+    "unit": {"unit", "units", "measurement unit"},
+    "range": {"reference", "reference range", "reference interval", "normal range", "ref range",
+              "ref interval", "biological reference interval", "biological reference range"},
+}
+
+
+def table_cells(line):
+    if "|" in line:
+        return [cell.strip() for cell in line.strip().removeprefix("|").removesuffix("|").split("|")]
+    return re.split(r"\s{2,}|\t+", line.strip())
+
+
+def lab_columns(line, qualitative=False):
+    cells = table_cells(line)
+    layout = {}
+    for i, cell in enumerate(cells):
+        label = " ".join(cell.casefold().replace(".", "").split())
+        for key, names in LAB_COLUMNS.items():
+            if label in names:
+                if key in layout:
+                    return None
+                layout[key] = i
+    required = {"name", "value"} if qualitative else {"name", "value", "unit"}
+    return (len(cells), layout) if required <= layout.keys() else None
+
+
+def table_lab_candidate(line, columns, day):
+    size, fields = columns
+    cells = table_cells(line)
+    if len(cells) != size:
+        return None
+    label, value, unit = (cells[fields[key]] for key in ("name", "value", "unit"))
+    if not label or not re.fullmatch(NUMBER, normalize_lab_text(value)) or not UNITS.fullmatch(normalize_lab_text(unit)):
+        return None
+    # A comparison threshold or text range isn't a pair of numeric bounds.
+    printed = cells[fields["range"]] if "range" in fields else ""
+    printed = re.sub(r"\s+to\s+", "-", printed, flags=re.I).replace("−", "-")
+    bounds = re.fullmatch(PRINTED_RANGE, printed)
+    return lab_candidate(f"{label}: {value} {unit}" + (f" {printed}" if bounds else ""), day)
+
+
+
+def qualitative_lab_section(text, page_num):
+    columns, lines = None, []
+    acceptable = {"negative", "positive", "trace", "detected", "not detected",
+                  "reactive", "non-reactive", "nonreactive", "indeterminate", "equivocal"}
+    for line in text.splitlines():
+        if found := lab_columns(line, qualitative=True):
+            columns = found
+            continue
+        if SECTION_HEADER.fullmatch(line.strip()):
+            columns = None
+        if not columns:
+            continue
+        size, fields = columns
+        cells = table_cells(line)
+        if len(cells) == size:
+            name, result = (cells[fields[key]] for key in ("name", "value"))
+            if 2 <= len(name) <= 75 and result.casefold() in acceptable:
+                lines.append(f"{name}: {result}")
+            if len(lines) >= 10:
+                break
+    return {"label": "Reported qualitative results", "text": "\n".join(lines)[:650], "source_page": page_num} if lines else None
 
 
 CLOCK = r"(?:[01][0-9]|2[0-3]):[0-5][0-9]"
@@ -342,8 +415,20 @@ def infer_report_type(candidates):
 def parse(text, kind, page_num=1):
     result = []
     day = collected_day(text) if kind == "report" else None
+    columns = None
     for idx, line in enumerate(text.splitlines()):
-        if kind == "report" and (parsed_lab := lab_candidate(line, day)):
+        parsed_lab = None
+        if kind == "report":
+            if found := lab_columns(line):
+                columns = found
+                continue
+            if SECTION_HEADER.fullmatch(line.strip()):
+                columns = None
+            if columns and len(table_cells(line)) == columns[0]:
+                parsed_lab = table_lab_candidate(line, columns, day)
+            else:
+                parsed_lab = lab_candidate(line, day)
+        if parsed_lab:
             detected, repaired = parsed_lab
             result.append({
                 **detected,
@@ -395,6 +480,12 @@ def extract(raw, media, kind):
                 if time.monotonic() >= stop:
                     raise TimeoutError
                 text = page.get_text(sort=True)[:20000]
+                # Sorted PDF text can collapse the whitespace used as column separators.
+                # Prefer source-order text only when a complete lab table heading is present.
+                if kind == "report" and text.strip() and not any(lab_columns(line, qualitative=True) for line in text.splitlines()):
+                    original = page.get_text()[:20000]
+                    if any(lab_columns(line, qualitative=True) for line in original.splitlines()):
+                        text = original
                 if text.strip():
                     pages.append({"text": text, "confidence": None, "mode": "PDF text"})
                     continue
@@ -424,25 +515,30 @@ def extract(raw, media, kind):
     else:
         report_type = next(iter(headings), None)
     sections = [section for page_num, text in readable for section in narrative_sections(text, page_num)][:5]
-    if report_type not in NARRATIVE_TYPES and (report_type is not None or not sections):
+    has_lab_columns = any(lab_columns(line) for _, text in readable for line in text.splitlines())
+    if report_type not in NARRATIVE_TYPES and (report_type is not None or not sections or has_lab_columns):
         numeric = [candidate for page_num, text in readable for candidate in parse(text, kind, page_num)][:100]
     else:
         numeric = []
     inferred = infer_report_type(numeric)
     if report_type is None:
-        report_type = inferred
+        report_type = "BLOOD_LAB" if numeric and has_lab_columns and inferred == "UNKNOWN" else inferred
     elif report_type == "BLOOD_LAB" and inferred != "UNKNOWN":
         report_type = inferred
     candidates = numeric if report_type not in NARRATIVE_TYPES else []
+    qualitative = ([part for page_num, text in readable if (part := qualitative_lab_section(text, page_num))][:5]
+                   if report_type not in NARRATIVE_TYPES - {"UNKNOWN"} else [])
     out = {"pages": pages, "candidates": candidates, "warnings": warnings, "report_type": report_type,
-           "report_review_mode": "narrative" if report_type in NARRATIVE_TYPES else "lab"}
+           "report_review_mode": "narrative" if report_type in NARRATIVE_TYPES or (qualitative and not candidates) else "lab"}
+    if qualitative:
+        out["report_sections"] = qualitative
     if report_type == "EYE_EXAM":
         eyes = [finding for page_num, text in readable for finding in eye_findings(text, page_num)][:50]
         if eyes:
             out["eye_findings"] = eyes
     if out["report_review_mode"] == "narrative":
-        out["report_sections"] = sections
-        if not sections and not out.get("eye_findings"):
+        out["report_sections"] = (qualitative + sections)[:5]
+        if not out["report_sections"] and not out.get("eye_findings"):
             warnings.append("No labeled findings or impression were recognized. Compare the original and enter a private note; nothing is inferred.")
     elif not candidates:
         warnings.append("No clear numeric result and unit were recognized. Compare the extracted text with the original before entering values.")

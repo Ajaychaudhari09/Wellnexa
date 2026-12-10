@@ -40,6 +40,25 @@ function DoseRow({ item, d, run }: any) {
   </div>;
 }
 
+function LabOverview({ results, go }: {results: any[]; go: (page: string) => void}) {
+  const latest = results.reduce((date, row) => row.day > date ? row.day : date, '');
+  if (!latest) return null;
+  const rows = results.filter(row => row.day === latest);
+  const withRange = rows.filter(row => Number.isFinite(row.low) && Number.isFinite(row.high) && row.low < row.high);
+  const outside = withRange.filter(row => row.value < row.low || row.value > row.high);
+  return <Card title="Lab results at a glance"
+    note={rows.length + (rows.length === 1 ? ' confirmed result' : ' confirmed results') + ' on ' + day(latest)}
+    action={<LinkButton onClick={() => go('records')}>View lab results</LinkButton>}>
+    <p>{withRange.length - outside.length} within the printed range · {outside.length} outside · {rows.length - withRange.length} without a comparable printed range</p>
+    {outside.slice(0, 3).map(row => <Row key={row.id} Icon={Activity} title={row.name}
+      note={row.value + ' ' + row.unit + ' · printed range ' + row.low + '–' + row.high}>
+      <Pill value={row.value < row.low ? 'Below range' : 'Above range'}/>
+    </Row>)}
+    {outside.length > 3 && <p className="muted">See lab results for the other {outside.length - 3}.</p>}
+    <p className="muted">This compares your saved results with their printed ranges. It isn’t a health score or diagnosis.</p>
+  </Card>;
+}
+
 export function Dashboard({ info, user, go, run }: any) {
   const name = user.name.trim().split(' ')[0];
   const active = info.appointments.filter((a: any) => a.when * 1000 > Date.now() && ['requested', 'approved', 'scheduled'].includes(a.status));
@@ -58,6 +77,7 @@ export function Dashboard({ info, user, go, run }: any) {
   const sleep = metricValue(fitness, 'sleep', today);
   const mood = rows.find((r: any) => r.kind === 'mood' && r.day === today);
   const vitals = rows.filter((r: any) => r.kind === 'vital').slice(0,3);
+  const labResults = rows.filter((r: any) => r.kind === 'lab' && r.document && r.day);
   const taken = info.doses.filter((r: any) => r.status === 'taken').length;
   const macros = info.nutrition;
   const calTarget = info.indicators.calorie_target;
@@ -67,7 +87,7 @@ export function Dashboard({ info, user, go, run }: any) {
     {label:'Water intake', value:water === null ? '—' : count(water) + ' L', detail:goals.water ? 'of ' + goals.water + ' L goal' : 'Logged today', icon:Droplets, destination:'fitness'},
     {label:'Sleep logged', value:sleep === null ? '—' : count(sleep) + ' hr', detail:goals.sleep ? 'of ' + goals.sleep + ' hr goal' : 'Logged today', icon:Moon, destination:'fitness'}
   ].filter((_, index) => [info.doses.length > 0, steps !== null, water !== null, sleep !== null][index]);
-  const hasDetails = hasActivity || next || info.doses.length > 0 || hasFood || vitals.length > 0 || mood;
+  const hasDetails = hasActivity || next || info.doses.length > 0 || hasFood || vitals.length > 0 || labResults.length > 0 || mood;
   return <div className="dashboard">
     <PageHead title={'Hello, ' + name + '.'}>
       <span className="date-chip"><CalendarDays size={17} aria-hidden="true"/>{day(today)}</span>
@@ -98,6 +118,7 @@ export function Dashboard({ info, user, go, run }: any) {
       <p>Use a quick action above to add your first record. Your activity will appear here as you go.</p>
     </section>}
     {hasDetails && <div className="grid dashboard-grid">
+      {labResults.length > 0 && <LabOverview results={labResults} go={go}/>}
       {hasActivity && <Card title="Activity overview" note="Your steps over the last 7 days" action={<LinkButton onClick={() => go('fitness')}>View activity</LinkButton>}>
         {steps !== null && <div className="chart-value"><strong>{count(steps)}</strong><span>steps today</span></div>}
         <Chart points={stepSeries} labels={labels(days)} legend="Total steps logged each day"/>
@@ -515,7 +536,8 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
   }, [state.data, state.error]);
   const isLab = (state.data?.type || doc.type) === 'report';
   const narrative = state.data?.report_review_mode === 'narrative';
-  const preparedNote = narrative && state.data ? sourceNoteDraft(state.data) : '';
+  const qualitative = state.data?.report_sections?.some((section: any) => section.label === 'Reported qualitative results');
+  const preparedNote = (narrative || qualitative) && state.data ? sourceNoteDraft(state.data) : '';
   const visibleNote = noteDraft ?? state.data?.review_note ?? preparedNote;
   return <Modal title={'Review ' + (state.data?.name || doc.name)} close={close} size="wide">
     {state.error && <><Alert danger>{state.error}</Alert><button type="button" className="button secondary small" onClick={() => setRevision(n => n + 1)}>Refresh document</button></>}
@@ -570,8 +592,8 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
           <pre>{p.text || 'No readable text on this page.'}</pre>
         </details>)}
       </section>}
-      {!['queued','running'].includes(item.status) && <details className="extracted" open={narrative || !item.candidates?.length || undefined}>
-        <summary>{narrative ? 'Review findings and impression' : 'Private reviewed document note'}</summary>
+      {!['queued','running'].includes(item.status) && <details className="extracted" open={narrative || qualitative || !item.candidates?.length || undefined}>
+        <summary>{qualitative ? 'Review qualitative results' : narrative ? 'Review findings and impression' : 'Private reviewed document note'}</summary>
         <p className="muted">Compare the draft with the original and correct any OCR mistakes. This stays with your private report. It doesn’t add a lab result, diagnose a condition, or create a reminder.</p>
         <Form label={narrative ? 'Confirm and save private note' : 'Save reviewed note'} onSave={async (v: any) => {
           await api('/health/documents/' + item.id + '/review-note', 'PATCH', {note: v.note});
@@ -579,7 +601,7 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
           setRevision(n => n + 1);
           change();
         }}>
-          {narrative && preparedNote && Boolean(item.review_note || noteDraft) && <button type="button" className="button secondary small" onClick={() => {
+          {(narrative || qualitative) && preparedNote && Boolean(item.review_note || noteDraft) && <button type="button" className="button secondary small" onClick={() => {
             const current = visibleNote.trim();
             if (current.includes(preparedNote)) return;
             const next = [current, preparedNote].filter(Boolean).join('\n\n');

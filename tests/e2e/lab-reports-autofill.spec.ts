@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -28,12 +29,13 @@ write_pdf("bone-report.pdf",
 )
 write_pdf("blood-report.pdf",
     "COMPLETE BLOOD COUNT\\nCollection date: 2026-12-01\\n"
-    "Hemoglobin | 13.6 | 12.0-15.5 | g/dL\\n"
+    "Test | Units | Observed value | Reference interval\\nHemoglobin | g/dL | 13.6 | 12.0 to 15.5\\n"
     "Platelets 240 K/uL (150-450)\\n"
 )
+write_pdf("urinalysis.pdf", "URINALYSIS\\nTest | Result\\nUrine glucose | Negative\\nProtein | Trace\\n")
 with fitz.open() as pdf:
     p = pdf.new_page()
-    p.insert_text((50, 60), "THYROID PROFILE\\nCollection date: 2026-12-01\\nTSH 2.4 mIU/L (0.4-4.0)\\n")
+    p.insert_text((50, 60), "THYROID PROFILE\\nCollection date: 2026-12-01\\nTSH 4.6 mIU/L (0.4-4.0)\\n")
     p.get_pixmap(matrix=fitz.Matrix(3, 3)).save(f"{out_dir}/thyroid-scan.png")
 `;
   execFileSync(py, ['-c', script, dir], { stdio: 'inherit' });
@@ -48,7 +50,7 @@ test('uploading kidney, bone, blood PDFs and scanned thyroid PNG autofills Lab f
     const unique = `labqa_${Date.now()}@demo.example`;
     await page.getByLabel('Full name').fill('Lab QA Patient');
     await page.getByLabel('Email address').fill(unique);
-    await page.getByLabel('Password', { exact: true }).fill('Magnolia-lantern-2049!');
+    await page.getByLabel('Password', { exact: true }).fill('Qa9!' + randomUUID());
     await page.getByRole('button', { name: 'Create account', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Hello, Lab\./ })).toBeVisible({ timeout: 15_000 });
     const verifyDialog = page.locator('dialog[open]');
@@ -93,7 +95,7 @@ test('uploading kidney, bone, blood PDFs and scanned thyroid PNG autofills Lab f
         file: 'thyroid-scan.png',
         typeLabel: 'Thyroid test',
         expectedInputs: [
-          { name: 'TSH', value: '2.4', unit: 'mIU/L', low: '0.4', high: '4' },
+          { name: 'TSH', value: '4.6', unit: 'mIU/L', low: '0.4', high: '4' },
         ],
         visibleResult: 'TSH',
       },
@@ -129,12 +131,28 @@ test('uploading kidney, bone, blood PDFs and scanned thyroid PNG autofills Lab f
     // Verify Overview / Dashboard reflects saved lab values & survives reload
     await page.getByRole('navigation', { name: 'Workspace sections' }).getByRole('button', { name: 'Overview', exact: true }).click();
     await expect(page.getByRole('heading', { name: 'Hello, Lab.' })).toBeVisible();
+    const overview = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Lab results at a glance' }) }).last();
+    await expect(overview.getByText(/confirmed results on/)).toBeVisible();
+    await expect(overview.getByText(/5 within the printed range · 2 outside · 1 without/)).toBeVisible();
+    await expect(overview.getByText('TSH', { exact: true })).toBeVisible();
+    await expect(overview.getByText('Above range', { exact: true })).toBeVisible();
     await page.reload();
+    await expect(overview.getByText(/5 within the printed range · 2 outside · 1 without/)).toBeVisible();
     await page.getByRole('navigation', { name: 'Workspace sections' }).getByRole('button', { name: 'Health records', exact: true }).click();
     await expect(page.getByText('Creatinine', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('25-OH Vitamin D', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('Platelets', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('TSH', { exact: true }).first()).toBeVisible();
+    await page.getByRole('button', { name: 'Upload report', exact: true }).click();
+    let dialog = page.getByRole('dialog', { name: 'Upload a medical report' });
+    await dialog.locator('input[type="file"]').setInputFiles(path.join(tmpDir, 'urinalysis.pdf'));
+    await dialog.getByRole('button', { name: 'Upload for review', exact: true }).click();
+    dialog = page.getByRole('dialog', { name: 'Review urinalysis.pdf' });
+    await expect(dialog.getByLabel('Findings / Impression (editable)')).toHaveValue(/Urine glucose: Negative\nProtein: Trace/);
+    await expect(dialog.getByLabel('Result value')).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Confirm and save private note' }).click();
+    await expect(dialog.getByText('Reviewed note saved.', { exact: true })).toBeVisible();
+
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
