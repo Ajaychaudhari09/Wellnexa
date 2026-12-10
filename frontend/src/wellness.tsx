@@ -302,8 +302,8 @@ const metrics = [
 
 export function Fitness({ info, change, version, go }: any) {
   const [syncRetry, retrySync] = useState(0);
-  const syncInfo = useLoad('/health/sync/status', version + syncRetry);
-  const mlTrends = useLoad('/health/analytics/trends', version);
+  const syncInfo = useLoad('/health/sync/status', version + syncRetry, true);
+  const mlTrends = useLoad('/health/analytics/trends', version, true);
   const [modal, setModal] = useState('');
   const [metric, setMetric] = useState<string>('steps');
   const [target, setTarget] = useState<any>(null);
@@ -417,7 +417,7 @@ export function Wellness({ info, change, version, go }: any) {
   const [prompt, setPrompt] = useState(0);
   const [timer, setTimer] = useState(0);
   const [endsAt, setEndsAt] = useState(0);
-  const journal = useLoad(tab === 'journal' ? '/health/journal' : null, version);
+  const journal = useLoad(tab === 'journal' ? '/health/journal' : null, version, true);
   const days = series(info.today,30);
   const data = info.rows.filter((r: any) => r.kind === 'mood');
   const week = weeklyCheckins(data, days.slice(-7));

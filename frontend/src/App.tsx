@@ -9,6 +9,9 @@ import './workspace-refinement.css';
 
 const loadPatient = () => import('./patient');
 const loadCare = () => import('./care');
+const loadWellness = () => import('./wellness');
+const loadAssistant = () => import('./assistant');
+const loadPatientSettings = () => import('./patient-settings');
 const Dashboard = lazy(() => loadPatient().then(module => ({default: module.Dashboard})));
 const Medicines = lazy(() => loadPatient().then(module => ({default: module.Medicines})));
 const Records = lazy(() => loadPatient().then(module => ({default: module.Records})));
@@ -16,12 +19,12 @@ const DoctorPortal = lazy(() => loadCare().then(module => ({default: module.Doct
 const PatientCare = lazy(() => loadCare().then(module => ({default: module.PatientCare})));
 const Feedback = lazy(() => import('./feedback').then(module => ({default: module.Feedback})));
 const AdminPortal = lazy(() => import('./local-admin').then(module => ({default: module.AdminPortal})));
-const Fitness = lazy(() => import('./wellness').then(module => ({default: module.Fitness})));
-const Nutrition = lazy(() => import('./wellness').then(module => ({default: module.Nutrition})));
-const Preventive = lazy(() => import('./wellness').then(module => ({default: module.Preventive})));
-const Wellness = lazy(() => import('./wellness').then(module => ({default: module.Wellness})));
-const Assistant = lazy(() => import('./assistant').then(module => ({ default: module.Assistant })));
-const PatientSettings = lazy(() => import('./patient-settings').then(module => ({default: module.PatientSettings})));
+const Fitness = lazy(() => loadWellness().then(module => ({default: module.Fitness})));
+const Nutrition = lazy(() => loadWellness().then(module => ({default: module.Nutrition})));
+const Preventive = lazy(() => loadWellness().then(module => ({default: module.Preventive})));
+const Wellness = lazy(() => loadWellness().then(module => ({default: module.Wellness})));
+const Assistant = lazy(() => loadAssistant().then(module => ({ default: module.Assistant })));
+const PatientSettings = lazy(() => loadPatientSettings().then(module => ({default: module.PatientSettings})));
 const NexaLauncher = lazy(() => import('./nexa-launcher').then(module => ({default: module.NexaLauncher})));
 
 const hosted = process.env.NEXT_PUBLIC_WELLNEXA_HOSTED === '1';
@@ -229,6 +232,12 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     }
     refreshWorkspace.current = load;
     void load();
+    const prefetch = setTimeout(() => {
+      void loadCare().catch(() => {});
+      void loadWellness().catch(() => {});
+      void loadAssistant().catch(() => {});
+      void loadPatientSettings().catch(() => {});
+    }, 150);
     const wake = () => { if (!document.hidden) void load(); };
     const interval = setInterval(() => {
       // Keep booking, medication and reminder screens responsive to changes;
@@ -238,6 +247,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     document.addEventListener('visibilitychange', wake);
     return () => {
       abort.abort();
+      clearTimeout(prefetch);
       refreshWorkspace.current = null;
       clearInterval(interval);
       document.removeEventListener('visibilitychange', wake);

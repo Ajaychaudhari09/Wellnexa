@@ -13,7 +13,7 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
   const [sessionsVersion, setSessionsVersion] = useState(0);
   const [sessionBusy, setSessionBusy] = useState(false);
   const [sessionMessage, setSessionMessage] = useState('');
-  const sessions = useLoad(tab === 'security' ? '/account/sessions' : null, sessionsVersion);
+  const sessions = useLoad(tab === 'security' ? '/account/sessions' : null, sessionsVersion, true);
   async function exportData(format: 'json' | 'pdf') {
     setExportError('');
     setExportBusy(true);
