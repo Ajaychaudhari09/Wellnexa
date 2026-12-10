@@ -38,6 +38,7 @@ users = Table("users", metadata,
 )
 sessions = Table("sessions", metadata, text_id(), fk("user_id", "users"),
     required("expires", BigInteger), counter("revoked"))
+Index("sessions_user_id", sessions.c.user_id)
 refresh = Table("refresh", metadata, text_id("hash"), fk("family", "sessions"),
     counter("used"))
 resets = Table("resets", metadata, text_id("hash"), fk("user_id", "users"),
@@ -63,11 +64,15 @@ Index("patient_slot", appointments.c.patient, appointments.c.slot, unique=True,
 grants = Table("grants", metadata, text_id(), fk("patient", "users"), fk("doctor", "users"),
     required("category"), required("expires", BigInteger), counter("revoked"))
 Index("grant_lookup", grants.c.doctor, grants.c.patient, grants.c.category, grants.c.expires)
+Index("grants_patient", grants.c.patient)
 
 audit = Table("audit", metadata, Column("id", BigInteger, primary_key=True),
-    required("time", BigInteger), Column("actor", Text), Column("subject", Text),
+    required("time", BigInteger),
+    fk("actor", "users", delete="SET NULL", nullable=True),
+    fk("subject", "users", delete="SET NULL", nullable=True),
     required("action"), required("category"))
 Index("audit_subject", audit.c.subject, audit.c.time)
+Index("audit_actor", audit.c.actor)
 
 knowledge = Table("knowledge", metadata, text_id(), required("title"), required("publisher"),
     required("url"), required("license"), required("summary"), required("approver"))

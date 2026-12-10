@@ -266,10 +266,13 @@ CREATE TABLE IF NOT EXISTS grants (
 );
 CREATE INDEX IF NOT EXISTS grant_lookup ON grants(doctor,patient,category,expires);
 CREATE TABLE IF NOT EXISTS audit (
- id INTEGER PRIMARY KEY, time INTEGER NOT NULL, actor TEXT, subject TEXT,
+ id INTEGER PRIMARY KEY, time INTEGER NOT NULL,
+ actor TEXT REFERENCES users(id) ON DELETE SET NULL,
+ subject TEXT REFERENCES users(id) ON DELETE SET NULL,
  action TEXT NOT NULL, category TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS audit_subject ON audit(subject,time);
+CREATE INDEX IF NOT EXISTS audit_actor ON audit(actor);
 CREATE TRIGGER IF NOT EXISTS audit_protect_update BEFORE UPDATE ON audit
  WHEN NEW.id IS NOT OLD.id OR NEW.time IS NOT OLD.time OR NEW.action IS NOT OLD.action OR NEW.category IS NOT OLD.category
  OR (NEW.actor IS NOT OLD.actor AND (NEW.actor IS NOT NULL OR EXISTS(SELECT 1 FROM users WHERE id=OLD.actor)))
