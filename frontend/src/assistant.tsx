@@ -98,8 +98,8 @@ const threadKey = (item: any) => item.thread_id || LEGACY_CHAT;
 const newThread = () => crypto.randomUUID().replace(/-/g, '');
 
 export function Assistant({ version, change }: any) {
-  const history = useLoad('/education/chat', version);
-  const mlStatus = useLoad('/education/ml-status', version);
+  const history = useLoad('/education/chat', version, true);
+  const mlStatus = useLoad('/education/ml-status', version, true);
   const eligible = mlStatus.data?.gemini_consent_version === GEMINI_CONSENT;
   const threadsEnabled = mlStatus.data?.chat_threads === true;
   const gemini = useGeminiChoice(eligible, mlStatus.data?.gemini_choice);
