@@ -163,16 +163,38 @@ def table_lab_candidate(line, columns, day):
 
 
 
-def qualitative_lab_section(text, page_num):
+URINE_QUALITATIVE = re.compile(
+    r"^((?:Urine )?(?:nitrites?|protein|glucose|ketones?|blood|bilirubin|leukocyte esterase|bacteria))"
+    r"\s*[:|]\s*(negative|positive|trace|detected|not detected|absent|present)$", re.I)
+QUALITATIVE_FOOTER = re.compile(
+    r"^(?:reference(?: ranges?| intervals?| values?)?|normal (?:ranges?|values?)|"
+    r"expected (?:results?|values?)|interpretation|notes?|comments?|controls?\s+(?:results?|values?))\b", re.I)
+QUALITATIVE_RESULTS = re.compile(r"^(?:urinalysis |test |patient )?results?\s*:?$", re.I)
+
+
+def qualitative_lab_section(text, page_num, *, urine=False):
     columns, lines = None, []
+    in_results = True
     acceptable = {"negative", "positive", "trace", "detected", "not detected",
                   "reactive", "non-reactive", "nonreactive", "indeterminate", "equivocal"}
     for line in text.splitlines():
+        cleaned = line.strip()
         if found := lab_columns(line, qualitative=True):
-            columns = found
+            columns, in_results = found, True
             continue
-        if SECTION_HEADER.fullmatch(line.strip()):
+        if QUALITATIVE_RESULTS.fullmatch(cleaned):
+            in_results = True
+            continue
+        if QUALITATIVE_FOOTER.match(cleaned):
+            columns, in_results = None, False
+            continue
+        if SECTION_HEADER.fullmatch(cleaned) or SECTION_END.match(cleaned):
             columns = None
+        if urine and in_results and (match := URINE_QUALITATIVE.fullmatch(cleaned)):
+            lines.append(f"{match[1]}: {match[2]}")
+            if len(lines) == 10:
+                break
+            continue
         if not columns:
             continue
         size, fields = columns
@@ -192,11 +214,18 @@ FREQUENCY = re.compile(
     rf"(?:\s+at\s+{CLOCK}(?:\s*(?:,|\band\b)\s*{CLOCK}){{0,3}})?|"
     r"every \d+ hours?|[01]-[01]-[01]|at bedtime|as needed)\b", re.I,
 )
-DURATION = re.compile(r"\b(?:for\s+)?(\d+\s+(?:days?|weeks?|months?))\b", re.I)
+DURATION = re.compile(
+    r"(?<![\d./–—-])\b(?:for\s+)?(\d+(?:\.\d+)?(?:\s*(?:[-–—]|\bto\b)\s*\d+(?:\.\d+)?)?"
+    r"\s+(?:days?|weeks?|months?))\b", re.I)
 STRENGTH = re.compile(r"\b\d+(?:\.\d+)?\s*(?:mg\s*/\s*m[lL]|mcg|[µμ]g|mg|g|mL|IU|%)" r"(?![\w.])", re.I)
 FORM = re.compile(r"\b(?:eye drops?|ear drops?|nasal (?:spray|drops?)|tablets?|capsules?|ointment|cream|gel|syrup|solution|suspension|injection)\b", re.I)
 FORM_PREFIX = re.compile(r"^(Tab\.|Cap\.)\s+", re.I)
-DOSE = re.compile(r"\b(?:\d+(?:\.\d+)?\s*(?:drops?|tablets?|capsules?|puffs?|sprays?)\b|(?:apply|instill|take)\s+(?:a thin layer|\d+(?:\.\d+)?\s*(?:mg|mcg|g|mL)\b))(?:\s+(?:in(?:to)?|to|on)\s+(?:the\s+)?(?:right eye|left eye|both eyes|affected area))?", re.I)
+DOSE_AMOUNT = r"(?:\d{1,2}\s*/\s*[1-9]\d?|\d+(?:\.\d+)?(?:\s*(?:[-–—]|\bto\b)\s*\d+(?:\.\d+)?)?)"
+DOSE = re.compile(
+    rf"(?<![\w./–—-])(?:{DOSE_AMOUNT}\s*(?:drops?|tablets?|capsules?|puffs?|sprays?)\b|"
+    rf"(?:apply|instill|take)\s+(?:a thin layer|{DOSE_AMOUNT}\s*(?:mg|mcg|g|mL)\b))"
+    r"(?:\s+(?:in(?:to)?|to|on)\s+(?:the\s+)?(?:right eye|left eye|both eyes|affected area|OD|OS|OU)\b)?", re.I)
+PRESCRIPTION_DIRECTION = re.compile(r"^\s*(?:take|instill|apply|inhale|use)\s+", re.I)
 EYE_SIDE = r"(?P<side>OD|OS|OU|right eye|left eye|both eyes)"
 EYE_LABEL = r"(?P<label>visual acuity|VA|IOP|intraocular pressure|sphere|sph|cylinder|cyl|axis|add)"
 EYE_VALUE = r"(?P<value>\d{1,3}/\d{1,3}|[+\-−]?\d{1,3}(?:\.\d{1,3})?)"
@@ -331,6 +360,8 @@ def medicine_line(line):
     frequency = FREQUENCY.search(content)
     duration = DURATION.search(content)
     boundaries = [m.start() for m in (dose, frequency, duration) if m]
+    if dose and (direction := re.search(r"\b(?:take|instill|apply|inhale|use)\s+$", content[:dose.start()], re.I)):
+        boundaries.append(direction.start())
     head = content[:min(boundaries, default=len(content))].replace("|", " ").strip(" \t:;,–—-")
     strength, form = STRENGTH.search(head), FORM.search(head)
     if not (strength or form or prefixed_form) or not (boundaries or form or prefixed_form):
@@ -348,6 +379,8 @@ def medicine_line(line):
     # do not shorten a conditional instruction to a seemingly fixed schedule.
     freq_end = duration.start() if frequency and duration and duration.start() >= frequency.end() else len(content)
     printed_frequency = content[frequency.start():freq_end].strip(" \t:;,|–—-") if frequency else ""
+    if frequency and freq_end != len(content) and (tail := content[duration.end():].strip(" \t:;,|.–—-")):
+        printed_frequency = f"{printed_frequency} {tail}"
     return {"name": name, "strength": strength[0] if strength else "",
             "form": form[0] if form else prefixed_form[1] if prefixed_form else "",
             "dose": dose[0] if dose else "", "frequency": printed_frequency,
@@ -416,7 +449,8 @@ def parse(text, kind, page_num=1):
     result = []
     day = collected_day(text) if kind == "report" else None
     columns = None
-    for idx, line in enumerate(text.splitlines()):
+    lines = text.splitlines()
+    for idx, line in enumerate(lines):
         parsed_lab = None
         if kind == "report":
             if found := lab_columns(line):
@@ -445,11 +479,18 @@ def parse(text, kind, page_num=1):
                 "linked_record_id": None,
             })
         elif kind == "prescription" and (detected := medicine_line(line)):
+            source = line.strip()
+            if (idx + 1 < len(lines) and not any(detected[key] for key in ("dose", "frequency", "duration"))
+                    and PRESCRIPTION_DIRECTION.match(next_line := lines[idx + 1])):
+                combined = medicine_line(source + " " + next_line.strip())
+                if combined and combined["name"] == detected["name"] and combined["dose"]:
+                    detected = combined
+                    source += "\n" + next_line.strip()
             result.append({
                 **detected,
                 "candidate_id": make_candidate_id(page_num, idx, "prescription", detected),
                 "source_page": page_num,
-                "source_text": line.strip()[:240],
+                "source_text": source[:240],
                 "kind": "prescription",
                 "detected": detected,
                 "confirmed": None,
@@ -526,7 +567,8 @@ def extract(raw, media, kind):
     elif report_type == "BLOOD_LAB" and inferred != "UNKNOWN":
         report_type = inferred
     candidates = numeric if report_type not in NARRATIVE_TYPES else []
-    qualitative = ([part for page_num, text in readable if (part := qualitative_lab_section(text, page_num))][:5]
+    qualitative = ([part for page_num, text in readable if (part := qualitative_lab_section(
+        text, page_num, urine=report_heading(text) == "URINALYSIS"))][:5]
                    if report_type not in NARRATIVE_TYPES - {"UNKNOWN"} else [])
     out = {"pages": pages, "candidates": candidates, "warnings": warnings, "report_type": report_type,
            "report_review_mode": "narrative" if report_type in NARRATIVE_TYPES or (qualitative and not candidates) else "lab"}

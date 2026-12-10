@@ -23,13 +23,57 @@ def test_label_parser_uses_only_clear_single_printed_column():
         LABEL.replace("per 100 g", "per serving"),
         LABEL.replace("per 100 g", "per serving and per 100 g"),
         LABEL.replace("Protein 8 g", "Protein 8 g 4 g"),
-        LABEL.replace("220 kcal", "220 kJ"),
-        LABEL.replace("8 g", "8 mg"),
+        LABEL.replace("Protein 8 g", "Protein (g) 8 | 4"),
         LABEL + "\nProtein 8 g",
         "A plate of rice and dal",
+        "Nutrition facts per 100 g\nProtein 80 mg",
     ):
         with pytest.raises(HTTPException, match="422"):
             food_label.parse_label(invalid)
+
+
+def test_partial_single_column_keeps_printed_zero_but_not_wrong_units_or_assumed_name():
+    partial = ("Product name: Synthetic juice\nNutrition facts per 100 mL\n"
+               "Energy 220 kJ\nProtein 8 mg\nCarbohydrate 20 g\n"
+               "Total fat 0 g\nSodium 180 mg")
+    draft = food_label.parse_label(partial)
+    assert draft == {"basis": "ml", "food": "Synthetic juice",
+                     "nutrients": {"carbs": 20, "fat": 0, "sodium": .18}}
+    assert "food" not in food_label.parse_label(partial + "\nFood name: Different product")
+    assert "food" not in food_label.parse_label(partial.replace("Product name: ", ""))
+
+
+def test_real_partial_label_autofill_does_not_assume_amount_or_fill_missing_totals(patient):
+    font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+    if not shutil.which("tesseract") or not Path(font_path).exists():
+        pytest.skip("Real Tesseract and a predictable synthetic label font are required")
+    label = ("Product name: Synthetic juice\n"
+             "Nutrition facts per 100 mL\nEnergy 35 kcal\nCarbohydrate 8 g\nSodium 12 mg")
+    image = Image.new("RGB", (1050, 450), "white")
+    ImageDraw.Draw(image).multiline_text((40, 30), label, font=ImageFont.truetype(font_path, 46),
+                                        fill="black", spacing=18)
+    encoded = BytesIO()
+    image.save(encoded, "PNG")
+    response = patient.post("/api/health/foods/label", files={"file": ("label.png", encoded.getvalue(), "image/png")})
+    assert response.status_code == 200, response.text
+    draft = response.json()
+    assert draft["food"] == "Synthetic juice" and draft["basis"] == "ml"
+    assert draft["nutrients"] == {"kcal": 35, "carbs": 8, "sodium": .012}
+    assert "amount" not in draft
+    before = patient.get("/api/health/workspace").json()
+    assert not any(row["kind"] == "food" for row in before["rows"])
+    form = {"food": draft["food"], "preview_token": draft["preview_token"], "unit": draft["basis"],
+            "meal": "Snack", "day": before["today"], "nutrients": draft["nutrients"]}
+    endpoint = "/api/health/foods/label/log"
+    assert patient.post(endpoint, json=form).status_code == 422
+    assert patient.post(endpoint, json={**form, "amount": 125, "nutrients": {}}).status_code == 422
+    saved = patient.post(endpoint, json={**form, "amount": 125})
+    assert saved.status_code == 201, saved.text
+    workspace = patient.get("/api/health/workspace").json()
+    row = next(row for row in workspace["rows"] if row["id"] == saved.json()["id"])
+    assert row["amount"] == 125 and row["unit"] == row["reference_basis"] == "ml"
+    assert row["nutrients"]["sodium"] == .015 and row["nutrients"]["protein"] is None
+    assert workspace["nutrition"] == {"kcal": 43.8, "carbs": 10, "fat": None, "protein": None}
 
 
 def test_real_label_ocr_saves_reviewed_portion_and_dashboard_total_once(patient):

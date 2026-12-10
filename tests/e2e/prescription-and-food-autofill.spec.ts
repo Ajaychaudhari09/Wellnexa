@@ -14,7 +14,7 @@ with fitz.open() as pdf:
     p = pdf.new_page()
     p.insert_text((50, 60),
         "PRESCRIPTION\\n"
-        "1. Tab. Amoxicillin 500 mg - 1 tablet twice daily at 08:00 and 20:00 for 7 days\\n"
+        "1. Tab. Amoxicillin 500 mg\\nTake 1 tablet twice daily at 8 AM and 8 PM for 7 days\\n"
         "2. Cap. Omeprazole | 20 mg | 1 capsule | once daily at 07:30 | 14 days\\n"
     )
     pdf.save(f"{out_dir}/rx-digital.pdf")
@@ -81,7 +81,7 @@ test('prescription OCR autofills prescription & schedule fields and nutrition la
 
     await expect(dialog.getByLabel('Medicine name').first()).toHaveValue('Amoxicillin');
     await expect(dialog.getByLabel('Dose to take').first()).toHaveValue('1 tablet');
-    await expect(dialog.getByLabel('Frequency').first()).toHaveValue('twice daily at 08:00 and 20:00');
+    await expect(dialog.getByLabel('Frequency').first()).toHaveValue('twice daily at 8 AM and 8 PM');
     await expect(dialog.getByLabel('Duration').first()).toHaveValue('7 days');
     await expect(dialog.getByLabel('Prescription instructions (including strength and form)').first()).toContainText('500 mg');
 
@@ -94,7 +94,7 @@ test('prescription OCR autofills prescription & schedule fields and nutrition la
     await expect(dialog.getByRole('heading', { name: 'Add medicine schedule' })).toBeVisible();
     await expect(dialog.getByLabel('Medicine name')).toHaveValue('Amoxicillin');
     await expect(dialog.getByLabel('Dose as prescribed')).toHaveValue('1 tablet');
-    await expect(dialog.getByLabel('Frequency from prescription')).toHaveValue('twice daily at 08:00 and 20:00');
+    await expect(dialog.getByLabel('Frequency from prescription')).toHaveValue('twice daily at 8 AM and 8 PM');
     await expect(dialog.getByLabel('First reminder time')).toHaveValue('08:00');
     await expect(dialog.getByLabel('Reminder time 2', { exact: true })).toHaveValue('20:00');
     await expect(dialog.getByLabel('Stock used per dose')).toHaveValue('1');

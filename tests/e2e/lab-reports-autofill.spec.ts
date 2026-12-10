@@ -32,7 +32,7 @@ write_pdf("blood-report.pdf",
     "Test | Units | Observed value | Reference interval\\nHemoglobin | g/dL | 13.6 | 12.0 to 15.5\\n"
     "Platelets 240 K/uL (150-450)\\n"
 )
-write_pdf("urinalysis.pdf", "URINALYSIS\\nTest | Result\\nUrine glucose | Negative\\nProtein | Trace\\n")
+write_pdf("urinalysis.pdf", "URINALYSIS\\nTest | Result\\nUrine glucose | Negative\\nProtein: Trace\\n")
 with fitz.open() as pdf:
     p = pdf.new_page()
     p.insert_text((50, 60), "THYROID PROFILE\\nCollection date: 2026-12-01\\nTSH 4.6 mIU/L (0.4-4.0)\\n")

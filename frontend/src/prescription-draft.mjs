@@ -26,9 +26,14 @@ export function writtenReminderDraft(frequency) {
   };
   const count = Object.hasOwn(counts, at[0]) ? counts[at[0]] : 1;
   if (at.length === 2 && Object.hasOwn(counts, at[0])) {
-    const times = at[1].split(/\s*(?:,|\band\b)\s*/);
-    if (times.length === count && new Set(times).size === count &&
-        times.every(value => /^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value))) return times;
+    const times = at[1].split(/\s*(?:,|\band\b)\s*/).map(value => {
+      if (/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(value)) return value;
+      const clock = /^(0?[1-9]|1[012])(?::([0-5][0-9]))?\s*([ap])\.?m\.?$/.exec(value);
+      if (!clock) return null;
+      const hour = Number(clock[1]) % 12 + (clock[3] === 'p' ? 12 : 0);
+      return String(hour).padStart(2, '0') + ':' + (clock[2] || '00');
+    });
+    if (times.length === count && times.every(Boolean) && new Set(times).size === count) return times;
   }
   return Array(count).fill('');
 }

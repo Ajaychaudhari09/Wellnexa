@@ -6,7 +6,7 @@ import unicodedata
 
 import jwt
 from fastapi import HTTPException
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .food_barcode import _number, CORE
 from .schemas import Input, FoodBarcodeEntry, Text
@@ -18,6 +18,8 @@ SCAN_SLOT = threading.BoundedSemaphore(1)
 _AUDIENCE = "wellnexa-food-label"
 _BASIS = re.compile(r"\bper\s+100\s*(g|ml)\b", re.I)
 _VALUE = r"([0-9]{1,4}(?:[.,][0-9]{1,3})?)"
+_TRAILING_CELL = re.compile(rf"^(?P<first>.+?)\s+(?:\|\s*)?{_VALUE}(?:\s*(?:kcal|kj|g|mg|%))?\s*$", re.I)
+_PRODUCT_NAME = re.compile(r"^\s*(?:product name|name of (?:the )?food|food name)\s*:\s*([^|:]{1,200})\s*$", re.I)
 def _row(label, unit):
     # Explicit unit either beside the nutrient name or beside the one value.
     return re.compile(rf"^\s*(?:{label})\s*(?:\({unit}\)\s*[:|]?\s*{_VALUE}(?:\s*{unit})?|[:|]?\s*{_VALUE}\s*{unit})\s*$", re.I)
@@ -38,15 +40,22 @@ _SODIUM_MG = _row("sodium", "mg")
 
 
 class LabelNutrients(Input):
-    kcal: float = Field(ge=0, le=1000, allow_inf_nan=False)
-    protein: float = Field(ge=0, le=100, allow_inf_nan=False)
-    carbs: float = Field(ge=0, le=100, allow_inf_nan=False)
-    fat: float = Field(ge=0, le=100, allow_inf_nan=False)
+    kcal: float | None = Field(None, ge=0, le=1000, allow_inf_nan=False)
+    protein: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+    carbs: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+    fat: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
     fiber: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
     sugars: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
     saturated_fat: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
     salt: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
     sodium: float | None = Field(None, ge=0, le=100, allow_inf_nan=False)
+
+
+    @model_validator(mode="after")
+    def nonempty(self):
+        if all(value is None for value in self.model_dump().values()):
+            raise ValueError("Enter at least one nutrition value printed on the label.")
+        return self
 
 
 class LabelEntry(FoodBarcodeEntry):
@@ -62,28 +71,32 @@ def parse_label(raw_text):
     if len(bases) != 1 or re.search(r"\bper\s+(?:serving|portion|pack|piece)\b", text, re.I):
         raise HTTPException(422, "Use a clear photo with one printed Per 100 g or Per 100 mL nutrition column.")
     basis = next(iter(bases))
-    # Ignore decorative content. Refuse ambiguous/missing core values instead of shifting columns.
+    # Keep partial but unambiguous label facts. Never borrow values from another
+    # column, convert a guess, or treat an absent nutrient as zero.
     values = {}
     lines = text.splitlines()
-    for key in CORE:
-        matches = [match[1] or match[2] for line in lines if (match := _ROWS[key].fullmatch(line))]
-        if len(matches) != 1:
-            raise HTTPException(422, "Couldn’t read one value each for energy (kcal), protein, carbohydrates and fat. Crop to one nutrition column or log using the catalog.")
-        value = _number(matches[0].replace(",", "."), 1000 if key == "kcal" else 100)
-        if value is None:
-            raise HTTPException(422, "One label value could not be checked. Compare the original or use the catalog.")
-        values[key] = value
     for key, pattern in _ROWS.items():
-        if key in CORE:
-            continue
-        matches = [(_number((m[1] or m[2]).replace(",", "."), 100), 1.0)
+        matches = [(_number((m[1] or m[2]).replace(",", "."), 1000 if key == "kcal" else 100), 1.0)
                    for line in lines if (m := pattern.fullmatch(line))]
         if key == "sodium":
             matches += [(_number((m[1] or m[2]).replace(",", "."), 100000), 0.001)
                         for line in lines if (m := _SODIUM_MG.fullmatch(line))]
+        if key in CORE and (len(matches) > 1 or any(
+            pattern.fullmatch(cell["first"]) for line in lines
+            if (cell := _TRAILING_CELL.fullmatch(line))
+        )):
+            raise HTTPException(422, "More than one value was found for a nutrient. Crop to one printed Per 100 g or Per 100 mL column.")
         if len(matches) == 1 and matches[0][0] is not None:
             values[key] = round(matches[0][0] * matches[0][1], 6)
-    return {"basis": basis, "nutrients": values}
+    if not values:
+        raise HTTPException(422, "No nutrition values with readable units were found. Crop to one clear nutrition column and try again.")
+    names = {" ".join(match[1].split()) for line in lines if (match := _PRODUCT_NAME.fullmatch(line))}
+    draft = {"basis": basis, "nutrients": values}
+    if len(names) == 1:
+        name = next(iter(names))
+        if any(char.isalpha() for char in name):
+            draft["food"] = name
+    return draft
 
 
 def _key():

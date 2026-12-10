@@ -403,6 +403,13 @@ def medicine(data: S.Medicine, db=Depends(transaction, scope="function"), user=D
         owned(db, user["id"], data.prescription, "prescription")
     item = data.model_dump(mode="json")
     item["times"] = sorted(t.isoformat() for t in data.times)
+    if data.prescription and data.status == "active":
+        # Reopening or retrying a linked draft must not produce two sets of dose reminders.
+        # Keep the existing stock and adherence history unchanged.
+        schedule_keys = ("prescription", "name", "dose", "frequency", "start", "end", "times")
+        for saved in entries(db, user["id"], ("medicine",)):
+            if saved.get("status") != "stopped" and all(saved.get(key) == item[key] for key in schedule_keys):
+                return {"id": saved["id"]}
     return save(db, user, "medicine", item)
 
 

@@ -217,7 +217,7 @@ export function usePhoneCamera() {
   return available;
 }
 
-type LabelDraft = { basis: 'g' | 'ml'; nutrients: Partial<Record<(typeof facts)[number][0], number>>; preview_token: string };
+type LabelDraft = { basis: 'g' | 'ml'; food?: string; nutrients: Partial<Record<(typeof facts)[number][0], number>>; preview_token: string };
 
 export function FoodLabel({ close, onSaved, today, day, manual, foodName }: {
   close: () => void; onSaved: (day: string, food: string) => void; today: string; day: string; manual: () => void; foodName: string;
@@ -261,25 +261,26 @@ export function FoodLabel({ close, onSaved, today, day, manual, foodName }: {
     {error && <Alert danger>{error}</Alert>}
     {draft && <Form key={draft.preview_token} label="Confirm & log label values" onSave={async (values: Record<string,string>) => {
       if (saving.current) return;
+      const nutrients = Object.fromEntries(facts.filter(([key]) => values[key] !== '').map(([key]) =>
+        [key, Number(values[key]) / (key === 'sodium' ? 1000 : 1)]));
+      if (Object.keys(nutrients).length === 0) throw new Error('Enter at least one nutrition value printed on the label.');
       saving.current = true;
       try {
         await api('/health/foods/label/log', 'POST', {
           food: values.food.trim(), preview_token: draft.preview_token, unit: draft.basis,
-          amount: Number(values.amount), meal: values.meal, day: values.day,
-          nutrients: Object.fromEntries(facts.filter(([key]) => values[key] !== '').map(([key]) =>
-            [key, Number(values[key]) / (key === 'sodium' ? 1000 : 1)]))
+          amount: Number(values.amount), meal: values.meal, day: values.day, nutrients,
         });
         onSaved(values.day, values.food.trim());
       } finally { saving.current = false; }
     }}>
-      <p role="status">Compare these editable values per 100 {unit} with the original. Enter the amount you actually ate. Leave values that aren’t printed blank.</p>
-      <Field label="Packaged food name" name="food" defaultValue={foodName} maxLength={200} required/>
+      <p role="status">Compare these editable values per 100 {unit} with the original. Enter the amount you actually ate. If a value wasn’t read, fill it only if printed; otherwise leave it blank.</p>
+      <Field label="Packaged food name" name="food" defaultValue={draft.food || foodName} maxLength={200} required/>
       <div className="form-grid">
-        {facts.map(([key, label, measure], i) => {
+        {facts.map(([key, label, measure]) => {
           const value = draft.nutrients[key];
           return <Field key={key} label={label + ' (' + measure + ')'} name={key} type="number" min={0}
             max={key === 'kcal' ? 1000 : key === 'sodium' ? 100000 : 100}
-            step="any" inputMode="decimal" required={i < 4}
+            step="any" inputMode="decimal" placeholder={value == null ? 'Not read' : undefined}
             defaultValue={value == null ? '' : String(key === 'sodium' ? Number((value * 1000).toFixed(3)) : value)}/>;
         })}
         <Field label={`Amount eaten (${unit})`} name="amount" type="number" min="0.1" max="5000" step="any" required/>

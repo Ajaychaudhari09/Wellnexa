@@ -10,6 +10,11 @@ test('copies explicit tablet or capsule counts, never medicine strength or caden
 });
 test('uses only explicitly written clock times; known daily cadence gets empty slots otherwise', () => {
   assert.deepEqual(writtenReminderDraft('Twice daily at 08:00 and 20:00'), ['08:00', '20:00']);
+  assert.deepEqual(writtenReminderDraft('Twice daily at 8 AM and 8:30 p.m.'), ['08:00', '20:30']);
+  assert.deepEqual(writtenReminderDraft('Twice daily at 12 AM and 12 PM'), ['00:00', '12:00']);
+  assert.deepEqual(writtenReminderDraft('Twice daily at 8 and 8 PM'), ['', '']);
+  assert.deepEqual(writtenReminderDraft('Twice daily at 08:00 and 8 AM'), ['', '']);
+  assert.deepEqual(writtenReminderDraft('Twice daily at 8 AM and 8 PM if needed'), ['', '']);
   assert.deepEqual(writtenReminderDraft('Twice daily'), ['', '']);
   assert.deepEqual(writtenReminderDraft('Twice daily at 08:00'), ['', '']);
   assert.deepEqual(writtenReminderDraft('Twice daily at 08:00 and 08:00'), ['', '']);
