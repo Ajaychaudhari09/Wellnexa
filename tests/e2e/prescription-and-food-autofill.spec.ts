@@ -15,7 +15,7 @@ with fitz.open() as pdf:
     p.insert_text((50, 60),
         "PRESCRIPTION\\n"
         "1. Tab. Amoxicillin 500 mg - 1 tablet twice daily at 08:00 and 20:00 for 7 days\\n"
-        "2. Cap. Omeprazole 20 mg - 1 capsule once daily at 07:30 for 14 days\\n"
+        "2. Cap. Omeprazole | 20 mg | 1 capsule | once daily at 07:30 | 14 days\\n"
     )
     pdf.save(f"{out_dir}/rx-digital.pdf")
 
@@ -70,13 +70,14 @@ test('prescription OCR autofills prescription & schedule fields and nutrition la
     await expect(dialog).toBeVisible();
     await dialog.locator('input[type="file"]').setInputFiles(path.join(tmpDir, 'rx-digital.pdf'));
     await dialog.getByRole('button', { name: 'Upload for review', exact: true }).click();
-    await expect(dialog.getByRole('button', { name: 'Open document review', exact: true })).toBeVisible({ timeout: 15_000 });
-    await dialog.getByRole('button', { name: 'Open document review', exact: true }).click();
 
     dialog = page.getByRole('dialog', { name: 'Review rx-digital.pdf' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByText('Medicine: Amoxicillin')).toBeVisible({ timeout: 20_000 });
     await expect(dialog.getByText('Medicine: Omeprazole')).toBeVisible();
+    await expect(dialog.getByLabel('Medicine name').nth(1)).toBeVisible();
+    await expect(dialog.getByLabel('Medicine name').nth(1)).toHaveValue('Omeprazole');
+    await expect(dialog.getByLabel('Dose to take').nth(1)).toHaveValue('1 capsule');
 
     await expect(dialog.getByLabel('Medicine name').first()).toHaveValue('Amoxicillin');
     await expect(dialog.getByLabel('Dose to take').first()).toHaveValue('1 tablet');
@@ -112,8 +113,6 @@ test('prescription OCR autofills prescription & schedule fields and nutrition la
     await expect(dialog).toBeVisible();
     await dialog.locator('input[type="file"]').setInputFiles(path.join(tmpDir, 'rx-scan.png'));
     await dialog.getByRole('button', { name: 'Upload for review', exact: true }).click();
-    await expect(dialog.getByRole('button', { name: 'Open document review', exact: true })).toBeVisible({ timeout: 15_000 });
-    await dialog.getByRole('button', { name: 'Open document review', exact: true }).click();
 
     dialog = page.getByRole('dialog', { name: 'Review rx-scan.png' });
     await expect(dialog).toBeVisible();

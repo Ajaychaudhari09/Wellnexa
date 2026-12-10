@@ -692,3 +692,26 @@ def test_real_tesseract_ocr_extracts_blood_and_kidney_image():
     names = {c["name"] for c in doc["candidates"]}
     assert {"Creatinine", "Hemoglobin"} <= names
 
+
+
+@pytest.mark.parametrize(("category", "printed", "expected"), [
+    ("report", "COMPLETE BLOOD COUNT\nCollection date: 2026-12-01\nHemoglobin | 13.6 | 12.0 - 15.5 | g/dL",
+     {"name": "Hemoglobin", "value": 13.6, "unit": "g/dL", "day": "2026-12-01", "low": 12.0, "high": 15.5}),
+    ("prescription", "PRESCRIPTION\nTab. SyntheticMed | 20 mg | 1 tablet | once daily at 08:00 | 7 days",
+     {"name": "SyntheticMed", "strength": "20 mg", "dose": "1 tablet",
+      "frequency": "once daily at 08:00", "duration": "7 days"}),
+])
+def test_tabular_document_fills_editable_candidate_without_saving(category, printed, expected):
+    patient, _ = register_patient()
+    response = patient.post("/api/health/documents", data={"category": category},
+                            files={"file": ("tabular.pdf", make_pdf(printed), "application/pdf")})
+    assert response.status_code == 202, response.text
+    path = f"/api/health/documents/{response.json()['id']}"
+    assert files.run_one()
+    review = patient.get(path).json()
+    assert review["status"] == "needs_review"
+    assert len(review["candidates"]) == 1
+    candidate = review["candidates"][0]
+    assert {key: candidate[key] for key in expected} == expected
+    assert candidate["source_text"] == printed.splitlines()[-1]
+    assert not [r for r in patient.get("/api/health/workspace").json()["rows"] if r["kind"] in ("lab", "prescription")]

@@ -28,7 +28,7 @@ write_pdf("bone-report.pdf",
 )
 write_pdf("blood-report.pdf",
     "COMPLETE BLOOD COUNT\\nCollection date: 2026-12-01\\n"
-    "Hemoglobin 13.6 g/dL (12.0-15.5)\\n"
+    "Hemoglobin | 13.6 | 12.0-15.5 | g/dL\\n"
     "Platelets 240 K/uL (150-450)\\n"
 )
 with fitz.open() as pdf:
@@ -105,8 +105,6 @@ test('uploading kidney, bone, blood PDFs and scanned thyroid PNG autofills Lab f
       await expect(uploadDialog).toBeVisible();
       await uploadDialog.locator('input[type="file"]').setInputFiles(path.join(tmpDir, c.file));
       await uploadDialog.getByRole('button', { name: 'Upload for review', exact: true }).click();
-      await expect(uploadDialog.getByRole('button', { name: 'Open document review', exact: true })).toBeVisible({ timeout: 15_000 });
-      await uploadDialog.getByRole('button', { name: 'Open document review', exact: true }).click();
 
       const reviewDialog = page.getByRole('dialog', { name: `Review ${c.file}` });
       await expect(reviewDialog).toBeVisible();

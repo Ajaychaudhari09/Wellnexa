@@ -97,7 +97,6 @@ const clip = text => text.replace(/\s+/g,' ').trim();
       await go(p,'Health records');await button(p,'Upload report').click();
       await p.getByLabel('Document file').setInputFiles(file('synthetic-lab-review.png'));
       await button(p,'Upload for review').click();
-      await button(p,'Open document review').click();
       await p.getByRole('heading',{name:'Review extracted lab results'}).waitFor({timeout:45_000});
       assert(!(await workspace(p)).rows.some(r=>r.kind==='lab'&&/Creatinine$/i.test(r.name)));
       const h=p.locator('.document-candidates details').filter({hasText:'Scanned: Hemoglobin'});
@@ -118,7 +117,7 @@ const clip = text => text.replace(/\s+/g,' ').trim();
     await step('Real bone X-ray OCR saves a private edited narrative, not numeric lab values',async()=>{
       await button(p,'Upload report').click();
       await p.getByLabel('Document file').setInputFiles(file('synthetic-xray-note.png'));
-      await button(p,'Upload for review').click(); await button(p,'Open document review').click();
+      await button(p,'Upload for review').click();
       const findings=p.getByRole('textbox',{name:/Findings \/ Impression/});
       await findings.waitFor({timeout:45_000});
       const prefill=await findings.inputValue(); assert.match(prefill,/Alignment preserved/);

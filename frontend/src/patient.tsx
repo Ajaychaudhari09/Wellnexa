@@ -413,17 +413,17 @@ function UploadDialog({ category, close, onUploaded }: any) {
     }
     try {
       const result = await api('/health/documents', 'POST', form);
-      setUploaded({id: result.id, name: file.name, type: category});
+      onUploaded({id: result.id, name: file.name, type: category});
     } catch (error) {
       const existing = (error as {existingDocumentId?: string}).existingDocumentId;
       if (!existing) throw error;
       const document = await api('/health/documents/' + existing);
-      setUploaded({...document, alreadyUploaded: true});
+      setUploaded(document);
     }
   }
   return <Modal title={category === 'report' ? 'Upload a medical report' : 'Upload a prescription'} close={close}>
     {uploaded ? <div className="stack">
-      <p role="status">{uploaded.alreadyUploaded ? 'This file was already uploaded. Open it instead of creating a duplicate.' : 'File uploaded. Open the review to follow extraction.'}</p>
+      <p role="status">This file was already uploaded. Open it instead of creating a duplicate.</p>
       <button type="button" className="button primary" onClick={() => onUploaded(uploaded)}>Open document review</button>
     </div> : <Form onSave={upload} label="Upload for review">
       <div className="drop-zone" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const file = e.dataTransfer.files[0]; if (file) { setDrop(file); setFilename(file.name); } }}>
@@ -570,7 +570,7 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
           <pre>{p.text || 'No readable text on this page.'}</pre>
         </details>)}
       </section>}
-      {!['queued','running'].includes(item.status) && <details className="extracted" open={!item.candidates?.length || undefined}>
+      {!['queued','running'].includes(item.status) && <details className="extracted" open={narrative || !item.candidates?.length || undefined}>
         <summary>{narrative ? 'Review findings and impression' : 'Private reviewed document note'}</summary>
         <p className="muted">Compare the draft with the original and correct any OCR mistakes. This stays with your private report. It doesn’t add a lab result, diagnose a condition, or create a reminder.</p>
         <Form label={narrative ? 'Confirm and save private note' : 'Save reviewed note'} onSave={async (v: any) => {
@@ -603,7 +603,7 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
         {[...(!isLab ? item.candidates || [] : []), {}].map((candidate, i) => {
         const saved = added[i] || (candidate.status === 'confirmed' ? {outcome: 'confirmed', linked_record_id: candidate.linked_record_id} : null);
         const medication = saved?.medication || candidate.confirmed?.medicines?.[0];
-        return <details key={candidate.candidate_id || i} open={i === 0 && !!candidate.candidate_id || undefined}>
+        return <details key={candidate.candidate_id || i} open={Boolean(candidate.candidate_id || saved) || undefined}>
           <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : (isLab ? 'Enter a lab result manually' : 'Enter a prescription manually')}{saved ? ' · Saved' : ''}</summary>
           {candidate.source_page > 0 && <p className="muted">Page {candidate.source_page}{candidate.source_text ? <>: <q>{candidate.source_text}</q></> : ''}. Compare with the original before confirming.</p>}
           {saved ? <>

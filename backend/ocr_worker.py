@@ -40,10 +40,17 @@ UNITS = re.compile(
     r"|(?:mg|mcg|[µμu]g|ng|pg|g|mmol|[µμu]mol|pmol|nmol|mol|m[Il]U|[Il]U|mU|U|meq|K|M|cells|copies)\s*/\s*(?:d[lL]|m[lL]|[lL]|[µμu][lL]|mm[³3]|g)"
     r"|(?:x\s*)?10\s*\^\s*(?:3|6|9|12)\s*/\s*(?:[µμu][lL]|[lL])"
     r"|(?:cells|RBCs?|WBCs?)?\s*/\s*(?:HPF|LPF)|mm\s*/\s*h(?:r|our)?|mm\s*Hg|f[lL]|pg|seconds?|sec)", re.I)
-LAB_LINE = re.compile(
+LAB_PREFIX = (
     rf"^\s*(?P<label>(?:[A-Za-z]|[0-9]{{1,3}}[-, ]?[A-Za-z])[A-Za-z0-9 ()%/+.&_-]{{0,75}}?)\s*(?:[:|]\s*|\s+)"
-    rf"(?P<value>{NUMBER})\s*\|?\s*(?P<flag>[HL]\b)?\s*(?P<unit>{UNITS.pattern})"
-    rf"(?:\s*[HL]\b)?(?:\s*\|?\s*\(?(?P<low>{NUMBER})\s*[-–—]\s*(?P<high>{NUMBER})\)?)?\s*$", re.I)
+    rf"(?P<value>{NUMBER})\s*\|?\s*(?P<flag>[HL]\b)?"
+)
+PRINTED_RANGE = rf"\(?(?P<low>{NUMBER})\s*[-–—]\s*(?P<high>{NUMBER})\)?"
+LAB_LINE = re.compile(
+    rf"{LAB_PREFIX}\s*(?P<unit>{UNITS.pattern})(?:\s*[HL]\b)?(?:\s*\|?\s*{PRINTED_RANGE})?\s*$", re.I
+)
+LAB_RANGE_THEN_UNIT = re.compile(
+    rf"{LAB_PREFIX}\s*\|?\s*{PRINTED_RANGE}\s*\|?\s*(?P<unit>{UNITS.pattern})\s*$", re.I
+)
 COLLECTION_DATE = re.compile(
     r"^\s*(?:sample collection date|specimen collection date|collection date|sample collected(?: on)?|specimen collected(?: on)?|collected(?: on)?)"
     r"\s*(?:[:|]\s*|\s+)(\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4})\b", re.I)
@@ -74,7 +81,7 @@ def collected_day(text):
 def lab_candidate(line, day):
     literal_power = re.sub(r"10([³⁶⁹¹²]+)", lambda m: "10^" + unicodedata.normalize("NFKC", m[1]), line)
     clean = unicodedata.normalize("NFKC", literal_power).replace("−", "-").replace("∕", "/").replace("×", "x")
-    match = LAB_LINE.fullmatch(clean)
+    match = LAB_LINE.fullmatch(clean) or LAB_RANGE_THEN_UNIT.fullmatch(clean)
     if not match:
         return None
     label = " ".join(match["label"].split())
@@ -251,7 +258,7 @@ def medicine_line(line):
     frequency = FREQUENCY.search(content)
     duration = DURATION.search(content)
     boundaries = [m.start() for m in (dose, frequency, duration) if m]
-    head = content[:min(boundaries, default=len(content))].strip(" \t:;,–—-")
+    head = content[:min(boundaries, default=len(content))].replace("|", " ").strip(" \t:;,–—-")
     strength, form = STRENGTH.search(head), FORM.search(head)
     if not (strength or form or prefixed_form) or not (boundaries or form or prefixed_form):
         return None
