@@ -643,6 +643,67 @@
   line-height: 1.25;
 }
 
+/* Consistent clinical-blue form controls, file inputs, row hover, and smooth micro-interactions */
+.layout[data-workspace-role] .field :is(input:not([type=file]), select, textarea),
+.app-modal .field :is(input:not([type=file]), select, textarea) {
+  border-color: var(--line, #cdddf0);
+  border-radius: 8px;
+  transition: border-color .15s ease, box-shadow .15s ease, background-color .15s ease;
+}
+.layout[data-workspace-role] .field :is(input:not([type=file]), select, textarea):hover:not(:focus):not(:disabled),
+.app-modal .field :is(input:not([type=file]), select, textarea):hover:not(:focus):not(:disabled) {
+  border-color: #9bb8d6;
+}
+.layout[data-workspace-role] .field input[type=file],
+.app-modal .field input[type=file] {
+  padding: 6px 8px;
+  border: 1px dashed #a7c3e2;
+  border-radius: 8px;
+  background: #f8fbff;
+}
+.layout[data-workspace-role] .field input[type=file]::file-selector-button,
+.app-modal .field input[type=file]::file-selector-button {
+  margin-right: 10px;
+  padding: 6px 11px;
+  border: 1px solid var(--line, #cdddf0);
+  border-radius: 6px;
+  background: var(--tint, #e8f4ff);
+  color: var(--purple-dark, #114780);
+  font-weight: 640;
+  font-size: .8rem;
+  cursor: pointer;
+}
+.layout[data-workspace-role] .field input[type=file]::file-selector-button:hover,
+.app-modal .field input[type=file]::file-selector-button:hover {
+  background: #d7ebff;
+}
+.layout[data-workspace-role] :is(.data-row, .dose-row) {
+  padding-inline: 8px;
+  margin-inline: -8px;
+  border-radius: 8px;
+  transition: background-color .14s ease;
+}
+@media (hover:hover) and (pointer:fine) {
+  .layout[data-workspace-role] :is(.data-row, .dose-row):hover {
+    background: #f6faff;
+  }
+}
+.layout[data-workspace-role] .pill:not(.good, .warm, .bad) {
+  border: 1px solid var(--line, #cdddf0);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .layout[data-workspace-role] :is(.button, .nav-item, .stat, .doctor-picker-card, .calendar-day, .slot-pill, .tabs button, .dashboard-shortcut-grid button) {
+    transition: background-color .15s ease, border-color .15s ease, color .15s ease, box-shadow .15s ease, transform .12s ease;
+  }
+  .app-modal[open] {
+    animation: modal-fade-in .16s ease-out both;
+  }
+}
+@keyframes modal-fade-in {
+  from { opacity: 0; transform: translateY(4px) scale(.99); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 /* From the HTML prototype: consistent density across all workspace sections. */
 @media (min-width: 900px) and (hover:hover) and (pointer:fine) {
   .layout[data-workspace-role] .main-content { padding: 23px 28px 26px; min-height: 0; }
