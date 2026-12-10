@@ -261,6 +261,20 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Uses your device time zone."/>
       </> : <>
         {!hasDoctors && <p role="status">{doctors.pending ? 'Loading doctor availability…' : doctors.error ? 'The doctor list could not load.' : 'No doctors have open slots right now.'}</p>}
+        {bookableDoctors.length > 0 && <div className="doctor-picker-grid" role="group" aria-label="Quick doctor selection">
+          {bookableDoctors.map((d: any) => {
+            const active = selectedDoctor === d.id;
+            const initials = d.name.replace(/^Dr\.\s*/i, '').split(/\s+/).slice(0, 2).map((p: string) => p[0]).join('').toUpperCase();
+            return <button key={d.id} type="button" className={'doctor-picker-card' + (active ? ' selected' : '')}
+              aria-pressed={active} onClick={() => setSelectedDoctor(d.id)}>
+              <span className="doctor-picker-avatar" aria-hidden="true">{initials}</span>
+              <span className="doctor-picker-info">
+                <strong>{d.name}</strong>
+                <small>{[d.specialty || 'Clinician', d.demo_booking === 'simulation' ? 'Simulation' : d.demo_booking === 'automatic' ? 'Auto-confirm' : d.demo_booking === 'manual' ? 'Manual approval' : 'Verified'].join(' · ')}</small>
+              </span>
+            </button>;
+          })}
+        </div>}
         <Field label="Doctor" name="doctor" options={opts} value={selectedDoctor}
           onChange={(e: any) => setSelectedDoctor(e.target.value)} required/>
         <SlotPicker key={selectedDoctor} doctor={selectedDoctor} version={version + directoryVersion} tz={tz}/>
