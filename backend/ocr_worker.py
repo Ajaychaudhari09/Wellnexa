@@ -349,6 +349,11 @@ def eye_findings(text, page_num):
                              "source_text": source[:240], "source_page": page_num})
             break
         else:
+            if acuity := re.fullmatch(r"(?:VA|visual acuity)\s*:\s*(\d{1,3}/\d{1,3})", source, re.I):
+                findings.append({"laterality": "Eye not specified", "label": "Visual acuity", "value": acuity[1],
+                                 "unit": "", "source_text": source[:240], "source_page": page_num})
+                column_header = None
+                continue
             # A clearly labeled compact refraction table. Do not shift an incomplete row.
             row = re.fullmatch(r"(OD|OS|OU)\s+(.+)", source, re.I) if column_header else None
             values = row[2].split() if row else []
@@ -362,6 +367,52 @@ def eye_findings(text, page_num):
             elif source:
                 column_header = None
     return findings[:50]
+
+
+def eye_prescription_rows(text, page_num):
+    """Read clearly anchored eye-drop table cells without crossing row boundaries."""
+    lines = text.splitlines()
+    start = next((i for i, line in enumerate(lines)
+                  if re.search(r"\bname\b.*\bquantity\b.*\bfrequency\b.*\bduration\b.*\beye\b", line, re.I)), None)
+    if start is None:
+        return []
+    result = []
+    for idx in range(start + 1, min(start + 13, len(lines))):
+        line = lines[idx]
+        if re.match(r"^\s*(?:(?:dr|reg)[.]|(?:printed on|doctor|signature)\b)", line, re.I):
+            break
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        product = re.match(r"^\s*[~'‘’\"._\s]*(?:\d+[.)-]?\s+)?(?P<name>[A-Z][A-Z0-9 .()+'/-]{1,64}?)\s*EYE\s*DROPS?\b", cells[0], re.I)
+        if not product or len(cells) < 3:
+            continue
+        tail = cells[-1].strip()
+        laterality = tail if re.fullmatch(r"right eye|left eye|both eyes|OD|OS|OU", tail, re.I) else ""
+        duration = next((m[1] for c in cells[1:] if (m := DURATION.fullmatch(c))), "")
+        freq = next((c for c in cells[1:] if FREQUENCY.fullmatch(c) or re.fullmatch(r"[1-9]\s*times?\s*(?:a day|daily|per day)", c, re.I)), "")
+        # Only an exact dose in the quantity column of an aligned table qualifies.
+        # A bare number, pack size or corrupted separator is not a dose.
+        dose = cells[1] if len(cells) == 5 and re.fullmatch(r"[1-9]\d?\s+drops?", cells[1], re.I) else ""
+        if not any((dose, freq, duration, laterality)):
+            continue
+        detected = {"name": product["name"].strip(), "form": "eye drops", "strength": "",
+                    "dose": dose, "frequency": freq, "duration": duration, "laterality": laterality}
+        result.append({**detected, "kind": "prescription", "source_page": page_num, "source_text": line.strip()[:240],
+                       "candidate_id": make_candidate_id(page_num, idx, "eye_prescription", detected),
+                       "detected": detected, "status": "needs_review", "confirmed": None,
+                       "confirmed_at": None, "user_corrected": False, "linked_record_id": None})
+    return result
+
+
+def eye_report_heading(text):
+    for line in text.splitlines():
+        cleaned = line.strip()
+        if re.fullmatch(r"(?:Ophthalmology|Optometry|(?:Eye|Ophthalmology) (?:exam|report)|(?:Eye)?glasses prescriptions?|Spectacle prescriptions?)[: -]*", cleaned, re.I):
+            return "EYE_EXAM"
+        if re.fullmatch(r"(?:SS(?:ES)? PRESCRIPTIONS|Ipthalmology)", cleaned, re.I) and re.search(
+            r"\bVA\s*:|\beye\s*drops?\b", text, re.I
+        ):
+            return "EYE_EXAM"
+    return "EYE_EXAM" if eye_prescription_rows(text, 1) else None
 
 
 def medicine_line(line):
@@ -388,7 +439,7 @@ def medicine_line(line):
         name = name[:part.start()] + " " + name[part.end():]
     name = " ".join(name.strip(" \t:;,–—-").split())
     if not re.fullmatch(r"[^\W\d_][\w .+()/-]{1,64}", name) or re.search(
-        r"\b(?:weight|height|allerg(?:y|ies)|follow[- ]?up|diagnosis|patient|signature|quantity|dispense|instructions|recommended|recheck|continue|review|stop)\b", name, re.I
+        r"\b(?:weight|height|allerg(?:y|ies)|follow[- ]?up|diagnosis|patient|signature|prescriptions?|quantity|dispense|instructions|recommended|recheck|continue|review|stop)\b", name, re.I
     ):
         return None
     # Preserve qualifiers after the recognized frequency (for example “if needed”);
@@ -616,20 +667,21 @@ def extract(raw, media, kind):
     warnings = [f"Page {i + 1} needs manual review." for i, page in enumerate(pages)
                 if not page["text"].strip() or (page["confidence"] is not None and page["confidence"] < 60)]
     if kind != "report":
-        candidates = [candidate for page_num, text in readable for candidate in parse(text, kind, page_num)][:100]
+        candidates = [candidate for page_num, text in readable for candidate in (eye_prescription_rows(text, page_num) or parse(text, kind, page_num))][:100]
         if not candidates:
             warnings.append("No structured fields were recognized. Compare the extracted text with the original or enter the details yourself.")
         return {"pages": pages, "candidates": candidates, "warnings": warnings}
 
-    classified = [(page_num, text, report_heading(text)) for page_num, text in readable]
+    classified = [(page_num, text, report_heading(text) or eye_report_heading(text)) for page_num, text in readable]
     headings = {heading for _, _, heading in classified if heading}
     report_type = ("MIXED_LAB" if headings <= {"BLOOD_LAB", "URINALYSIS"} else "MIXED_REPORT") if len(headings) > 1 else next(iter(headings), None)
     sections = [section for page_num, text, _ in classified for section in narrative_sections(text, page_num)][:5]
-    numeric, qualitative, eyes = [], [], []
+    numeric, qualitative, eyes, prescriptions = [], [], [], []
     has_lab_columns = False
     for page_num, text, heading in classified:
         if heading == "EYE_EXAM":
             eyes.extend(eye_findings(text, page_num))
+            prescriptions.extend(eye_prescription_rows(text, page_num))
         if heading in NARRATIVE_TYPES:
             continue
         columns = any(lab_columns(line) for line in text.splitlines())
@@ -651,16 +703,18 @@ def extract(raw, media, kind):
         report_type = "MIXED_REPORT"
     candidates = numeric[:100] if report_type not in NARRATIVE_TYPES or report_type == "MIXED_REPORT" else []
     narrative = not candidates and (report_type in NARRATIVE_TYPES or bool(qualitative))
-    out = {"pages": pages, "candidates": candidates, "warnings": warnings, "report_type": report_type,
+    out = {"pages": pages, "candidates": (candidates + prescriptions)[:100], "warnings": warnings, "report_type": report_type,
            "report_review_mode": "narrative" if narrative else "lab"}
     if eyes:
         out["eye_findings"] = eyes[:50]
     report_sections = (qualitative + (sections if narrative or report_type == "MIXED_REPORT" else []))[:5]
     if report_sections or narrative:
         out["report_sections"] = report_sections
-    if narrative and not report_sections and not eyes:
+    if prescriptions and not report_sections and not eyes:
+        warnings.append("Medicine rows were recognized, but no clear eye findings were read. Check the original before confirming either.")
+    if narrative and not report_sections and not eyes and not prescriptions:
         warnings.append("No labeled findings or impression were recognized. Compare the original and enter a private note; nothing is inferred.")
-    elif not narrative and not candidates:
+    elif not narrative and not candidates and not prescriptions:
         warnings.append("No clear numeric result and unit were recognized. Compare the extracted text with the original before entering values.")
 
     return out

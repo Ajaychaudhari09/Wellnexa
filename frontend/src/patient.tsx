@@ -567,7 +567,10 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
   const qualitative = state.data?.report_sections?.some((section: any) => section.label === 'Reported qualitative results');
   const manualLabFallback = isLab && narrative && state.data?.report_type === 'UNKNOWN'
     && ['needs_review', 'confirmed'].includes(state.data?.status);
-  const hasFindings = Boolean(state.data?.report_sections?.length);
+  const eyeReport = state.data?.report_type === 'EYE_EXAM';
+  const reportMedicines = isLab ? (state.data?.candidates || []).filter((row: any) => row.kind === 'prescription') : [];
+  const hasFindings = Boolean(state.data?.report_sections?.length || state.data?.eye_findings?.length);
+  const medicineReview = !isLab || reportMedicines.length > 0;
   const preparedNote = (narrative || hasFindings) && state.data ? sourceNoteDraft(state.data) : '';
   const visibleNote = noteDraft ?? state.data?.review_note ?? preparedNote;
   return <Modal title={'Review ' + (state.data?.name || doc.name)} close={close} size="wide">
@@ -596,9 +599,9 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
       </div>}
       {['queued','running'].includes(item.status) && <HealthLoading message="Extraction runs in the background. You can close this window and reopen the file later."/>}
       {['needs_review','partially_confirmed','confirmed'].includes(item.status) && <section className="top-gap" aria-label="Save destination">
-        <strong>{item.status === 'confirmed' ? 'Saved in: ' : 'After you confirm: '}
-          {narrative ? 'Private report note and Timeline' : isLab ? 'Lab results and Timeline' : 'Medicines → Prescriptions'}</strong>
-        <p className="muted">{narrative ? 'Findings stay attached to this report. They do not become lab values.'
+        <strong>{reportMedicines.length > 0 ? 'Review separately: ' : item.status === 'confirmed' ? 'Saved in: ' : 'After you confirm: '}
+          {reportMedicines.length > 0 ? 'Private report review and Medicines' : narrative ? 'Private report note and Timeline' : isLab ? 'Lab results and Timeline' : 'Medicines → Prescriptions'}</strong>
+        <p className="muted">{reportMedicines.length > 0 ? 'Review the eye findings and medicine rows separately. Only confirmed prescriptions go into Medicines.' : narrative ? 'Findings stay attached to this report. They do not become lab values.'
           : isLab ? 'Each value, unit, date, and reference range goes into its own lab field.'
           : 'You can review a separate medicine schedule after saving the prescription.'}</p>
       </section>}
@@ -618,8 +621,8 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
         </Form>
         {manualLabSaved > 0 && <p role="status">Lab result saved and linked to this report.</p>}
       </details>}
-      {isLab && !narrative && <SavedLabReportSummary candidates={item.candidates || []}/>}
-      {isLab && !narrative && !['queued','running','failed'].includes(item.status) && <LabBatchReview key={item.id} item={item} today={today}
+      {isLab && !narrative && <SavedLabReportSummary candidates={(item.candidates || []).filter((row: any) => row.kind !== 'prescription')}/>}
+      {isLab && !narrative && !['queued','running','failed'].includes(item.status) && <LabBatchReview key={item.id} item={{...item, candidates: (item.candidates || []).filter((row: any) => row.kind !== 'prescription')}} today={today}
         onSaved={() => { setRevision(n => n + 1); change(); }}/>}
       {!!item.eye_findings?.length && <div className="document-candidates">
         <h3>Eye measurements to check</h3>
@@ -629,15 +632,8 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
           <p>Page {finding.source_page}: {finding.source_header && <><q>{finding.source_header}</q><br/></>}<q>{finding.source_text}</q></p>
         </details>)}
       </div>}
-      {!!item.pages?.length && <section aria-label="Extracted text">
-        <h3>Extracted text by page</h3>
-        {item.pages.map((p: any, i: number) => <details key={i} className="extracted">
-          <summary>Page {i + 1} · {p.mode}{p.confidence != null ? ' · ' + p.confidence + '% text-reading confidence' : ''}</summary>
-          <pre>{p.text || 'No readable text on this page.'}</pre>
-        </details>)}
-      </section>}
       {!['queued','running'].includes(item.status) && <details className="extracted" open={narrative || hasFindings || !item.candidates?.length || undefined}>
-        <summary>{qualitative ? 'Review qualitative results' : narrative || hasFindings ? 'Review findings and impression' : 'Private reviewed document note'}</summary>
+        <summary>{qualitative ? 'Review qualitative results' : eyeReport ? 'Review eye findings' : narrative || hasFindings ? 'Review findings and impression' : 'Private reviewed document note'}</summary>
         <p className="muted">Compare the draft with the original and correct any OCR mistakes. This stays with your private report. It doesn’t add a lab result, diagnose a condition, or create a reminder.</p>
         <Form label={narrative ? 'Confirm and save private note' : 'Save reviewed note'} onSave={async (v: any) => {
           await api('/health/documents/' + item.id + '/review-note', 'PATCH', {note: v.note});
@@ -664,20 +660,30 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
           {noteSaved && <p role="status">Reviewed note saved.</p>}
         </Form>
       </details>}
-      {!narrative && !['queued','running','failed'].includes(item.status) && <div className="document-candidates">
-        <h3>{isLab ? 'Lab results' : 'Prescription medicines'}</h3>
-        {[...(!isLab ? item.candidates || [] : []), {}].map((candidate, i) => {
+      {(medicineReview || !narrative) && !['queued','running','failed'].includes(item.status) && <div className="document-candidates">
+        <h3>{medicineReview ? 'Prescription medicines' : 'Lab results'}</h3>
+        {reportMedicines.length > 0 && <>
+          <p className="muted">Unclear or missing fields say “Not read”. Compare with the original before you save.</p>
+          <div className="ocr-review-table"><table>
+            <caption>Eye-drop rows read from the report</caption>
+            <thead><tr>{['Medicine', 'Dose', 'Frequency', 'Duration', 'Eye'].map(label => <th key={label} scope="col">{label}</th>)}</tr></thead>
+            <tbody>{reportMedicines.map((row: any) => <tr key={row.candidate_id}>
+              {['name', 'dose', 'frequency', 'duration', 'laterality'].map(key => <td key={key}>{row[key] || 'Not read'}</td>)}
+            </tr>)}</tbody>
+          </table></div>
+        </>}
+        {(reportMedicines.length > 0 ? reportMedicines : [...(!isLab ? item.candidates || [] : []), {}]).map((candidate: any, i: number) => {
         const saved = added[i] || (candidate.status === 'confirmed' ? {outcome: 'confirmed', linked_record_id: candidate.linked_record_id} : null);
         const medication = saved?.medication || candidate.confirmed?.medicines?.[0];
         return <details key={candidate.candidate_id || i} open={Boolean(candidate.candidate_id || saved) || undefined}>
-          <summary>{candidate.name ? (isLab ? 'Result: ' : 'Medicine: ') + candidate.name : (isLab ? 'Enter a lab result manually' : 'Enter a prescription manually')}{saved ? ' · Saved' : ''}</summary>
+          <summary>{candidate.name ? (!medicineReview ? 'Result: ' : 'Medicine: ') + candidate.name : (!medicineReview ? 'Enter a lab result manually' : 'Enter a prescription manually')}{saved ? ' · Saved' : ''}</summary>
           {candidate.source_page > 0 && <p className="muted">Page {candidate.source_page}{candidate.source_text ? <>: <q>{candidate.source_text}</q></> : ''}. Compare with the original before confirming.</p>}
           {saved ? <>
-            <p className="muted">{isLab ? 'Confirmed lab result.' : 'Confirmed prescription. A reminder schedule is saved separately.'}</p>
-            {!isLab && onSchedule && saved.linked_record_id && medication && <button type="button" className="button small secondary"
+            <p className="muted">{!medicineReview ? 'Confirmed lab result.' : 'Confirmed prescription. A reminder schedule is saved separately.'}</p>
+            {medicineReview && onSchedule && saved.linked_record_id && medication && <button type="button" className="button small secondary"
               onClick={() => onSchedule(saved.linked_record_id, medication)}>Review reminder schedule</button>}
           </> : <Form onSave={async (v: any) => {
-            const payload = isLab
+            const payload = !medicineReview
               ? {candidate_id: candidate.candidate_id || null, lab: labInput(v)}
               : {candidate_id: candidate.candidate_id || null, prescription: prescriptionInput(v)};
             const fingerprint = JSON.stringify(payload);
@@ -690,8 +696,8 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
             setAdded((current: any) => ({...current, [i]: {...outcome, medication:payload.prescription?.medicines[0]}}));
             setRevision(n => n + 1);
             change();
-          }} label={isLab ? 'Confirm lab result' : 'Confirm prescription'}>
-            {isLab ? <LabFields candidate={candidate} today={today} requireDate/> :
+          }} label={!medicineReview ? 'Confirm lab result' : 'Confirm prescription'}>
+            {!medicineReview ? <LabFields candidate={candidate} today={today} requireDate/> :
               <>
                 <p className="muted">The product strength and the dose taken are separate. Leave the medicine unconfirmed if the original doesn’t clearly specify the schedule; you can save a private note instead.</p>
                 <div className="form-grid"><CatalogNameField kind="medicine" label="Medicine name" name="name0"
@@ -700,11 +706,19 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
                 <Field label="Prescription instructions (including strength and form)" name="instructions" area defaultValue={[
                   candidate.strength && 'Printed strength or pack size: ' + candidate.strength,
                   candidate.form && 'Printed dosage form: ' + candidate.form,
+                  candidate.laterality && 'Printed eye: ' + candidate.laterality,
                 ].filter(Boolean).join('\n')}/>
               </>}
           </Form>}
         </details>;
       })}</div>}
+      {!!item.pages?.length && <section aria-label="Extracted text">
+        <h3>Extracted text by page</h3>
+        {item.pages.map((p: any, i: number) => <details key={i} className="extracted">
+          <summary>Page {i + 1} · {p.mode}{p.confidence != null ? ' · ' + p.confidence + '% text-reading confidence' : ''}</summary>
+          <pre>{p.text || 'No readable text on this page.'}</pre>
+        </details>)}
+      </section>}
     </>}</State>
   </Modal>;
 }

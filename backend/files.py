@@ -231,7 +231,7 @@ def save_review_note(ident: str, data: DocumentReviewNote, db=Depends(transactio
         narrative = doc.get("report_review_mode") == "narrative"
         if data.note:
             doc["reviewed_at"] = now()
-            if narrative:
+            if narrative and not any(c.get("status") != "confirmed" for c in doc.get("candidates", [])):
                 doc["status"] = "confirmed"
         else:
             doc.pop("reviewed_at", None)
@@ -255,28 +255,29 @@ def confirm_document(ident: str, data: ConfirmRequest, db=Depends(transaction, s
             raise HTTPException(409, "Idempotency key reused with a different payload.")
         return idemp[data.idempotency_key]["response"]
 
-    if doc.get("report_review_mode") == "narrative":
-        raise HTTPException(422, "Save narrative findings as a private document review note, not a lab result.")
-    expected_kind = {"report": "lab", "prescription": "prescription"}.get(doc.get("type"))
-    if not expected_kind or any(
-        ("lab" if item.lab is not None else "prescription") != expected_kind for item in data.items
-    ):
-        raise HTTPException(422, "Confirm the same kind of record as the uploaded document.")
-
-    today = local_day(get_profile(db, user["id"]))
     candidates = doc.get("candidates") or []
     cand_map = {c.get("candidate_id"): c for c in candidates if c.get("candidate_id")}
+    expected_kind = {"report": "lab", "prescription": "prescription"}.get(doc.get("type"))
+    is_narrative = doc.get("report_review_mode") == "narrative"
+
+    today = local_day(get_profile(db, user["id"]))
     results = []
     confirmed_at = now()
 
     for item in data.items:
+        item_kind = "lab" if item.lab is not None else "prescription"
+        candidate = cand_map.get(item.candidate_id)
+        report_prescription = (doc.get("type") == "report" and item_kind == "prescription"
+                               and candidate and candidate.get("kind") == "prescription")
+        if not report_prescription and (is_narrative or item_kind != expected_kind):
+            raise HTTPException(422, "Confirm the same kind of record as the uploaded document, or review its detected medicine rows.")
         if item.lab and item.lab.day > today:
             raise HTTPException(422, "Enter a result date that has already occurred.")
         if item.candidate_id is not None:
             cand = cand_map.get(item.candidate_id)
             if not cand:
                 raise HTTPException(404, "Candidate unavailable.")
-            if cand.get("kind", expected_kind) != expected_kind:
+            if cand.get("kind", expected_kind) != item_kind:
                 raise HTTPException(409, "Candidate category does not match this document.")
             if cand.get("status") == "confirmed":
                 results.append({
@@ -393,11 +394,11 @@ def run_one():
     with connect() as db:
         changed = db.execute("UPDATE documents SET state='done',lease=0 WHERE id=? AND lease=?", (row["id"], lease))
         if changed.rowcount:
-            # Preserve the user's saved note, but let newly recovered lab rows go through review.
-            recovered_labs = item.get("type") == "report" and info.get("report_review_mode") == "lab" and info.get("candidates")
-            if item.get("reviewed_at") and item.get("report_review_mode") == "narrative" and not recovered_labs:
+            # Preserve the saved note while sending newly recovered rows through review.
+            recovered_rows = item.get("type") == "report" and info.get("candidates")
+            if item.get("reviewed_at") and item.get("report_review_mode") == "narrative" and not recovered_rows:
                 info.update(report_type=item.get("report_type", "UNKNOWN"), report_review_mode="narrative", candidates=[])
-            status = "failed" if "error" in info else "confirmed" if item.get("reviewed_at") and info.get("report_review_mode") == "narrative" and not recovered_labs else "needs_review"
+            status = "failed" if "error" in info else "confirmed" if item.get("reviewed_at") and info.get("report_review_mode") == "narrative" and not recovered_rows else "needs_review"
             put(db, row["owner"], "document", {**{k: v for k, v in payload(item).items() if k not in ("error", "pages", "candidates", "eye_findings", "report_type", "report_review_mode", "report_sections", "warnings")}, **info, "status": status}, row["id"])
             audit(db, row["owner"], "extraction_complete", "document")
     return True

@@ -781,3 +781,20 @@
     justify-content: flex-start;
   }
 }
+
+/* Keep the source columns aligned without clipping narrow screens. */
+.ocr-review-table {
+  overflow-x: auto;
+}
+.ocr-review-table table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.ocr-review-table caption,
+.ocr-review-table :is(th, td) {
+  padding: .6rem .75rem;
+}
+.ocr-review-table :is(th, td) {
+  border-bottom: 1px solid var(--line, #dce3eb);
+}

@@ -883,3 +883,47 @@ def test_wrapped_lab_values_prefill_only_with_printed_unit_and_keep_source():
         ("Hemoglobin", 13.2, "g/dL"), ("Creatinine", 1.1, "mg/dL")]
     assert result["candidates"][0]["source_text"] == "Hemoglobin\n13.2\ng/dL (12-16)"
     assert all(r["status"] == "needs_review" for r in result["candidates"])
+
+
+def test_mixed_eye_report_reopens_for_detected_medicine_without_creating_lab_or_reminder(monkeypatch):
+    source = ("Retina services\nIpthalmology\nSSES PRESCRIPTIONS\nOD VA: 6/6\n"
+              "Medication(Rx)\nPNo. | Name | Quantity Frequency | Duration | Eye\n"
+              "~~ Sample-KT EYE DROPS - E - | ?) Stimesa | 10 Days | Both Eyes |\n"
+              "DemoTears EYE DROPS | 1 drop | 3 times a day | 5 days | Left Eye |\n"
+              "Printed on: 04 Sep 2026\n")
+    real_worker = files.worker
+
+    def old_worker(raw, media, kind, command):
+        if command == "extract":
+            return {"pages": [], "candidates": [], "report_type": "UNKNOWN", "report_review_mode": "narrative"}
+        return real_worker(raw, media, kind, command)
+
+    monkeypatch.setattr(files, "worker", old_worker)
+    patient, _ = register_patient()
+    response = patient.post("/api/health/documents", data={"category": "report"},
+                            files={"file": ("synthetic-eye.pdf", make_pdf(source), "application/pdf")})
+    assert response.status_code == 202, response.text
+    path = f"/api/health/documents/{response.json()['id']}"
+    assert files.run_one()
+    assert patient.patch(path + "/review-note", json={"note": "Previously reviewed."}).status_code == 200
+    monkeypatch.setattr(files, "worker", real_worker)
+    assert patient.post(path + "/retry", json={}).status_code == 202
+    assert files.run_one()
+    review = patient.get(path).json()
+    assert review["report_type"] == "EYE_EXAM" and review["status"] == "needs_review", review
+    assert review["review_note"] == "Previously reviewed."
+    assert [finding["value"] for finding in review["eye_findings"]] == ["6/6"]
+    first, second = review["candidates"]
+    assert first["name"] == "Sample-KT"
+    assert tuple(first[k] for k in ("dose", "frequency", "duration", "laterality")) == ("", "", "10 Days", "Both Eyes")
+    assert tuple(second[k] for k in ("dose", "frequency", "duration", "laterality")) == ("1 drop", "3 times a day", "5 days", "Left Eye")
+    draft = {"medicines": [{"name": second["name"], "dose": second["dose"],
+                           "frequency": second["frequency"], "duration": second["duration"]}],
+             "instructions": "Printed eye: Left Eye"}
+    saved = patient.post(path + "/confirm", json={"idempotency_key": "synthetic-eye-row",
+                          "items": [{"candidate_id": second["candidate_id"], "prescription": draft}]})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["document_status"] == "partially_confirmed"
+    rows = patient.get("/api/health/workspace").json()["rows"]
+    assert len([r for r in rows if r["kind"] == "prescription"]) == 1
+    assert not [r for r in rows if r["kind"] in ("lab", "reminder")]
