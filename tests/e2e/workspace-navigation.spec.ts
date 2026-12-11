@@ -47,13 +47,11 @@ test('patient navigation coalesces recent reads but mutations and time-sensitive
   await expect(page.getByRole('status').filter({hasText:/Logged Banana/})).toBeVisible();
 
   const beforeRecent = reads;
-  for (const link of ['Medicines', 'Health records']) {
-    await nav.getByRole('button',{name:link,exact:true}).click();
-    await expect(page.getByRole('heading',{name:link,exact:true})).toBeVisible();
-  }
+  await nav.getByRole('button',{name:'Health records',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Health records',exact:true})).toBeVisible();
   expect(reads).toBe(beforeRecent);
 
-  for (const link of ['Doctors & visits', 'Reminders']) {
+  for (const link of ['Medicines', 'Doctors & visits', 'Reminders']) {
     const freshRead = page.waitForResponse(response => workspace(response.url()) && response.ok());
     await nav.getByRole('button',{name:link,exact:link !== 'Reminders'}).click();
     await freshRead;

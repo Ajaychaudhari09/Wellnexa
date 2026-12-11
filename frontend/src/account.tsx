@@ -31,6 +31,8 @@ function AuthField({ check, hint, clean, checklist = false, ...props }: {
 }) {
   const [issue, setIssue] = useState('');
   const [formatValid, setFormatValid] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [typed, setTyped] = useState(false);
   const [metChecks, setMetChecks] = useState<boolean[]>([]);
   function validate(field: HTMLInputElement) {
     const problem = check(field.value);
@@ -39,23 +41,27 @@ function AuthField({ check, hint, clean, checklist = false, ...props }: {
     setFormatValid(!problem && field.value.length > 0);
     if (checklist) setMetChecks(passwordChecks.map(([, passes]) => passes(field.value)));
   }
+  const showValid = editing && typed && formatValid;
   return <Field {...props} data-inline-error aria-invalid={Boolean(issue) || undefined}
-    data-auth-format-valid={formatValid ? 'true' : undefined}
+    data-auth-format-valid={showValid ? 'true' : undefined}
     hint={<>{hint && <span>{hint}{' '}</span>}
-      {checklist && <span className="auth-password-checklist" role="list" aria-label="Password checklist">
-        {passwordChecks.map(([label], index) => <span key={label} role="listitem" data-met={Boolean(metChecks[index])}>
-          <span aria-hidden="true">{metChecks[index] ? '✓' : '○'}</span> {label}
-          <span className="sr-only">{metChecks[index] ? ': met' : ': not met'}</span>
+      {checklist && editing && <span className="auth-password-checklist" role="list" aria-label="Password checklist">
+        {passwordChecks.map(([label], index) => <span key={label} role="listitem" data-met={Boolean(typed && metChecks[index])}>
+          <span aria-hidden="true">{typed && metChecks[index] ? '✓' : '○'}</span> {label}
+          <span className="sr-only">{typed && metChecks[index] ? ': met' : ': not met'}</span>
         </span>)}
       </span>}
-      {formatValid && props.type !== 'password' && <span className="auth-format-ok">✓ Format looks good.</span>}
+      {showValid && props.type !== 'password' && <span className="auth-format-ok">✓ Format looks good.</span>}
       <span className="auth-field-error" aria-live="polite" aria-atomic="true">{issue}</span></>}
     onInvalid={(event: React.FormEvent<HTMLInputElement>) => validate(event.currentTarget)}
+    onFocus={() => setEditing(true)}
     onBlur={(event: React.FocusEvent<HTMLInputElement>) => {
+      setEditing(false);
       if (event.currentTarget.value) validate(event.currentTarget);
     }}
     onInput={(event: React.FormEvent<HTMLInputElement>) => {
       clean?.(event);
+      setTyped(event.currentTarget.value.length > 0);
       validate(event.currentTarget);
     }}/>;
 }

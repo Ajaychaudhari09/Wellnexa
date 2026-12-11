@@ -54,7 +54,7 @@ const navigation: any = {
 const collegeDemo = process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1';
 const entry = (role: string) => role === 'admin' ? 'users' : 'overview';
 const freshOnEntry = new Set(['care', 'reminders', 'overview', 'medicines', 'records']);
-const timelyRead = new Set(['care', 'reminders']);
+const timelyRead = new Set(['care', 'reminders', 'medicines']);
 const recentWorkspaceMs = 5_000;
 
 function WorkspaceLoading({message}: {message: string}) {

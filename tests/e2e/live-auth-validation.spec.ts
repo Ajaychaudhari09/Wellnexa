@@ -25,6 +25,8 @@ test('patient input receives and clears its own message before blur', async ({pa
   await email.fill('asha+test@example.com');
   await expect(email).not.toHaveAttribute('aria-invalid','true');
   const checklist = page.getByRole('list', {name:'Password checklist'});
+  await expect(checklist).toHaveCount(0);
+  await password.focus();
   await expect(checklist.locator('[data-met="true"]')).toHaveCount(0);
   await password.fill('short');
   await expect(checklist.locator('[data-met="true"]')).toHaveCount(2);
@@ -41,6 +43,11 @@ test('patient input receives and clears its own message before blur', async ({pa
   await password.fill('Example-Stone-River-28');
   await expect(password).not.toHaveAttribute('aria-invalid','true');
   await expect(page.getByText('Use at least 5 different characters, not repeated characters.',{exact:true})).toHaveCount(0);
+  await password.press('Tab');
+  await expect(checklist).toHaveCount(0);
+  await expect(password).not.toHaveAttribute('data-auth-format-valid','true');
+  await password.fill('');
+  await expect(checklist.locator('[data-met="true"]')).toHaveCount(0);
 });
 
 test('doctor registration provides separate council and certificate-number guidance', async ({page}) => {
@@ -68,6 +75,9 @@ test('doctor registration provides separate council and certificate-number guida
     await reg.fill(sample);
     await expect(reg).not.toHaveAttribute('aria-invalid','true');
   }
+  await expect(reg).toHaveAttribute('data-auth-format-valid','true');
+  await reg.press('Tab');
+  await expect(reg).not.toHaveAttribute('data-auth-format-valid','true');
   await page.getByLabel('Password',{exact:true}).fill('Example-River-42!');
   await expect(page.getByRole('list',{name:'Password checklist'}).locator('[data-met="true"]')).toHaveCount(6);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
