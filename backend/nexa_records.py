@@ -106,7 +106,7 @@ def _reviewed_note(db, owner, wording=""):
         return None
     latest = max(matches, key=lambda row: row["reviewed_at"])
     label = reviewed_reports.LABELS.get(latest.get("report_type"), "Medical report")
-    return (1, f"Your latest matching reviewed note is from a {label}. Open the saved report for your verified text and original. "
+    return (1, f"You have a reviewed {label} with a saved private note. Open the report to read your reviewed text and original. "
                "Private note text is not read into chat or sent to a model.",
             {"title": f"Your reviewed {label}", "record": latest["document"], "kind": "report"})
 

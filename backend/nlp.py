@@ -109,7 +109,7 @@ def parse_food_text(text: str, food_catalog: dict, match_exact=None) -> dict:
         if match_exact and grams_match and 0.1 <= (grams := float(grams_match[1])) <= 5000:
             # Whole printed catalog name plus explicit grams, never a partial dish match.
             name = (clause[:grams_match.start()] + " " + clause[grams_match.end():]).strip(" :")
-            exact_phrase = re.sub(r"^(?:i\s+)?(?:ate|had)\s+", "", normalize_query(name))
+            exact_phrase = re.sub(r"^(?:(?:i\s+)?(?:ate|had)\s+)?(?:of\s+)?", "", normalize_query(name))
             if item := match_exact(exact_phrase):
                 reference = {key: item[key] for key in ("kcal", "protein", "carbs", "fat", "fiber", "sodium", "source_label", "source_kind", "source_url")}
                 nutrients = {key: round(reference[key] * grams / 100, 1) for key in ("kcal", "protein", "carbs", "fat")}

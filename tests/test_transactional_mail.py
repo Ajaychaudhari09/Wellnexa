@@ -73,7 +73,7 @@ def test_reset_code_and_issued_grant_are_single_use(monkeypatch):
         return True
 
     monkeypatch.setattr(email_service, "send_password_reset_otp", remember_code)
-    with TestClient(app, headers=HEAD) as client:
+    with TestClient(app, headers=HEAD, client=("127.0.0.67", 50000)) as client:
         r = client.post("/api/auth/register", json={
             "name": "Synthetic Recovery", "email": email, "password": PASS, "role": "patient",
         })

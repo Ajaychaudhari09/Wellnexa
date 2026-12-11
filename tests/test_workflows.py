@@ -178,12 +178,12 @@ def test_medicine_food_fitness_wellness_and_assistant(guest):
                          "allergies":["Tofu"],"diet":"vegan","calories":1800,"goals":{"steps":5000}})
     assert response.status_code == 200, response.text
     med = guest.post("/api/health/medicines", json={"name":"Tofu","dose":"Synthetic","frequency":"Daily","start":date,"end":date,
-                     "times":["08:00"], "quantity":2,"threshold":1})
+                     "times":["00:00"], "quantity":2,"threshold":1})
     assert med.status_code == 201, med.text
     ident = med.json()["id"]
     endpoint = f"/api/health/medicines/{ident}/dose"
     for status in ("taken","taken"):
-        assert guest.post(endpoint,json={"day":date,"time":"08:00","status":status}).status_code == 200
+        assert guest.post(endpoint,json={"day":date,"time":"00:00","status":status}).status_code == 200
     snapshot = guest.get("/api/health/workspace").json()
     item = next(r for r in snapshot["rows"] if r["kind"] == "medicine")
     assert item["quantity"] == 1 and item["allergy"]
@@ -192,7 +192,7 @@ def test_medicine_food_fitness_wellness_and_assistant(guest):
     refill = next(r["id"] for r in snapshot["reminders"] if r["category"] == "refill")
     assert guest.post("/api/health/reminders/" + refill,json={"action":"snooze"}).status_code == 200
     assert guest.post("/api/health/reminders/" + refill,json={"action":"snooze"}).status_code == 409
-    assert guest.post(endpoint,json={"day":date,"time":"08:00","status":"skipped"}).status_code == 200
+    assert guest.post(endpoint,json={"day":date,"time":"00:00","status":"skipped"}).status_code == 200
     assert guest.post("/api/health/foods",json={"food":"Banana","day":date,"grams":200,"meal":"Breakfast"}).status_code == 201
     assert guest.post("/api/health/metrics",json={"day":date,"metric":"steps","value":5300}).status_code == 201
     assert guest.post("/api/health/mood",json={"day":date,"mood":4,"stress":2}).status_code == 201

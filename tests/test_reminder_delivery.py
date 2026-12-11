@@ -217,7 +217,7 @@ def test_repeating_task_reminders_keep_individual_states_and_can_stop(monkeypatc
     start = int(datetime(2027, 1, 3, 8, tzinfo=timezone.utc).timestamp())
     clock = start - 900
     monkeypatch.setattr(health, "now", lambda: clock)
-    with TestClient(app, headers=HEAD) as client:
+    with TestClient(app, headers=HEAD, client=("127.0.0.66", 50000)) as client:
         _patient(client)
         request = {"title": "Synthetic walk", "category": "exercise", "when": at(start),
                    "repeat": "daily", "timezone": "Asia/Kolkata"}

@@ -22,6 +22,10 @@ for (const fixture of [
       await expect(status.locator('svg')).toHaveAttribute('aria-hidden','true');
       await expect(status.locator('.health-loading-body')).toHaveCSS('animation-name',
         fixture.motion === 'reduce' ? 'none' : 'health-loader-bob');
+      await expect(status.locator('.pulse-arm')).toHaveCSS('animation-name',
+        fixture.motion === 'reduce' ? 'none' : 'pulse-wave');
+      await expect(status.locator('.pulse-eyes')).toHaveCSS('animation-name',
+        fixture.motion === 'reduce' ? 'none' : 'pulse-blink');
       await expect(status.locator('.health-loading-dots i').first()).toHaveCSS('animation-name',
         fixture.motion === 'reduce' ? 'none' : 'health-loader-dot');
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

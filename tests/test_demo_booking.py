@@ -185,6 +185,9 @@ def test_new_named_doctor_has_an_independent_approval_queue(monkeypatch, tmp_pat
         assert other.patch(f"/api/appointments/{ident}", json={"status": "approved"}).status_code == 404
         assert not any(item["id"] == "visit." + ident for item in patient.get("/api/health/workspace").json()["reminders"])
         assert doctor.patch(f"/api/appointments/{ident}", json={"status": "approved"}).status_code == 200
+        # The first published clinic slot can be several hours away. Verify the
+        # high-priority boundary with a deterministic recall time instead.
+        monkeypatch.setattr(health, "now", lambda: slot - 3600)
         reminder = next(item for item in patient.get("/api/health/workspace").json()["reminders"] if item["id"] == "visit." + ident)
         assert reminder["priority"] == "high" and "Ishita" in reminder["title"]
     monkeypatch.setattr(main, "DEMO", False)
