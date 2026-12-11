@@ -782,3 +782,89 @@ def test_same_scan_can_be_uploaded_as_a_prescription_after_report():
         "1 drop in left eye", "twice daily", "5 days")
     report_review = patient.get(f"/api/health/documents/{report.json()['id']}").json()
     assert report_review["type"] == "report" and not report_review["candidates"]
+
+
+def test_mixed_report_upload_keeps_lab_and_imaging_pages_separate():
+    with fitz.open() as pdf:
+        pdf.new_page().insert_text((55, 55), "X-RAY CHEST\nFindings: Lungs are clear.\nEjection fraction 61 %")
+        pdf.new_page().insert_text((55, 55),
+            "CLINICAL BIOCHEMISTRY REPORT\nCollection date: 2026-12-01\n"
+            "Investigation | Unit of measure | Reported value | Reference range\n"
+            "Creatinine | mg/dL | 1.1 | 0.7-1.3")
+        raw = pdf.tobytes()
+    patient, _ = register_patient()
+    response = patient.post("/api/health/documents", data={"category": "report"},
+                            files={"file": ("mixed.pdf", raw, "application/pdf")})
+    assert response.status_code == 202, response.text
+    path = f"/api/health/documents/{response.json()['id']}"
+    assert files.run_one()
+    review = patient.get(path).json()
+    assert review["report_type"] == "MIXED_REPORT" and review["report_review_mode"] == "lab"
+    [row] = review["candidates"]
+    assert (row["name"], row["value"], row["unit"], row["source_page"]) == ("Creatinine", 1.1, "mg/dL", 2)
+    assert review["report_sections"][0]["source_page"] == 1
+    assert "Lungs are clear." in review["report_sections"][0]["text"]
+    assert not [r for r in patient.get("/api/health/workspace").json()["rows"] if r["kind"] == "lab"]
+    payload = {k: row[k] for k in ("name", "value", "unit", "low", "high", "day")}
+    saved = patient.post(path + "/confirm", json={"idempotency_key": uuid4().hex,
+                         "items": [{"candidate_id": row["candidate_id"], "lab": payload}]})
+    assert saved.status_code == 200, saved.text
+    [lab] = [r for r in patient.get("/api/health/workspace").json()["rows"] if r["kind"] == "lab"]
+    assert lab["name"] == "Creatinine" and lab["value"] == 1.1
+
+
+def test_unrecognized_lab_title_keeps_measured_results_before_interpretation():
+    from backend.ocr_worker import extract
+    raw = make_pdf("Annual review\nHemoglobin 13.2 g/dL\nInterpretation: Review with clinician.\nHbA1c 5.1 %")
+    result = extract(raw, "application/pdf", "report")
+    assert result["report_review_mode"] == "lab"
+    assert [row["name"] for row in result["candidates"]] == ["Hemoglobin"]
+
+
+@pytest.mark.skipif(not shutil.which("tesseract"), reason="Tesseract required for scans")
+def test_real_scan_keeps_named_columns_in_unit_before_value_order():
+    from backend.ocr_worker import extract
+    from PIL import ImageDraw, ImageFont
+    img = Image.new("RGB", (1670, 650), "white")
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default(size=40)
+    draw.text((45, 55), "LABORATORY REPORT", fill="black", font=font)
+    for y, row in [(184, ("Investigation", "Units", "Observed value", "Reference range")),
+                   (253, ("Creatinine", "mg/dL", "1.1", "0.7-1.3")),
+                   (322, ("Fasting glucose", "mg/dL", "83", "70-99"))]:
+        for x, value in zip((45, 445, 785, 1225), row):
+            draw.text((x, y), value, fill="black", font=font)
+    b = io.BytesIO()
+    img.save(b, format="PNG")
+    out = extract(b.getvalue(), "image/png", "report")
+    assert out["report_review_mode"] == "lab", out["pages"]
+    assert [(r["name"], r["value"], r["unit"]) for r in out["candidates"]] == [
+        ("Creatinine", 1.1, "mg/dL"), ("Fasting glucose", 83, "mg/dL")], out["pages"]
+
+
+def test_rescan_recovers_structured_review_without_overwriting_private_note(monkeypatch):
+    real_worker = files.worker
+    def old_worker(raw, media, kind, command):
+        if command == "extract":
+            return {"pages": [], "candidates": [], "report_type": "UNKNOWN", "report_review_mode": "narrative"}
+        return real_worker(raw, media, kind, command)
+
+    monkeypatch.setattr(files, "worker", old_worker)
+    patient, _ = register_patient()
+    response = patient.post("/api/health/documents", data={"category": "report"}, files={
+        "file": ("older-upload.pdf", make_pdf("LABORATORY REPORT\nHemoglobin 13.2 g/dL"), "application/pdf"),
+    })
+    assert response.status_code == 202, response.text
+    path = f"/api/health/documents/{response.json()['id']}"
+    assert files.run_one()
+    note = "Original private note."
+    assert patient.patch(path + "/review-note", json={"note": note}).status_code == 200
+    assert patient.get(path).json()["status"] == "confirmed"
+    monkeypatch.setattr(files, "worker", real_worker)
+    assert patient.post(path + "/retry", json={}).status_code == 202
+    assert files.run_one()
+    rescanned = patient.get(path).json()
+    assert rescanned["status"] == "needs_review" and rescanned["report_review_mode"] == "lab"
+    assert rescanned["review_note"] == note
+    assert [row["name"] for row in rescanned["candidates"]] == ["Hemoglobin"]
+    assert not [r for r in patient.get("/api/health/workspace").json()["rows"] if r["kind"] == "lab"]

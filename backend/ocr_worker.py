@@ -120,8 +120,8 @@ def lab_candidate(line, day):
 # Match columns by their printed heading, not by a numeric position guess.
 LAB_COLUMNS = {
     "name": {"test", "test name", "investigation", "analyte", "parameter", "component"},
-    "value": {"result", "results", "value", "observed value", "observed result", "measured value"},
-    "unit": {"unit", "units", "measurement unit"},
+    "value": {"result", "results", "value", "observed value", "observed result", "measured value", "test result", "reported value", "result value"},
+    "unit": {"unit", "units", "measurement unit", "unit of measure", "uom"},
     "range": {"reference", "reference range", "reference interval", "normal range", "ref range",
               "ref interval", "biological reference interval", "biological reference range"},
 }
@@ -253,7 +253,7 @@ REPORT_HEADINGS = [
     ("XRAY", r"(?:X[- ]?RAY|RADIOGRAPHY|RADIOGRAPH)(?: (?:OF (?:THE )?)?(?:(?:LEFT|RIGHT|BILATERAL) )?(?:REPORT|EXAMINATION|RESULTS|CHEST|HAND|WRIST|ELBOW|SHOULDER|ARM|FOOT|ANKLE|KNEE|FEMUR|TIBIA|HIP|PELVIS|BONE|SPINE|SKELETAL)(?: [A-Z0-9()/-]+){0,5})?"),
     ("IMAGING", r"(?:RADIOLOGY|DIAGNOSTIC IMAGING) (?:REPORT|RESULTS)"),
     ("URINALYSIS", r"(?:URINALYSIS|URINE(?: ROUTINE| ANALYSIS| EXAMINATION| MICROSCOPY| TEST)?)(?: (?:REPORT|RESULTS|R/M|R/E)){0,3}"),
-    ("BLOOD_LAB", r"(?:BLOOD (?:TEST|REPORT|RESULTS|PANEL|CHEMISTRY|WORK)|LAB(?:ORATORY)? (?:REPORT|TEST RESULTS|RESULTS)|COMPLETE BLOOD COUNT|CBC|FULL BLOOD COUNT|LIPID PROFILE|THYROID PROFILE|KIDNEY FUNCTION TEST|RENAL FUNCTION TEST|RENAL PANEL|KFT|RFT|LIVER FUNCTION TEST|LFT|BONE PROFILE|MINERAL PANEL|VITAMIN PANEL|METABOLIC PANEL)(?: (?:REPORT|RESULTS|PANEL))?"),
+    ("BLOOD_LAB", r"(?:BLOOD (?:TEST|REPORT|RESULTS|PANEL|CHEMISTRY|WORK)|LAB(?:ORATORY)? (?:REPORT|TEST RESULTS|RESULTS)|COMPLETE BLOOD COUNT|CBC|FULL BLOOD COUNT|LIPID PROFILE|THYROID PROFILE|KIDNEY FUNCTION TEST|RENAL FUNCTION TEST|RENAL PANEL|KFT|RFT|LIVER FUNCTION TEST|LFT|BONE PROFILE|MINERAL PANEL|VITAMIN PANEL|METABOLIC PANEL|HAEMATOLOGY|HEMATOLOGY|CLINICAL BIOCHEMISTRY|BIOCHEMISTRY|COAGULATION PROFILE|IRON STUDIES|HORMONE PANEL|SEROLOGY|LIPID PANEL|THYROID FUNCTION TEST)(?: (?:REPORT|RESULTS|PANEL))?"),
 ]
 REPORT_HEADINGS = [(kind, re.compile(r"^(?:SYNTHETIC )?(?:" + title + r")[ :.-]*$", re.I)) for kind, title in REPORT_HEADINGS]
 SECTION_HEADER = re.compile(
@@ -401,7 +401,7 @@ def resolve_tesseract():
     raise FileNotFoundError("tesseract")
 
 
-def scan(image, stop):
+def scan(image, stop, *, preserve_columns=False):
     grey = ImageOps.autocontrast(image.convert("L"))
     pixels = io.BytesIO()
     grey.save(pixels, format="PNG")
@@ -409,14 +409,19 @@ def scan(image, stop):
     result = subprocess.run([cmd, "stdin", "stdout", "-l", os.getenv("WELLNEXA_OCR_LANG", "eng"), "tsv"],
                             input=pixels.getvalue(), capture_output=True, check=True,
                             timeout=max(1, stop - time.monotonic()), env={**os.environ, "OMP_THREAD_LIMIT": "1"})
-    lines, scores = {}, []
+    lines, scores, right_edges = {}, [], {}
     for line in result.stdout.decode("utf-8", errors="replace").splitlines()[1:]:
         parts = line.split("\t", 11)
         if len(parts) == 12 and parts[11].strip() and float(parts[10]) >= 0:
             key = tuple(parts[1:5])
-            lines.setdefault(key, []).append(parts[11])
+            left, width, height = map(int, (parts[6], parts[8], parts[9]))
+            gap = left - right_edges.get(key, left)
+            separator = "  " if preserve_columns and gap >= max(12, height * 1.5) else " "
+            words = lines.setdefault(key, [])
+            words.append((separator if words else "") + parts[11])
+            right_edges[key] = left + width
             scores.append(float(parts[10]))
-    return "\n".join(" ".join(words) for words in lines.values()), round(sum(scores) / len(scores), 1) if scores else 0
+    return "\n".join("".join(words) for words in lines.values()), round(sum(scores) / len(scores), 1) if scores else 0
 
 
 def make_candidate_id(page_num, idx, kind, detected):
@@ -456,8 +461,8 @@ def parse(text, kind, page_num=1):
             if found := lab_columns(line):
                 columns = found
                 continue
-            if SECTION_HEADER.fullmatch(line.strip()):
-                columns = None
+            if SECTION_HEADER.fullmatch(line.strip()) or QUALITATIVE_FOOTER.fullmatch(line.strip().rstrip(":")):
+                break
             if columns and len(table_cells(line)) == columns[0]:
                 parsed_lab = table_lab_candidate(line, columns, day)
             else:
@@ -541,13 +546,13 @@ def extract(raw, media, kind):
                     continue
                 scale = min(2, 1900 / max(page.rect.width, page.rect.height, 1))
                 pix = page.get_pixmap(matrix=fitz.Matrix(scale, scale), colorspace=fitz.csGRAY, alpha=False)
-                text, confidence = scan(Image.frombytes("L", (pix.width, pix.height), pix.samples), stop)
+                text, confidence = scan(Image.frombytes("L", (pix.width, pix.height), pix.samples), stop, preserve_columns=kind == "report")
                 pages.append({"text": text[:20000], "confidence": confidence, "mode": "OCR"})
     else:
         with Image.open(io.BytesIO(raw)) as image:
             if image.width * image.height > 24_000_000:
                 raise ValueError("Image is too large to process.")
-            text, confidence = scan(ImageOps.exif_transpose(image), stop)
+            text, confidence = scan(ImageOps.exif_transpose(image), stop, preserve_columns=kind == "report")
             pages.append({"text": text[:20000], "confidence": confidence, "mode": "OCR"})
     readable = [(page_num, page["text"]) for page_num, page in enumerate(pages, 1)
                 if page["confidence"] is None or page["confidence"] >= 60]
@@ -559,39 +564,46 @@ def extract(raw, media, kind):
             warnings.append("No structured fields were recognized. Compare the extracted text with the original or enter the details yourself.")
         return {"pages": pages, "candidates": candidates, "warnings": warnings}
 
-    headings = {heading for _, text in readable if (heading := report_heading(text))}
-    if len(headings) > 1:
-        report_type = "MIXED_LAB" if headings <= {"BLOOD_LAB", "URINALYSIS"} else "MIXED_REPORT"
-    else:
-        report_type = next(iter(headings), None)
-    sections = [section for page_num, text in readable for section in narrative_sections(text, page_num)][:5]
-    has_lab_columns = any(lab_columns(line) for _, text in readable for line in text.splitlines())
-    if report_type not in NARRATIVE_TYPES and (report_type is not None or not sections or has_lab_columns):
-        numeric = [candidate for page_num, text in readable for candidate in parse(text, kind, page_num)][:100]
-    else:
-        numeric = []
+    classified = [(page_num, text, report_heading(text)) for page_num, text in readable]
+    headings = {heading for _, _, heading in classified if heading}
+    report_type = ("MIXED_LAB" if headings <= {"BLOOD_LAB", "URINALYSIS"} else "MIXED_REPORT") if len(headings) > 1 else next(iter(headings), None)
+    sections = [section for page_num, text, _ in classified for section in narrative_sections(text, page_num)][:5]
+    numeric, qualitative, eyes = [], [], []
+    has_lab_columns = False
+    for page_num, text, heading in classified:
+        if heading == "EYE_EXAM":
+            eyes.extend(eye_findings(text, page_num))
+        if heading in NARRATIVE_TYPES:
+            continue
+        columns = any(lab_columns(line) for line in text.splitlines())
+        if heading is None and not columns and headings & NARRATIVE_TYPES:
+            continue
+        has_lab_columns |= columns
+        extracted = parse(text, kind, page_num)
+        if heading is None and not columns and narrative_sections(text, page_num):
+            extracted = [row for row in extracted if row["name"] in LAB_NAMES.values()]
+        numeric.extend(extracted)
+        if part := qualitative_lab_section(text, page_num, urine=heading == "URINALYSIS"):
+            qualitative.append(part)
     inferred = infer_report_type(numeric)
     if report_type is None:
         report_type = "BLOOD_LAB" if numeric and has_lab_columns and inferred == "UNKNOWN" else inferred
     elif report_type == "BLOOD_LAB" and inferred != "UNKNOWN":
         report_type = inferred
-    candidates = numeric if report_type not in NARRATIVE_TYPES else []
-    qualitative = ([part for page_num, text in readable if (part := qualitative_lab_section(
-        text, page_num, urine=report_heading(text) == "URINALYSIS"))][:5]
-                   if report_type not in NARRATIVE_TYPES - {"UNKNOWN"} else [])
+    if numeric and has_lab_columns and report_type in NARRATIVE_TYPES - {"UNKNOWN"}:
+        report_type = "MIXED_REPORT"
+    candidates = numeric[:100] if report_type not in NARRATIVE_TYPES or report_type == "MIXED_REPORT" else []
+    narrative = not candidates and (report_type in NARRATIVE_TYPES or bool(qualitative))
     out = {"pages": pages, "candidates": candidates, "warnings": warnings, "report_type": report_type,
-           "report_review_mode": "narrative" if report_type in NARRATIVE_TYPES or (qualitative and not candidates) else "lab"}
-    if qualitative:
-        out["report_sections"] = qualitative
-    if report_type == "EYE_EXAM":
-        eyes = [finding for page_num, text in readable for finding in eye_findings(text, page_num)][:50]
-        if eyes:
-            out["eye_findings"] = eyes
-    if out["report_review_mode"] == "narrative":
-        out["report_sections"] = (qualitative + sections)[:5]
-        if not out["report_sections"] and not out.get("eye_findings"):
-            warnings.append("No labeled findings or impression were recognized. Compare the original and enter a private note; nothing is inferred.")
-    elif not candidates:
+           "report_review_mode": "narrative" if narrative else "lab"}
+    if eyes:
+        out["eye_findings"] = eyes[:50]
+    report_sections = (qualitative + (sections if narrative or report_type == "MIXED_REPORT" else []))[:5]
+    if report_sections or narrative:
+        out["report_sections"] = report_sections
+    if narrative and not report_sections and not eyes:
+        warnings.append("No labeled findings or impression were recognized. Compare the original and enter a private note; nothing is inferred.")
+    elif not narrative and not candidates:
         warnings.append("No clear numeric result and unit were recognized. Compare the extracted text with the original before entering values.")
 
     return out

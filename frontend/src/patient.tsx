@@ -561,7 +561,8 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
   const isLab = (state.data?.type || doc.type) === 'report';
   const narrative = state.data?.report_review_mode === 'narrative';
   const qualitative = state.data?.report_sections?.some((section: any) => section.label === 'Reported qualitative results');
-  const preparedNote = (narrative || qualitative) && state.data ? sourceNoteDraft(state.data) : '';
+  const hasFindings = Boolean(state.data?.report_sections?.length);
+  const preparedNote = (narrative || hasFindings) && state.data ? sourceNoteDraft(state.data) : '';
   const visibleNote = noteDraft ?? state.data?.review_note ?? preparedNote;
   return <Modal title={'Review ' + (state.data?.name || doc.name)} close={close} size="wide">
     {state.error && <><Alert danger>{state.error}</Alert><button type="button" className="button secondary small" onClick={() => setRevision(n => n + 1)}>Refresh document</button></>}
@@ -617,8 +618,8 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
           <pre>{p.text || 'No readable text on this page.'}</pre>
         </details>)}
       </section>}
-      {!['queued','running'].includes(item.status) && <details className="extracted" open={narrative || qualitative || !item.candidates?.length || undefined}>
-        <summary>{qualitative ? 'Review qualitative results' : narrative ? 'Review findings and impression' : 'Private reviewed document note'}</summary>
+      {!['queued','running'].includes(item.status) && <details className="extracted" open={narrative || hasFindings || !item.candidates?.length || undefined}>
+        <summary>{qualitative ? 'Review qualitative results' : narrative || hasFindings ? 'Review findings and impression' : 'Private reviewed document note'}</summary>
         <p className="muted">Compare the draft with the original and correct any OCR mistakes. This stays with your private report. It doesn’t add a lab result, diagnose a condition, or create a reminder.</p>
         <Form label={narrative ? 'Confirm and save private note' : 'Save reviewed note'} onSave={async (v: any) => {
           await api('/health/documents/' + item.id + '/review-note', 'PATCH', {note: v.note});
@@ -626,7 +627,7 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
           setRevision(n => n + 1);
           change();
         }}>
-          {(narrative || qualitative) && preparedNote && Boolean(item.review_note || noteDraft) && <button type="button" className="button secondary small" onClick={() => {
+          {(narrative || hasFindings) && preparedNote && Boolean(item.review_note || noteDraft) && <button type="button" className="button secondary small" onClick={() => {
             const current = visibleNote.trim();
             if (current.includes(preparedNote)) return;
             const next = [current, preparedNote].filter(Boolean).join('\n\n');

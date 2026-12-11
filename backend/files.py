@@ -391,10 +391,11 @@ def run_one():
     with connect() as db:
         changed = db.execute("UPDATE documents SET state='done',lease=0 WHERE id=? AND lease=?", (row["id"], lease))
         if changed.rowcount:
-            # Keep the already reviewed route for narrative reports when re-scanning the same original.
-            if item.get("reviewed_at") and item.get("report_review_mode") == "narrative":
+            # Preserve the user's saved note, but let newly recovered lab rows go through review.
+            recovered_labs = item.get("type") == "report" and info.get("report_review_mode") == "lab" and info.get("candidates")
+            if item.get("reviewed_at") and item.get("report_review_mode") == "narrative" and not recovered_labs:
                 info.update(report_type=item.get("report_type", "UNKNOWN"), report_review_mode="narrative", candidates=[])
-            status = "failed" if "error" in info else "confirmed" if item.get("reviewed_at") else "needs_review"
+            status = "failed" if "error" in info else "confirmed" if item.get("reviewed_at") and not recovered_labs else "needs_review"
             put(db, row["owner"], "document", {**{k: v for k, v in payload(item).items() if k not in ("error", "pages", "candidates", "eye_findings", "report_type", "report_review_mode", "report_sections", "warnings")}, **info, "status": status}, row["id"])
             audit(db, row["owner"], "extraction_complete", "document")
     return True

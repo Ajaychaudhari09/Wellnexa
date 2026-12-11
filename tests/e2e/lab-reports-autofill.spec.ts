@@ -34,6 +34,13 @@ write_pdf("blood-report.pdf",
 )
 write_pdf("urinalysis.pdf", "URINALYSIS\\nTest | Result\\nUrine glucose | Negative\\nProtein: Trace\\n")
 with fitz.open() as pdf:
+    pdf.new_page().insert_text((50, 60), "X-RAY CHEST\\nFindings: Lungs are clear.")
+    pdf.new_page().insert_text((50, 60),
+        "CLINICAL BIOCHEMISTRY REPORT\\nCollection date: 2026-12-02\\n"
+        "Investigation | Unit of measure | Reported value | Reference range\\n"
+        "Ferritin | ng/mL | 42 | 20-100")
+    pdf.save(f"{out_dir}/mixed.pdf")
+with fitz.open() as pdf:
     p = pdf.new_page()
     p.insert_text((50, 60), "THYROID PROFILE\\nCollection date: 2026-12-01\\nTSH 4.6 mIU/L (0.4-4.0)\\n")
     p.get_pixmap(matrix=fitz.Matrix(3, 3)).save(f"{out_dir}/thyroid-scan.png")
@@ -153,6 +160,22 @@ test('uploading kidney, bone, blood PDFs and scanned thyroid PNG autofills Lab f
     await expect(dialog.getByLabel('Result value')).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Confirm and save private note' }).click();
     await expect(dialog.getByText('Reviewed note saved.', { exact: true })).toBeVisible();
+
+    await dialog.getByRole('button', { name: 'Close' }).first().click();
+    await page.getByRole('button', { name: 'Upload report', exact: true }).click();
+    dialog = page.getByRole('dialog', { name: 'Upload a medical report' });
+    await dialog.locator('input[type="file"]').setInputFiles(path.join(tmpDir, 'mixed.pdf'));
+    await dialog.getByRole('button', { name: 'Upload for review', exact: true }).click();
+    dialog = page.getByRole('dialog', { name: 'Review mixed.pdf' });
+    await expect(dialog.getByText('Mixed report types', { exact: true })).toBeVisible({ timeout: 25_000 });
+    await expect(dialog.locator('input[value="Ferritin"]')).toBeVisible();
+    await expect(dialog.getByLabel('Verified notes')).toHaveValue(/Lungs are clear/);
+    await dialog.getByRole('button', { name: 'Confirm and save selected results', exact: true }).click();
+    await expect(dialog.getByText(/results? linked to your lab records/i)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close' }).first().click();
+    await page.getByRole('navigation', { name: 'Workspace sections' }).getByRole('button', { name: 'Overview', exact: true }).click();
+    await expect(overview.getByText('1 within the printed range · 0 outside · 0 without a comparable printed range', { exact: true })).toBeVisible();
+
 
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
