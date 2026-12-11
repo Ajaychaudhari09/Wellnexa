@@ -1,5 +1,5 @@
 'use client';
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Clipboard, Cpu, MessageSquare, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
 import { Alert, api, Confirm, Emergency, useLoad } from './ui';
 
@@ -33,7 +33,8 @@ const answerLabels = new Map<string, string>([
   ['ollama_ranked', 'Local model-ranked summary'],
   ['safety_refusal', 'Safety guidance'],
   ['workspace_navigation', 'WellNexa shortcut'],
-  ['unavailable_fallback', 'Could not find a reviewed answer'],
+  ['unavailable_fallback', 'No reviewed match'],
+  ['workspace_help', 'WellNexa guide'],
 ]);
 
 const GEMINI_CONSENT = 'public-wellness-v1';
@@ -42,16 +43,11 @@ type GeminiChoice = 'pending' | 'regular' | 'gemini';
 function useGeminiChoice(eligible: boolean, savedChoice: unknown) {
   const [saved, setSaved] = useState<GeminiChoice | null>(null);
   const choice = saved ?? (savedChoice === GEMINI_CONSENT ? 'gemini' : savedChoice === 'regular' ? 'regular' : 'pending');
-  const [show, setShow] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const writing = useRef(false);
   function withChoice(send: (useGemini: boolean) => void) {
     send(eligible && choice === 'gemini');
-  }
-  function cancel() {
-    if (writing.current) return;
-    setShow(false); setError('');
   }
   async function choose(next: Exclude<GeminiChoice, 'pending'>) {
     if (writing.current) return;
@@ -59,42 +55,31 @@ function useGeminiChoice(eligible: boolean, savedChoice: unknown) {
     setSaving(true); setError('');
     try {
       await api('/education/gemini-choice', 'PUT', { choice: next === 'gemini' ? GEMINI_CONSENT : 'regular' });
-      setSaved(next); setShow(false);
+      setSaved(next);
     } catch (err) { setError((err as Error).message); }
     finally { writing.current = false; setSaving(false); }
   }
-  return { choice, withChoice, choose, show, saving, error, cancel, review: () => { setError(''); setShow(true); } };
+  return { choice, withChoice, choose, saving, error };
 }
 
 function GeminiOptions({ eligible, control }: { eligible: boolean; control: ReturnType<typeof useGeminiChoice> }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const title = useId();
-  useEffect(() => {
-    const node = dialog.current;
-    if (eligible && control.show && node && !node.open) node.showModal();
-    return () => { node?.close(); };
-  }, [eligible, control.show]);
-  return (
-    <>
-      <p className="nexa-meta">
-        <a href="/terms/nexa" target="_blank" rel="noreferrer">Nexa terms &amp; privacy</a>
-        {eligible && control.choice === 'gemini' && <> · <button type="button" className="text-button" disabled={control.saving} onClick={() => void control.choose('regular')}>Turn off Gemini</button></>}
-        {eligible && control.choice !== 'gemini' && <> · <button type="button" className="text-button" onClick={control.review}>{control.choice === 'pending' ? 'Set up optional Gemini' : 'Review Gemini choice'}</button></>}
-      </p>
-      {!control.show && control.error && <Alert danger>{control.error}</Alert>}
-      <dialog ref={dialog} aria-labelledby={title} onCancel={e => { e.preventDefault(); control.cancel(); }}>
-        <header className="modal-head"><h2 id={title}>Use optional Gemini?</h2></header>
-        <p>Available only to invited adults (18+). Google Gemini may rank reviewed public wellness excerpts. It does not receive your question, chat history, account details or health records.</p>
-        <p>Regular Nexa works without Gemini. We save your choice to your account, and you can change it any time.</p>
-        <p><a href="/terms/nexa" target="_blank" rel="noreferrer">Read the Nexa terms and privacy notice</a></p>
-        {control.error && <Alert danger>{control.error}</Alert>}
-        <div className="nexa-dialog-actions">
-          <button type="button" className="button secondary" autoFocus disabled={control.saving} onClick={() => void control.choose('regular')}>Use regular Nexa</button>
-          <button type="button" className="button primary" disabled={control.saving} onClick={() => void control.choose('gemini')}>I’m 18+ and agree</button>
-        </div>
-      </dialog>
-    </>
-  );
+  const [open, setOpen] = useState(false);
+  const current = control.choice;
+  return <aside className="nexa-provider" aria-label="Nexa provider settings">
+    <span className="muted">Regular Nexa needs no age confirmation.</span>{' '}
+    <a href="/terms/nexa" target="_blank" rel="noreferrer">Terms &amp; privacy</a>
+    {eligible && <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary>Optional Gemini · {current === 'gemini' ? 'On' : 'Off'}</summary>
+      <p>For invited adults 18+. Gemini ranks reviewed public wellness excerpts. It does not receive your question, history, account details, or health records.</p>
+      {control.error && <Alert danger>{control.error}</Alert>}
+      <div className="action-row">
+        {current !== 'regular' && <button type="button" className="button secondary small" disabled={control.saving}
+          onClick={() => void control.choose('regular')}>{current === 'gemini' ? 'Turn off Gemini' : 'Keep regular Nexa'}</button>}
+        {current !== 'gemini' && <button type="button" className="button primary small" disabled={control.saving}
+          onClick={() => void control.choose('gemini')}>I’m 18+ and opt in</button>}
+      </div>
+    </details>}
+  </aside>;
 }
 
 const LEGACY_CHAT = 'previous';
@@ -213,7 +198,7 @@ export function Assistant({ version, change, go }: any) {
         <div className="nexa-composer-wrap">
           {error && <Alert danger>{error}</Alert>}
           <form className="form nexa-composer" onSubmit={event => {
-            event.preventDefault(); if (sending.current || !question.trim() || (!own && mlStatus.pending)) return;
+            event.preventDefault(); if (sending.current || !question.trim()) return;
             if (own) void send(question, true, false);
             else gemini.withChoice(use => void send(question, false, use));
           }}>
@@ -226,7 +211,7 @@ export function Assistant({ version, change, go }: any) {
             </label>
             <div className="nexa-composer-actions">
               <label className="check"><input type="checkbox" checked={own} disabled={busy} onChange={event => setOwn(event.target.checked)} />Use saved records</label>
-              <button className="button primary" disabled={busy || !question.trim() || (!own && mlStatus.pending)}><Send size={17} /> Send</button>
+              <button className="button primary" disabled={busy || !question.trim()}><Send size={17} /> Send</button>
             </div>
             {own && <>
               <p className="nexa-meta">For report questions, confirm the scanned values in <a href="#records">Health records</a> first. Try <button type="button" className="text-button" disabled={busy} onClick={() => { setQuestion('Summarize my latest confirmed OCR report.'); input.current?.focus(); }}>Summarize my latest confirmed OCR report</button>.</p>
@@ -346,12 +331,12 @@ export function NexaQuickChat({onNavigate}: {onNavigate?: () => void} = {}) {
         {busy && <p className="nexa-intro" role="status">Checking reviewed sources…</p>}
         <div ref={end} aria-hidden="true" />
       </div>
-      <form className="form" onSubmit={event => { event.preventDefault(); if (!busy && question.trim() && !mlStatus.pending) gemini.withChoice(use => void submit(use)); }}>
+      <form className="form" onSubmit={event => { event.preventDefault(); if (!busy && question.trim()) gemini.withChoice(use => void submit(use)); }}>
         <label className="field">
           <span>Your question</span>
           <textarea ref={input} rows={2} maxLength={1500} placeholder="Try: What should I eat?" value={question} onChange={event => setQuestion(event.target.value)} required readOnly={busy} />
         </label>
-        <button className="button primary" disabled={busy || !question.trim() || mlStatus.pending}><Send size={16} />{busy ? 'Checking sources…' : 'Send question'}</button>
+        <button className="button primary" disabled={busy || !question.trim()}><Send size={16} />{busy ? 'Checking sources…' : 'Send question'}</button>
       </form>
       <GeminiOptions eligible={eligible} control={gemini} />
       {error && <Alert danger>{error}</Alert>}

@@ -4,8 +4,7 @@ import { Activity, Bell, CalendarDays, Check, ChevronRight, ClipboardList, Clock
 import { Add, after, Alert, api, AppointmentRow, Card, Chart, Confirm, count, day, DialogForm, downloadBlob, Empty, Field, Form, LinkButton, Modal, number, PageHead, Pill, Progress, readOriginalDocument, Row, State, title, units, useLoad, when } from './ui';
 import { prescriptionInput, PrescriptionFields } from './care';
 import { CatalogNameField } from './catalog-name-field';
-import { SuggestionField } from './suggestion-field';
-import { textMatches } from './wellness-catalog.mjs';
+import { WorkspaceSearch } from './workspace-search';
 import { writtenDurationEnd, writtenReminderDraft, writtenStockUnits } from './prescription-draft.mjs';
 
 export function metricValue(items: any[], metric: string, d: string) {
@@ -62,22 +61,7 @@ function LabOverview({ results, go }: {results: any[]; go: (page: string) => voi
   </Card>;
 }
 
-const findTools = [
-  ['overview', 'Overview', 'dashboard home statistics'],
-  ['records', 'Health records', 'blood lab report ocr test scan timeline'],
-  ['medicines', 'Medicines', 'prescription schedule dose refill tablet'],
-  ['care', 'Doctors & visits', 'appointment booking doctor'],
-  ['reminders', 'Reminders', 'notification alert'],
-  ['nutrition', 'Food & nutrition', 'meal diet nutrients barcode'],
-  ['fitness', 'Fitness & lifestyle', 'water sleep activity exercise steps weight'],
-  ['wellness', 'Mental wellness', 'mood stress journal reflection'],
-  ['preventive', 'Health trends', 'summary averages'],
-  ['assistant', 'Nexa assistant', 'help chat AI'],
-  ['settings', 'Profile & settings', 'consent privacy account'],
-];
-
 export function Dashboard({ info, user, go, run }: any) {
-  const [toolSearch, setToolSearch] = useState('');
   const name = user.name.trim().split(' ')[0];
   const active = info.appointments.filter((a: any) => a.when * 1000 > Date.now() && ['requested', 'approved', 'scheduled'].includes(a.status));
   const next = active[0];
@@ -113,10 +97,7 @@ export function Dashboard({ info, user, go, run }: any) {
     </PageHead>
     <section className="dashboard-shortcuts" aria-labelledby="dashboard-shortcuts-title">
       <h2 id="dashboard-shortcuts-title">Quick actions</h2>
-      <SuggestionField label="Find a WellNexa tool" value={toolSearch} maxLength={80}
-        listLabel="Suggested WellNexa sections" placeholder="Try report, water or journal"
-        items={textMatches(findTools, toolSearch, item => item[1] + ' ' + item[2])} nameFor={item => item[1]}
-        onEdit={setToolSearch} onSelect={item => {setToolSearch('');go(item[0]);}}/>
+      <WorkspaceSearch go={go}/>
       <div className="dashboard-shortcut-grid">
         {[
           ['records', 'Reports & results', 'Upload or review a report', FileText],

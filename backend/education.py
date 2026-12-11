@@ -175,10 +175,48 @@ def previous_public_source(db, owner, thread_id):
     return sources[0] if len(sources) == 1 and sources[0].get("url") else None
 
 
+def _workspace_help(question):
+    # App behavior is described directly; no medical conclusion or external model.
+    phrasing = evidence.normalized(question).strip(" ?!.")
+    help_topics = (
+        (r"(?:what (?:is|does) (?:the )?|explain )?(?:(?:ocr|scan) (?:page |text-reading )?confidence)(?: mean)?",
+         "OCR confidence estimates how clearly the scan recognized text. It does not verify a lab result or a prescription. Check the printed value, unit and date before confirming it. A private note does not create a lab result.",
+         "records"),
+        (r"(?:what (?:is|does) (?:the )?|explain )?(?:reference recipe estimate|recipe estimate|catalog portion)(?: mean)?",
+         "A recipe estimate uses a reference preparation and your confirmed portion. It does not measure your plate. Choose the preparation that matches best, or use the printed package label when you have one.",
+         "nutrition"),
+        (r"(?:why (?:is|are) |what (?:is|are) (?:the )?)?(?:blank reminder times|a blank reminder time|a reminder time blank|reminder times blank)",
+         "WellNexa only prefills a medicine reminder time when the prescription states a clock time. A frequency such as twice daily does not pick two hours for you. Review the original and enter the intended times before saving.",
+         "medicines"),
+    )
+    for pattern, answer, target in help_topics:
+        if re.fullmatch(pattern, phrasing):
+            return {"answer": answer, "workspace_target": target, "flag": None, "sources": [],
+                    "provider_mode": "workspace_help"}
+    return None
+
+
+def _no_source_text(question, previous_source=None):
+    if previous_source:
+        return "The earlier citation is no longer available in the reviewed library. Ask about the topic again so I can look for a current source."
+    wording = evidence.normalized(question)
+    for pattern, example in (
+        (r"\b(?:sleep|bedtime|rest)\b", "What supports healthy sleep?"),
+        (r"\b(?:stress|mood|wellness)\b", "What is a short everyday stress routine?"),
+        (r"\b(?:exercise|training|walking|fitness)\b", "What counts as physical activity?"),
+        (r"\b(?:meal|food|diet|nutrition|protein)\b", "What foods contain protein and fiber?"),
+    ):
+        if re.search(pattern, wording):
+            return f"I didn't find a reviewed source that answers that exact question. I can still help with a related topic: “{example}”"
+    return "I didn't find a reviewed source for that question. Try naming the health topic, test, or WellNexa task you mean. I can explain how to use the app even when there’s no matching health article."
+
+
 def advice(db, owner, question, allow_records, deferred=None, *, previous_source=None):
     restricted = safety_response(question)
     if restricted is not None:
         return restricted
+    if explanation := _workspace_help(question):
+        return explanation
     intent_info = ml.INTENT_CLASSIFIER.predict(question)
     if intent_info["fallback"]:
         expanded = ml.INTENT_CLASSIFIER.predict(" ".join(evidence.terms(question)))
@@ -223,7 +261,7 @@ def advice(db, owner, question, allow_records, deferred=None, *, previous_source
             else:
                 chosen, model = local_model.select_evidence(public_labels, chosen)
     if not chosen:
-        return {"answer": "I don’t have a reviewed source for that yet. Try a more specific question, such as “What foods are part of a balanced diet?”",
+        return {"answer": _no_source_text(question, previous_source),
                 "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
     answer = _answer(chosen, intent_info, model, question=question)
     return {**answer, "record_based": True} if personal else answer

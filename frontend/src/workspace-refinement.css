@@ -90,11 +90,11 @@
 .layout[data-workspace-role] .topbar-left strong {
   margin-left: 1px;
 }
-.layout[data-workspace-role] :is(.top-menu, .top-bell, .account-button) {
+.layout[data-workspace-role] :is(.top-menu, .top-bell, .top-search, .account-button) {
   color: var(--ink);
   min-height: 44px;
 }
-.layout[data-workspace-role] .top-bell {
+.layout[data-workspace-role] :is(.top-bell, .top-search) {
   min-width: 44px;
 }
 .layout[data-workspace-role] .reminder-count {
@@ -366,7 +366,7 @@
     padding-right: max(12px, env(safe-area-inset-right, 0px));
     padding-bottom: calc(var(--mobile-nav-end) + 64px);
   }
-  .layout .top-actions :is(.top-bell, .account-button, .feedback-trigger),
+  .layout .top-actions :is(.top-bell, .top-search, .account-button, .feedback-trigger),
   .layout .top-menu, .layout .workspace-menu .icon-btn { min-width:44px; min-height:44px; }
   .layout .bottom-nav {
     min-height: var(--mobile-nav-end);

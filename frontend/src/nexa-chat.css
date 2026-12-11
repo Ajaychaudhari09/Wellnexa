@@ -20,3 +20,11 @@
   text-align: left;
 }
 .nexa-shell[data-empty="true"] .nexa-suggestions { justify-content: flex-start; }
+
+.nexa-provider { font-size: .82rem; line-height: 1.5; padding: .6rem 0; }
+.nexa-provider details {
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  border-radius: .7rem; padding: .55rem .75rem; margin-top: .45rem;
+}
+.nexa-provider summary { cursor: pointer; color: var(--purple-dark); font-weight: 650; }
+.nexa-provider p { margin: .5rem 0; }

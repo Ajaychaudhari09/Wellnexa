@@ -1,10 +1,11 @@
 'use client';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, Bell, CalendarDays, ChevronDown, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
+import { Activity, Bell, CalendarDays, ChevronDown, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Search, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
 import { BootLoading } from './workspace-loading';
 import { Auth, EmailVerificationDialog, Mfa, VerifyEmailGate } from './account';
-import { Alert, api, Brand, Card, setAccessToken, startupSession, Toast } from './ui';
+import { Alert, api, Brand, Card, Modal, setAccessToken, startupSession, Toast } from './ui';
 import './workspace-refinement.css';
+import { WorkspaceSearch } from './workspace-search';
 
 
 const loadPatient = () => import('./patient');
@@ -109,6 +110,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     };
   }, [profileMenu]);
   const [careInitial, setCareInitial] = useState('');
+  const [workspaceSearch, setWorkspaceSearch] = useState(false);
   const [verifyEmail, setVerifyEmail] = useState<'signup' | 'upload' | null>(null);
   const afterVerification = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -214,7 +216,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
   }, [user?.id, user?.role]);
 
   function signedOut() {
-    afterVerification.current = null; setVerifyEmail(null); setAuthMode('login');
+    afterVerification.current = null; setVerifyEmail(null); setAuthMode('login');setWorkspaceSearch(false);
     setAccessToken(null);setSnapshot(null);setUser(null);setMailToken('');setPage('');setMenu(false);setProfileMenu(false);
     history.replaceState(null, '', location.pathname === '/register' ? '/workspace' : location.pathname);
   }
@@ -387,6 +389,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
         <div className="top-actions">
           {synthetic && !collegeDemo && <Suspense fallback={null}><Feedback key={user.id} page={activePage} role={role}/></Suspense>}
           {(synthetic || collegeDemo) && <span className="demo-tag" aria-label="Demo workspace">Demo<span className="demo-tag-detail"> workspace</span></span>}
+          {role === 'patient' && <button type="button" className="icon-btn top-search" aria-label="Search WellNexa" onClick={() => setWorkspaceSearch(true)}><Search size={19} aria-hidden="true"/></button>}
           {role==='patient' && <button className="icon-btn top-bell" aria-label={dueCount ? dueCount + ' due reminders' : 'Reminders'} onClick={() => go('reminders')}><Bell size={20} aria-hidden="true"/>{dueCount>0 && <span className="reminder-count" aria-hidden="true">{dueCount > 99 ? '99+' : dueCount}</span>}</button>}
           <div className="account-wrap" ref={accountDisclosure}>
             <button className="account-button" onClick={() => setProfileMenu(!profileMenu)} aria-expanded={profileMenu} aria-controls="workspace-account-actions"><span className="avatar" aria-hidden="true">{initials}</span><span className="account-name"><strong>{user.name}</strong>{' '}<small>{roleName}</small></span><span className="sr-only">Account menu</span><ChevronDown size={16} aria-hidden="true"/></button>
@@ -418,6 +421,9 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     <nav className="bottom-nav" aria-label="Mobile navigation">{mobileLinks.map(([key,label,Icon]: any) => <button key={key} className={activePage===key?'selected':''} aria-current={activePage===key?'page':undefined} onClick={() => go(key)}><Icon size={18} aria-hidden="true"/><span>{mobileLabels[key] || label}</span></button>)}
       <button type="button" className={menu || !mobileLinks.some(([key]: any) => key === activePage) ? 'selected' : undefined}
         onClick={() => setMenu(true)} aria-expanded={menu} aria-controls="workspace-drawer" aria-haspopup="dialog"><Menu size={19} aria-hidden="true"/><span>More</span></button></nav>
+    {role === 'patient' && workspaceSearch && <Modal title="Search WellNexa" size="compact" close={() => setWorkspaceSearch(false)}>
+      <WorkspaceSearch autoFocus go={key => {setWorkspaceSearch(false);go(key);}}/>
+    </Modal>}
     {role === 'patient' && activePage !== 'assistant' && <Suspense fallback={null}><NexaLauncher key={user.id} openFull={() => go('assistant')}/></Suspense>}
     {verificationDialog}
     <Toast value={notice} clear={clearNotice}/>

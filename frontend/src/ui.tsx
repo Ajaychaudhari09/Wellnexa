@@ -85,6 +85,12 @@ export async function api(path: string, method = 'GET', data?: unknown, signal?:
   const result = await (await apiResponse(path, method, data, true, signal)).json();
   signal?.throwIfAborted();
   if (scope !== authScope) throw new DOMException('Session changed', 'AbortError');
+  if (path === '/education/gemini-choice' && method === 'PUT') {
+    const cached = readCache.get('/education/ml-status');
+    if (cached?.scope === scope && (result?.choice === 'regular' || result?.choice === 'public-wellness-v1')) {
+      readCache.set('/education/ml-status', {scope, data: {...cached.data, gemini_choice: result.choice}});
+    }
+  }
   if (path === '/auth/logout' || (path === '/account' && method === 'DELETE')) {
     setAccessToken(null);
   } else if (result && typeof result === 'object' && typeof result.access_token === 'string') {
@@ -270,6 +276,7 @@ export function Modal({ title: text, close, children, size = 'standard' }: {
 
 export function Form({ onSave, children, label = 'Save changes', className = '', onDone, submitDisabled = false }: any) {
   const [error, setError] = useState('');
+  const [fieldError, setFieldError] = useState('');
   const [busy, setBusy] = useState(false);
   const submitting = useRef(false);
   const errorMessage = useRef<HTMLParagraphElement>(null);
@@ -289,8 +296,20 @@ export function Form({ onSave, children, label = 'Save changes', className = '',
     } catch (err) { setError((err as Error).message); }
     finally { submitting.current = false; setBusy(false); }
   }
-  return <form onSubmit={submit} className={'form ' + className} aria-busy={busy}>
+  return <form onSubmit={submit} onInput={() => {if (fieldError) setFieldError('');}}
+    onInvalid={(event: React.FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const first = event.currentTarget.querySelector<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>(
+        'input:invalid, select:invalid, textarea:invalid');
+      if (!first || event.target !== first) return;
+      if (!first.hasAttribute('data-inline-error')) {
+        const label = first.labels?.[0]?.textContent?.trim().replace(/\s*\*$/, '');
+        setFieldError([label, first.validationMessage || 'Check this field.'].filter(Boolean).join(': '));
+      }
+      first.focus();
+    }} className={'form ' + className} aria-busy={busy}>
     {children}
+    {fieldError && <p className="alert danger" role="alert">{fieldError}</p>}
     {error && <p className="alert danger" role="alert" ref={errorMessage} tabIndex={-1}>{error}</p>}
     <button type="submit" disabled={busy || submitDisabled} className="button primary form-submit">{busy ? 'Saving…' : label}</button>
   </form>;

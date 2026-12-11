@@ -24,7 +24,7 @@ function AuthField({ check, hint, clean, ...props }: {
     field.setCustomValidity(problem);
     setIssue(problem);
   }
-  return <Field {...props} aria-invalid={Boolean(issue) || undefined}
+  return <Field {...props} data-inline-error aria-invalid={Boolean(issue) || undefined}
     hint={<>{hint && <span>{hint}{' '}</span>}<span className="auth-field-error" aria-live="polite" aria-atomic="true">{issue}</span></>}
     onInvalid={(event: React.FormEvent<HTMLInputElement>) => validate(event.currentTarget)}
     onBlur={(event: React.FocusEvent<HTMLInputElement>) => validate(event.currentTarget)}

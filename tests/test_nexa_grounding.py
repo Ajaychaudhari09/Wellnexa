@@ -208,3 +208,25 @@ def test_everyday_wellness_questions_retrieve_only_the_relevant_source(question,
     outcome = education.advice(PublicCatalog(), "synthetic-account", question, False)
     assert outcome["provider_mode"] == "deterministic_extractive"
     assert [source["title"] for source in outcome["sources"]] == [title]
+
+
+def test_missing_article_does_not_need_a_model_for_app_help(monkeypatch):
+    from backend import education
+    from backend.store import connect
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("No model is needed for deterministic app help.")
+
+    monkeypatch.setattr(education.local_model, "select_evidence", forbidden)
+    monkeypatch.setattr(education.gemini_provider, "compose_evidence", forbidden)
+    with connect() as db:
+        output = education.advice(db, "unused", "What does OCR confidence mean?", False)
+    assert output["provider_mode"] == "workspace_help"
+    assert output["workspace_target"] == "records"
+    assert output["sources"] == [] and "does not verify a lab result" in output["answer"]
+
+
+def test_no_reviewed_article_fallback_gives_related_topic_without_making_a_health_claim():
+    from backend.education import _no_source_text
+    assert "What supports healthy sleep?" in _no_source_text("bedtime after flying across six time zones")
+    assert "earlier citation" in _no_source_text("tell me more", {"url": "removed"})
