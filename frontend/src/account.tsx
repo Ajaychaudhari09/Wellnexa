@@ -399,8 +399,8 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
       {process.env.NEXT_PUBLIC_WELLNEXA_HOSTED === '1' && (view === 'login' || view === 'register') &&
         <section className="top-gap demo-options" aria-label="Explore WellNexa with synthetic records">
           <h2>Explore with synthetic records</h2>
-          <p className="muted">Try the Patient and Doctor demos with sample records and simulated appointments. A classroom access code is required. Don’t enter real health information.</p>
-          <a className="button secondary" href="https://wellnexa-college-demo.onrender.com/demo-access" target="_blank" rel="noopener noreferrer">Open Patient &amp; Doctor demos</a>
+          <p className="muted">Try the Patient and Doctor demos with sample records and simulated appointments. Open your private exam link once in this browser, then use this button. Don’t enter real health information.</p>
+          <a className="button secondary" href="https://wellnexa-git-review-wellnexa-vercel-classroom-morefusion.vercel.app/demo-entry" target="_blank" rel="noopener noreferrer">Open Patient &amp; Doctor demos</a>
         </section>}
       {demo && !connecting && view === 'login' && <div className="demo-options"><span>Explore with synthetic records</span>{clinicianChoice}<div className="action-row">
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('patient')}>Patient demo</button>
