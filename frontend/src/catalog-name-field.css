@@ -5,3 +5,6 @@
 @media (pointer: coarse) { .catalog-name-options .button { min-height: 44px; } }
 
 .records-stack { display: grid; gap: 1rem; }
+.catalog-name-options[role="listbox"] { display: grid; padding: 0; list-style: none; border: 1px solid #b8cbe0; border-radius: .625rem; overflow: hidden; }
+.catalog-name-options [role="option"] { cursor: pointer; padding: .55rem .75rem; min-height: 42px; display: flex; align-items: center; overflow-wrap: anywhere; }
+.catalog-name-options [role="option"]:hover, .catalog-name-options [aria-selected="true"] { background: #e2effb; color: #143e68; }

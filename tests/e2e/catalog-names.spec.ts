@@ -14,12 +14,14 @@ test('catalog suggestions supply names, not doses or lab values', async ({page})
   await nav.getByRole('button', {name:'Medicines', exact:true}).click();
   await page.getByRole('button', {name:'Add medicine', exact:true}).click();
   let dialog = page.getByRole('dialog', {name:'Add medicine schedule'});
-  await dialog.getByLabel('Medicine name').fill('Synthetic Medicine Not Listed');
+  await dialog.getByRole('combobox', {name:'Medicine name',exact:true}).fill('Synthetic Medicine Not Listed');
   await expect(dialog.getByRole('status')).toContainText('No catalog match');
-  await expect(dialog.getByLabel('Medicine name')).toHaveValue('Synthetic Medicine Not Listed');
-  await dialog.getByLabel('Medicine name').fill('para');
-  await dialog.getByRole('button', {name:'paracetamol (acetaminophen)', exact:true}).click();
-  await expect(dialog.getByLabel('Medicine name')).toHaveValue('paracetamol');
+  await expect(dialog.getByRole('combobox', {name:'Medicine name',exact:true})).toHaveValue('Synthetic Medicine Not Listed');
+  await dialog.getByRole('combobox', {name:'Medicine name',exact:true}).fill('para');
+  await expect(dialog.getByRole('option', {name:'paracetamol (acetaminophen)', exact:true})).toBeVisible();
+  await dialog.getByRole('combobox', {name:'Medicine name',exact:true}).press('ArrowDown');
+  await dialog.getByRole('combobox', {name:'Medicine name',exact:true}).press('Enter');
+  await expect(dialog.getByRole('combobox', {name:'Medicine name',exact:true})).toHaveValue('paracetamol');
   await expect(dialog.getByLabel('Dose as prescribed')).toHaveValue('');
   await expect(dialog.getByLabel('Frequency from prescription')).toHaveValue('');
   await expect(dialog.getByLabel('First reminder time')).toHaveValue('');
@@ -28,7 +30,7 @@ test('catalog suggestions supply names, not doses or lab values', async ({page})
   await page.getByRole('button', {name:'Add lab result', exact:true}).click();
   dialog = page.getByRole('dialog', {name:'Record a lab result'});
   await dialog.getByLabel('Test name').fill('hb');
-  await dialog.getByRole('button', {name:'Hemoglobin', exact:true}).click();
+  await dialog.getByRole('option', {name:'Hemoglobin', exact:true}).click();
   await expect(dialog.getByLabel('Test name')).toHaveValue('Hemoglobin');
   await expect(dialog.getByLabel('Unit', {exact:true})).toHaveValue('');
   await expect(dialog.getByLabel('Result value')).toHaveValue('');
@@ -38,7 +40,7 @@ test('catalog suggestions supply names, not doses or lab values', async ({page})
   await page.getByRole('button', {name:'Log food', exact:true}).first().click();
   dialog = page.getByRole('dialog', {name:'Log food'});
   await dialog.getByLabel('Food from catalog').fill('idli');
-  await dialog.getByRole('button', {name:'Idli (plain)', exact:true}).click();
+  await dialog.getByRole('option', {name:'Idli (plain)', exact:true}).click();
   await dialog.getByLabel('Portion unit').selectOption('piece');
   await dialog.getByLabel('Quantity', {exact:true}).fill('2');
   await expect(dialog.getByText(/76 g.*97.3 kcal/)).toBeVisible();
@@ -54,10 +56,12 @@ test('catalog suggestions supply names, not doses or lab values', async ({page})
   dialog = page.getByRole('dialog', {name:'Log food'});
   await expect(dialog.getByLabel('Food from catalog')).toBeVisible();
   expect(catalogReads).toHaveLength(0);
-  await dialog.getByRole('button', {name:'Browse full food catalog',exact:true}).click();
-  await dialog.getByLabel('Food category').selectOption('indian');
-  await dialog.getByLabel('Search the full catalog').fill('sam');
-  await dialog.getByRole('button', {name:'Sambar, vegetable stew',exact:true}).click();
+  await dialog.getByLabel('Food from catalog').fill('sam');
+  await expect(dialog.getByRole('option', {name:'Sambar, vegetable stew', exact:true})).toBeVisible();
+  await dialog.getByLabel('Food from catalog').press('Escape');
+  await expect(dialog.getByRole('listbox', {name:'Food suggestions'})).toHaveCount(0);
+  await dialog.getByLabel('Food from catalog').fill('samb');
+  await dialog.getByRole('option', {name:'Sambar, vegetable stew',exact:true}).click();
   await dialog.getByLabel('Portion unit').selectOption('cup');
   await dialog.getByLabel('Quantity',{exact:true}).fill('1');
   await expect(dialog.getByText(/248 g.*213.3 kcal/)).toBeVisible();
@@ -67,6 +71,12 @@ test('catalog suggestions supply names, not doses or lab values', async ({page})
   dialog = page.getByRole('dialog',{name:'Repeat food entry'});
   await expect(dialog.getByLabel('Food from catalog')).toHaveValue('Sambar, vegetable stew');
   await expect(dialog.getByText(/213.3 kcal/)).toBeVisible();
+  await dialog.getByRole('button', {name:'Close dialog'}).click();
+
+  await page.getByLabel('What did you eat?').fill('100 g samb');
+  await page.getByRole('option', {name:'Sambar, vegetable stew',exact:true}).click();
+  dialog = page.getByRole('dialog', {name:'Log food'});
+  await expect(dialog.getByLabel('Quantity (g)')).toHaveValue('100');
   await dialog.getByRole('button', {name:'Close dialog'}).click();
 
   await page.getByLabel('What did you eat?').fill('100 g sambar and 150 g paneer tikka masala');

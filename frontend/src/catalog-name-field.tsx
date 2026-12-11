@@ -1,9 +1,8 @@
 'use client';
 
-import { useEffect, useId, useState } from 'react';
-import { Field } from './ui';
+import { useEffect, useState } from 'react';
+import { SuggestionField } from './suggestion-field';
 import { catalogMatches, medicineBuckets } from './catalog-names.mjs';
-import './catalog-name-field.css';
 
 const medicineLists = new Map<string, Promise<string[]>>();
 const lazyCatalog: Record<string, () => Promise<{default: string[]}>> = {
@@ -25,7 +24,6 @@ function loadList(bucket: string) {
 }
 
 export function CatalogNameField({ kind, defaultValue = '', ...props }: {kind: 'medicine' | 'lab'; defaultValue?: string; [key: string]: any}) {
-  const id = useId();
   const [value, setValue] = useState(defaultValue);
   const [searching, setSearching] = useState(false);
   const [medicines, setMedicines] = useState<string[]>([]);
@@ -46,19 +44,10 @@ export function CatalogNameField({ kind, defaultValue = '', ...props }: {kind: '
   const matches = searching && !loading && !unavailable && (kind === 'lab' || bucketKey) ? catalogMatches(kind, value, medicines) : [];
   const status = loading ? 'Searching catalog…' : unavailable ? 'Catalog unavailable. You can still type the name.' :
     'No catalog match. You can keep the name as written.';
-  return <div className="catalog-name"
-    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setSearching(false); }}
-    onKeyDown={event => { if (event.key === 'Escape' && searching) { event.stopPropagation(); setSearching(false); } }}>
-    <Field {...props} id={id} value={value} autoComplete="off" onFocus={() => setSearching(true)} onChange={(event: React.ChangeEvent<HTMLInputElement>) => {
-      setValue(event.target.value); setSearching(true);
-    }}/>
-    {searching && value.trim().length >= 2 && matches.length === 0 && <small role="status">{status}</small>}
-    {matches.length > 0 && <div className="catalog-name-options" role="group" aria-label={kind === 'lab' ? 'Lab test suggestions' : 'Medicine name suggestions'}>
-      {matches.map((match: {value: string; label: string}) => <button key={match.value} type="button"
-        className="button small secondary" onClick={() => { setValue(match.value); document.getElementById(id)?.focus(); setSearching(false); }}>
-        {match.label}
-      </button>)}
-      {kind === 'medicine' && <small>Generic names from <a href="https://www.nlm.nih.gov/research/umls/rxnorm/overview.html" target="_blank" rel="noreferrer">NLM RxNorm</a>. Verify the exact medicine and enter the dose as prescribed.</small>}
-    </div>}
-  </div>;
+  return <SuggestionField {...props} value={value} items={matches} nameFor={match => match.label}
+    listLabel={kind === 'lab' ? 'Lab test suggestions' : 'Matching generic ingredients'}
+    onEdit={setValue} onSearch={setSearching} onSelect={match => setValue(match.value)}
+    status={searching && value.trim().length >= 2 ? status : undefined}>
+    {kind === 'medicine' && <small>Generic names from <a href="https://www.nlm.nih.gov/research/umls/rxnorm/overview.html" target="_blank" rel="noreferrer">NLM RxNorm</a>. Verify the exact medicine and enter the dose as prescribed.</small>}
+  </SuggestionField>;
 }

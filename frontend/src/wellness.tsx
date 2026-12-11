@@ -6,6 +6,7 @@ import { labels, metricValue, series } from './patient';
 import { FoodBarcode, FoodLabel, LoggedFoodNutrients } from './food-barcode';
 import { FoodPhoto } from './food-photo';
 import './food-catalog.css';
+import { SuggestionField } from './suggestion-field';
 import './wellness-layout.css';
 import { weeklyCheckins, weeklyFitness } from './wellness-summary.mjs';
 import { foodCatalogMatches, foodTotals, measuredAmount, nutrientFields, portionText, servingEstimate } from './nutrition.mjs';
@@ -118,7 +119,23 @@ export function Nutrition({ info, change, version, go, initial }: any) {
   const estimates = (nlResult?.items ?? []).map((item: any, i: number) => servingEstimate(item.reference || catalog.get(item.food), Number(portions[i])));
   const match = expandedChoice || repeatFood ||
     (foods.data ?? []).find((item: any) => item.name.toLowerCase() === foodName.trim().toLowerCase());
-  const suggestions = foodCatalogMatches(foods.data ?? [], foodName);
+  const [foodSearchOpen, setFoodSearchOpen] = useState(false);
+  const [mealSearchOpen, setMealSearchOpen] = useState(false);
+  const [foodSearchTerm, setFoodSearchTerm] = useState('');
+  const mealPart = nlText.split(/[,;]|\b(?:and|aur)\b/i).at(-1)?.trim() || '';
+  const gramsPattern = /\b(\d+(?:\.\d+)?)\s*(?:g|gm|gms|grams?)\b/i;
+  const mealSearchValue = !modal && tab === 'log' && mealSearchOpen && !nlResult && !parsing
+    ? mealPart.replace(gramsPattern, '').replace(/^(?:i\s+)?(?:ate|had)\s+/i, '').trim().slice(0, 80) : '';
+  const searchValue = modal === 'food' && foodSearchOpen && !browseFood ? foodName.trim() : mealSearchValue;
+  useEffect(() => {
+    const id = window.setTimeout(() => setFoodSearchTerm(searchValue), 220);
+    return () => clearTimeout(id);
+  }, [searchValue]);
+  const fullSearch = (!modal || !match) && searchValue.length >= 2 && searchValue === foodSearchTerm;
+  const foodSearch = useLoad(fullSearch ? '/health/foods/search?' + new URLSearchParams({q:foodSearchTerm, limit:'8'}) : null, 0);
+  const localSuggestions = searchValue.length >= 2 ? foodCatalogMatches(foods.data ?? [], searchValue) : [];
+  const suggestions = [...new Map<string, any>([...localSuggestions, ...(fullSearch && !foodSearch.pending ? foodSearch.data?.items ?? [] : [])]
+    .map(item => [item.name, item])).values()].slice(0, 8);
   const unitOptions = match?.portions ?? {};
   const gramFactor = foodUnit === 'g' ? 1 : unitOptions[foodUnit];
   const converted = measuredAmount(Number(foodAmount), gramFactor);
@@ -136,7 +153,7 @@ export function Nutrition({ info, change, version, go, initial }: any) {
     setFoodName(item.name);setFoodUnit('g');setFoodAmount('');
   }
   function openFood(item?: any, photoFood?: string) {
-    setScanNotice(null);setBrowseFood(false);setExpandedChoice(null);
+    setScanNotice(null);setBrowseFood(false);setExpandedChoice(null);setFoodSearchOpen(false);
     setRepeatKey(typeof item?.catalog_key === 'string' ? item.catalog_key : '');
     setFoodName(photoFood ?? item?.food ?? '');
     const available = catalog.get(item?.food)?.portions ?? {};
@@ -258,7 +275,18 @@ export function Nutrition({ info, change, version, go, initial }: any) {
   {tab === 'log' && <div className="grid columns">
     <Card title="Describe your meal" note="Type what you ate in English or Hinglish. Check the foods and portions before saving.">
       <form className="form" onSubmit={parseMealText}>
-        <Field label="What did you eat?" maxLength={500} value={nlText} disabled={busy} onChange={(e: any) => {setNlText(e.target.value);resetParse();setError('');}} placeholder="I ate two rotis, one bowl of dal and 100 grams of paneer" />
+        <SuggestionField label="What did you eat?" maxLength={500} value={nlText} disabled={busy}
+          items={mealSearchValue ? suggestions : []} nameFor={item => item.name} listLabel="Food matches for your meal"
+          onEdit={value => {setNlText(value);resetParse();setError('');}} onSearch={setMealSearchOpen}
+          onSelect={item => {
+            const amount = Number(mealPart.match(gramsPattern)?.[1]);
+            openFood();
+            if (item.catalog_key) chooseExpanded(item); else pickFood(item.name);
+            if (amount >= 0.1 && amount <= 5000) setFoodAmount(String(amount));
+            setFoodDraft(draft => ({...draft, meal: mealType}));
+          }} placeholder="Try 100 g sambar, or describe a whole meal">
+          <small>Choose a match to review one food, or use Find foods to review a whole meal.</small>
+        </SuggestionField>
         <button className="button secondary" type="submit" disabled={busy || parsing || !nlText.trim()}>Find foods</button>
       </form>
       {parsing && <p className="muted" role="status">Finding matching foods…</p>}
@@ -352,13 +380,13 @@ export function Nutrition({ info, change, version, go, initial }: any) {
     }}>
     {foodDraft.photoFood !== undefined && <p className="muted">{foodDraft.photoFood ? 'Suggested from the photo: ' + foodDraft.photoFood + '. Change it if needed.' :
       'No food selected from the photo. Choose a catalog match below.'} Enter what you actually ate. Nutrients are catalog estimates, not measurements from the photo.</p>}
-    <Field label="Food from catalog" name="food" required value={foodName}
-      onChange={(e: React.ChangeEvent<HTMLInputElement>) => pickFood(e.target.value)} placeholder="Search foods, e.g. roti or dahi" autoComplete="off"/>
-    {foods.pending ? <p role="status">Loading the food catalog…</p> : foods.error ? <Alert danger>The food catalog couldn’t load. <button type="button" className="text-button" onClick={() => retryCatalog(n => n + 1)}>Try again</button></Alert> :
-      suggestions.length ? <div className="food-catalog" role="group" aria-label="Food suggestions">
-        {suggestions.map((item: any) => <button key={item.name} type="button" className="button secondary"
-          aria-pressed={match?.name === item.name} onClick={() => pickFood(item.name)}>{item.name}</button>)}
-      </div> : <p className="muted">No catalog matches. Try a shorter food name, or scan a packaged-food label.</p>}
+    <SuggestionField label="Food from catalog" name="food" required value={foodName} items={suggestions} nameFor={item => item.name}
+      listLabel="Food suggestions" onEdit={pickFood} onSearch={setFoodSearchOpen}
+      onSelect={item => item.catalog_key ? chooseExpanded(item) : pickFood(item.name)}
+      maxLength={80} placeholder="Search foods, e.g. roti, dahi or sambar"
+      status={searchValue.length < 2 ? undefined : foods.pending || searchValue !== foodSearchTerm || fullSearch && foodSearch.pending
+        ? 'Searching foods…' : foodSearch.error || foods.error ? 'Some suggestions are unavailable. Browse the catalog or scan a label.'
+        : 'No catalog matches. Try a shorter name or scan a package label.'}/>
     {!expandedChoice && !repeatKey && <button className="button secondary small" type="button" aria-expanded={browseFood}
       onClick={() => setBrowseFood(value => !value)}>{browseFood ? 'Hide full food catalog' : 'Browse full food catalog'}</button>}
     {browseFood && <ExpandedFoodCatalog choose={chooseExpanded}/>}
