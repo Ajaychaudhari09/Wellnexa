@@ -71,3 +71,24 @@
   .public-auth .auth-main { align-items: start; }
   .public-auth .auth-switch { margin-top: .45rem; }
 }
+
+.public-auth .auth-password-checklist {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:4px 8px;
+  margin-block:6px;
+}
+.public-auth .auth-password-checklist > span {
+  background:#f3f8fd;
+  border:1px solid var(--line);
+  border-radius:6px;
+  padding:4px 7px;
+}
+.public-auth .auth-password-checklist > [data-met="true"] {
+  background:#edf8f1;
+  border-color:#aed5bf;
+  color:var(--good);
+  font-weight:650;
+}
+.public-auth .auth-format-ok { display:block; color:var(--good); font-weight:650; }
+.public-auth .auth-certificate-examples { display:grid; gap:3px; margin-top:6px; overflow-wrap:anywhere; }

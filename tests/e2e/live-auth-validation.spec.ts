@@ -24,6 +24,13 @@ test('patient input receives and clears its own message before blur', async ({pa
   await expect(page.getByText('Enter an email address such as name@example.com.',{exact:true})).toBeVisible();
   await email.fill('asha+test@example.com');
   await expect(email).not.toHaveAttribute('aria-invalid','true');
+  const checklist = page.getByRole('list', {name:'Password checklist'});
+  await expect(checklist.locator('[data-met="true"]')).toHaveCount(0);
+  await password.fill('short');
+  await expect(checklist.locator('[data-met="true"]')).toHaveCount(2);
+  await password.fill('Example-River-42!');
+  await expect(checklist.locator('[data-met="true"]')).toHaveCount(6);
+  await expect(checklist.locator('[data-met="true"]').first()).toHaveCSS('color','rgb(40, 96, 76)');
   await password.fill('short');
   await expect(password).toBeFocused();
   await expect(page.getByText('Use at least 10 characters.',{exact:true})).toBeVisible();
@@ -55,7 +62,14 @@ test('doctor registration provides separate council and certificate-number guida
   await expect(reg).not.toHaveAttribute('aria-invalid','true');
   await reg.fill('ABC/12345');
   await expect(reg).not.toHaveAttribute('aria-invalid','true');
-  await expect(page.getByText(/illustrative example: ABC\/12345/)).toBeVisible();
+  await expect(page.getByText('Medical certificate format examples',{exact:true})).toBeVisible();
+  for (const sample of ['MMC/2019/048215','DMC-84219','2021/05/12345']) {
+    await expect(page.getByText(sample,{exact:true})).toBeVisible();
+    await reg.fill(sample);
+    await expect(reg).not.toHaveAttribute('aria-invalid','true');
+  }
+  await page.getByLabel('Password',{exact:true}).fill('Example-River-42!');
+  await expect(page.getByRole('list',{name:'Password checklist'}).locator('[data-met="true"]')).toHaveCount(6);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

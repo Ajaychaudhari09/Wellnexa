@@ -13,23 +13,43 @@ function trimInput(event: React.FormEvent<HTMLInputElement>) {
   if (field.value !== value) field.value = value;
 }
 
-function AuthField({ check, hint, clean, ...props }: {
+const passwordChecks = [
+  ['10+ characters', (value: string) => [...value].length >= 10],
+  ['Uppercase (A–Z)', (value: string) => /[A-Z]/.test(value)],
+  ['Lowercase (a–z)', (value: string) => /[a-z]/.test(value)],
+  ['Number (0–9)', (value: string) => /[0-9]/.test(value)],
+  ['Special (!@#…)', (value: string) => /[^\p{L}\p{N}\s]/u.test(value)],
+  ['5+ unique characters', (value: string) => new Set(value).size >= 5],
+] as const;
+
+function AuthField({ check, hint, clean, checklist = false, ...props }: {
   check: (value: string) => string;
-  hint?: string;
+  hint?: React.ReactNode;
+  checklist?: boolean;
   clean?: (event: React.FormEvent<HTMLInputElement>) => void;
   [key: string]: any;
 }) {
   const [issue, setIssue] = useState('');
   const [formatValid, setFormatValid] = useState(false);
+  const [metChecks, setMetChecks] = useState<boolean[]>([]);
   function validate(field: HTMLInputElement) {
     const problem = check(field.value);
     field.setCustomValidity(problem);
     setIssue(problem);
     setFormatValid(!problem && field.value.length > 0);
+    if (checklist) setMetChecks(passwordChecks.map(([, passes]) => passes(field.value)));
   }
   return <Field {...props} data-inline-error aria-invalid={Boolean(issue) || undefined}
     data-auth-format-valid={formatValid ? 'true' : undefined}
-    hint={<>{hint && <span>{hint}{' '}</span>}<span className="auth-field-error" aria-live="polite" aria-atomic="true">{issue}</span></>}
+    hint={<>{hint && <span>{hint}{' '}</span>}
+      {checklist && <span className="auth-password-checklist" role="list" aria-label="Password checklist">
+        {passwordChecks.map(([label], index) => <span key={label} role="listitem" data-met={Boolean(metChecks[index])}>
+          <span aria-hidden="true">{metChecks[index] ? '✓' : '○'}</span> {label}
+          <span className="sr-only">{metChecks[index] ? ': met' : ': not met'}</span>
+        </span>)}
+      </span>}
+      {formatValid && props.type !== 'password' && <span className="auth-format-ok">✓ Format looks good.</span>}
+      <span className="auth-field-error" aria-live="polite" aria-atomic="true">{issue}</span></>}
     onInvalid={(event: React.FormEvent<HTMLInputElement>) => validate(event.currentTarget)}
     onBlur={(event: React.FocusEvent<HTMLInputElement>) => {
       if (event.currentTarget.value) validate(event.currentTarget);
@@ -333,14 +353,19 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
         {view !== 'forgot' && view !== 'verify_otp' && <AuthField label={view==='reset'?'New password':'Password'} name="password" type="password"
           autoComplete={view==='login'?'current-password':'new-password'} required
           check={value => passwordIssue(value, view !== 'login')}
-          hint={view==='login'?'Enter the password you already use.':'Use 10–128 characters and at least 5 different characters. Try a phrase with several unrelated words.'}/>}
+          checklist={view !== 'login'}
+          hint={view==='login'?'Enter the password you already use.':<>Enter your password. Use 10–128 characters and at least 5 unique characters. Uppercase, lowercase, numbers and symbols are optional.</>}/>}
         {view==='register' && role==='doctor' && <>
           <AuthField label="Issuing State Medical Council" name="council" required
-            hint="Use the name printed on your certificate, such as Gujarat Medical Council."
+            hint="Use the name printed on your certificate, such as Maharashtra Medical Council, Delhi Medical Council, or Gujarat Medical Council."
             check={councilIssue}/>
           <AuthField label="Professional registration number" name="registration" required
             spellCheck={false} autoCapitalize="none" autoCorrect="off"
-            hint="Copy the number and any prefix from your certificate (illustrative example: ABC/12345). Format checks do not verify a license; your doctor account stays pending until reviewed."
+            hint={<><span>Copy the number and any prefix from your certificate. Format checks do not verify a license; your doctor account stays pending until reviewed.</span>
+              <span className="auth-certificate-examples"><strong>Medical certificate format examples</strong>
+                <span>Issuing Council: Maharashtra Medical Council, Delhi Medical Council, Gujarat Medical Council</span>
+                <span>Registration No.: <code>MMC/2019/048215</code> · <code>DMC-84219</code> · <code>2021/05/12345</code></span>
+              </span></>}
             check={registrationIssue}/>
         </>}
         {view === 'register' && role === 'patient' && <div>
