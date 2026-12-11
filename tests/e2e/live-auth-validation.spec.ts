@@ -86,3 +86,25 @@ test('sign-in validates format but does not enforce signup password strength', a
   await expect(password).not.toHaveAttribute('aria-invalid','true');
   await expect(page.getByText('Use at least 10 characters.',{exact:true})).toHaveCount(0);
 });
+
+
+test('direct registration stays open for an existing session and returning keeps it signed in', async ({page}) => {
+  await page.goto('/workspace');
+  await page.getByRole('button',{name:'Patient demo',exact:true}).click();
+  await expect(page.getByRole('button',{name:/Account menu/})).toBeVisible();
+  for (const path of ['/register','/workspace?mode=register']) {
+    let healthReads = 0;
+    const track = (request: {url():string}) => {
+      if (request.url().endsWith('/api/health/workspace')) healthReads++;
+    };
+    page.on('request', track);
+    await page.goto(path);
+    await expect(page.getByRole('heading',{name:'Create your account',exact:true})).toBeVisible();
+    await expect(page.getByText(/Your current session stays signed in/)).toBeVisible();
+    await expect(page.getByRole('button',{name:/Account menu/})).toHaveCount(0);
+    expect(healthReads).toBe(0);
+    page.off('request', track);
+    await page.getByRole('link',{name:'Back to my workspace',exact:true}).click();
+    await expect(page.getByRole('button',{name:/Account menu/})).toBeVisible();
+  }
+});

@@ -64,6 +64,7 @@ function WorkspaceLoading({message}: {message: string}) {
 export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 'register' } = {}) {
   const [user, setUser] = useState<any>(undefined);
   const [authMode, setAuthMode] = useState(initialAuthMode);
+  const registrationOpen = authMode === 'register' && !collegeDemo;
   const [demo, setDemo] = useState(false);
   const [hasDemoClinicians, setHasDemoClinicians] = useState(false);
   const [switchingDemo, setSwitchingDemo] = useState(false);
@@ -146,6 +147,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     window.addEventListener('hashchange', captureMailToken);
     async function openWorkspace() {
       const resetting = location.hash.startsWith('#reset=');
+      if (!resetting && location.pathname === '/workspace' && new URLSearchParams(location.search).get('mode') === 'register') setAuthMode('register');
       const identity = resetting ? null : startupSession(abort.signal);
       if (hosted && !collegeDemo && identity) {
         // A valid session response already attests normal mode. Don't start a
@@ -222,7 +224,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     catch (e) {setNotice({text:(e as Error).message,error:true});}
   }
   useEffect(() => {
-    if (user?.role !== 'patient' || user.needs_mfa || emailBlocked || switchingDemo) return;
+    if (registrationOpen || user?.role !== 'patient' || user.needs_mfa || emailBlocked || switchingDemo) return;
     const key = page || 'overview';
     // Start the selected section beside the data read, not every section at sign-in.
     let active = true;
@@ -231,9 +233,9 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       () => { if (active) setPageImport({key, failed:true}); },
     );
     return () => { active = false; };
-  }, [user?.role, user?.needs_mfa, page, emailBlocked, switchingDemo]);
+  }, [user?.role, user?.needs_mfa, page, emailBlocked, switchingDemo, registrationOpen]);
   useEffect(() => {
-    if (user?.role !== 'patient' || user.needs_mfa || emailBlocked || switchingDemo) return;
+    if (registrationOpen || user?.role !== 'patient' || user.needs_mfa || emailBlocked || switchingDemo) return;
     const owner = user.id;
     lastWorkspaceRead.current = 0;
     const abort = new AbortController();
@@ -266,7 +268,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
       clearInterval(interval);
       document.removeEventListener('visibilitychange', wake);
     };
-  }, [user?.id, user?.role, user?.needs_mfa, version, emailBlocked, switchingDemo]);
+  }, [user?.id, user?.role, user?.needs_mfa, version, emailBlocked, switchingDemo, registrationOpen]);
   // Appointments/reminders recheck on every entry. Other data-heavy reads share
   // a five-second freshness window, without caching records between sessions.
   useEffect(() => {
@@ -289,7 +291,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     catch (e) {setNotice({text:(e as Error).message,error:true});}
   };
   const login = (account: any, newlyRegistered = false) => {
-    setSnapshot(null); setUser(account); setPage(entry(account.role));
+    setAuthMode('login'); setSnapshot(null); setUser(account); setPage(entry(account.role));
     if (newlyRegistered && !account.email_verified) setVerifyEmail('signup');
   };
   function withDocumentAccess(action: () => void) {
@@ -324,7 +326,8 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
     <button type="button" className="text-button" onClick={() => window.location.reload()}>Try again</button>
   </Card></main>;
   if ((user === undefined && collegeDemo) || switchingDemo) return <BootLoading/>;
-  if (!user) return <><Auth setUser={login} demo={demo} hasDemoClinicians={hasDemoClinicians} localAdmin={localAdmin} source={source} mode={authMode} connecting={user === undefined}/><Toast value={notice} clear={clearNotice}/></>;
+  if (!user || registrationOpen) return <><Auth setUser={login} demo={demo} hasDemoClinicians={hasDemoClinicians} localAdmin={localAdmin} source={source} mode={authMode} connecting={user === undefined}
+    existingSession={registrationOpen && Boolean(user)} onLeaveRegistration={() => setAuthMode('login')}/><Toast value={notice} clear={clearNotice}/></>;
   if (user.role === 'admin' && !localAdmin) return <main className="enrollment"><Brand/><Card title="Admin console unavailable" note="The admin console is available only on an authorized local WellNexa instance.">
     <button type="button" className="button secondary" onClick={logout}>Sign out</button>
   </Card></main>;

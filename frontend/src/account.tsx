@@ -187,7 +187,7 @@ export function VerifyEmailGate({ accountId, email, requested, mailToken, onVeri
   </main>;
 }
 
-export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = false, source, mode: initial, connecting = false }: any) {
+export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = false, source, mode: initial, connecting = false, existingSession = false, onLeaveRegistration }: any) {
   const [mode, setMode] = useState(initial || 'login');
   const [token, setToken] = useState('');
   useEffect(() => {
@@ -226,7 +226,7 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
   }
   function go(next: string) {
     setMessage(''); setNeedsCode(false); setMode(next);
-    if (next === 'login') { setResetEmail(''); setOtpResetToken(''); clearRegisterEntry(); }
+    if (next === 'login') { setResetEmail(''); setOtpResetToken(''); clearRegisterEntry(); onLeaveRegistration?.(); }
     if (window.location.hash.startsWith('#reset=')) history.replaceState(null, '', window.location.pathname);
     setToken('');
   }
@@ -334,6 +334,7 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
     <section className="auth-main"><div className="auth-inner">
       <a className="auth-mobile-brand public-auth-home" href="/" aria-label="WellNexa home"><Brand/></a>
       <h1>{heading}</h1><p className="muted">{description}</p>
+      {existingSession && view === 'register' && <p className="muted">Your current session stays signed in until you create a new account in this browser.</p>}
       {message && <Alert>{message}</Alert>}
       {connecting && <HealthLoading message="Connecting to WellNexa. You can fill in your details now."/>}
       <Form key={view} onSave={submit} label={label} submitDisabled={connecting}>
@@ -377,7 +378,9 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
         {view === 'login' && <button type="button" className="text-button" onClick={() => go('forgot')}>Forgot password?</button>}
       </Form>
       {view === 'login' ? <p className="auth-switch">New to WellNexa? <button className="text-button" onClick={() => go('register')}>Create an account</button></p> :
-        <button className="text-button auth-switch" onClick={() => go('login')}><ArrowLeft size={16}/>Back to sign in</button>}
+        existingSession && view === 'register'
+          ? <a className="text-button auth-switch" href="/workspace">Back to my workspace</a>
+          : <button className="text-button auth-switch" onClick={() => go('login')}><ArrowLeft size={16}/>Back to sign in</button>}
       {view === 'login' && <details className="top-gap">
         <summary>How WellNexa works</summary>
         <ol>
