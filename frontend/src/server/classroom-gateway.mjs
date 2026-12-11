@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 const classroomOrigin = 'https://wellnexa-college-demo.onrender.com';
 const gateCookie = 'wn_college_access';
 const grantCookie = 'wn_exam_launch';
+const MAX_GRANT_SECONDS = 48 * 3600;
 const cookieNames = new Set([gateCookie, 'wn_access', 'wn_refresh']);
 const supported = new Set(['status','auth','demo','health','doctors','appointments','doctor','account','education']);
 const mutations = new Set(['POST','PUT','PATCH','DELETE']);
@@ -12,7 +13,7 @@ const fail = (status=404) => new Response(null, {status, headers:baseHeaders});
 export function validGrant(ticket, key, now = Math.floor(Date.now() / 1000)) {
   if (typeof key !== 'string' || !/^[0-9a-f]{64}$/.test(key)) return false;
   const match = /^(\d{10})\.([0-9a-f]{64})$/.exec(ticket || '');
-  if (!match || +match[1] < now || +match[1] > now + 8 * 3600) return false;
+  if (!match || +match[1] < now || +match[1] > now + MAX_GRANT_SECONDS) return false;
   const sig = createHmac('sha256', Buffer.from(key, 'hex')).update('wellnexa-vercel-classroom-v1:' + match[1]).digest();
   return timingSafeEqual(sig, Buffer.from(match[2], 'hex'));
 }
@@ -41,9 +42,12 @@ export async function admit(request, env = process.env, upstream = fetch) {
     const raw = response.headers.getSetCookie().find(v => v.startsWith(gateCookie+'='));
     const gate = /^wn_college_access=(\d{10}\.[0-9a-f]{64});/.exec(raw || '');
     if (response.status !== 303 || !gate) return fail(502);
-    const seconds = Math.max(0, Number(ticket.split('.')[0]) - Math.floor(Date.now() / 1000));
+    const now = Math.floor(Date.now() / 1000);
+    const grantSeconds = Number(ticket.split('.')[0]) - now;
+    const gateSeconds = Number(gate[1].split('.')[0]) - now;
+    if (grantSeconds <= 0 || gateSeconds <= 0) return fail(401);
     const responseHeaders = new Headers({...baseHeaders,location:'/workspace'});
-    for (const [name,value] of [[gateCookie,gate[1]],[grantCookie,ticket]]) {
+    for (const [name,value,seconds] of [[gateCookie,gate[1],Math.min(gateSeconds,grantSeconds)],[grantCookie,ticket,grantSeconds]]) {
       responseHeaders.append('set-cookie', name+'='+value+'; Path=/; Max-Age='+seconds+'; Secure; HttpOnly; SameSite=Lax');
     }
     return new Response(null,{status:303,headers:responseHeaders});
