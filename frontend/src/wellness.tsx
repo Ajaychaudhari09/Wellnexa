@@ -270,6 +270,13 @@ export function Nutrition({ info, change, version, go, initial }: any) {
     <Add onClick={() => openFood()}>Log food</Add>
     <button type="button" className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button>
   </PageHead>
+  <Card title="Scan food" note="Use a barcode or nutrition label for packaged food. A food photo suggests a catalog match only.">
+    <div className="nutrition-scan-actions">
+      <button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('barcode');}}><ScanBarcode size={18} aria-hidden="true"/>Scan barcode</button>
+      <button type="button" className="button secondary" onClick={() => openLabel()}>Scan nutrition label</button>
+      <button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('food-photo');}}>Scan food photo</button>
+    </div>
+  </Card>
   <div className="tabs">{[['log','Food log'],['plan','Meal plan & groceries']].map(([key,text]) => <button className={key===tab ? 'selected' : ''} aria-pressed={key===tab} key={key} disabled={busy} onClick={() => { if (key !== tab) {resetParse();setTab(key);} }}>{text}</button>)}</div>
   {profile.allergies?.length > 0 && <Alert>Recorded allergies: {profile.allergies.join(', ')}. Verify ingredient labels and cross-contact information.</Alert>}
   {error && <Alert danger>{error}</Alert>}
@@ -301,13 +308,6 @@ export function Nutrition({ info, change, version, go, initial }: any) {
     </Card>
     </div>
     <div className="nutrition-log-tools">
-      <Card title="Scan food" note="Use a barcode or nutrition label for packaged food. A food photo suggests a catalog match only.">
-        <div className="nutrition-scan-actions">
-          <button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('barcode');}}><ScanBarcode size={18} aria-hidden="true"/>Scan barcode</button>
-          <button type="button" className="button secondary" onClick={() => openLabel()}>Scan nutrition label</button>
-          <button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('food-photo');}}>Scan food photo</button>
-        </div>
-      </Card>
     <Card title="Describe your meal" note="Type what you ate in English or Hinglish. Check the foods and portions before saving.">
       <form className="form" onSubmit={parseMealText}>
         <SuggestionField label="What did you eat?" maxLength={500} value={nlText} disabled={busy}
