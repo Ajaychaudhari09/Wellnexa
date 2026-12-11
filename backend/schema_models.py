@@ -4,7 +4,7 @@ The baseline migration freezes its own DDL; changing these definitions does not
 edit migration history. Do not use this module to auto-create tables at startup.
 """
 from sqlalchemy import (
-    BigInteger, CheckConstraint, Column, DateTime, ForeignKey, Identity, Index, Integer, MetaData, Table, Text, text,
+    BigInteger, Boolean, CheckConstraint, Column, DateTime, ForeignKey, Identity, Index, Integer, MetaData, Table, Text, text,
 )
 from sqlalchemy.dialects.postgresql import BYTEA
 
@@ -92,6 +92,8 @@ for table in metadata.sorted_tables:
     table.to_metadata(baseline_metadata)
 
 
+users.append_column(Column("operator_disabled", Boolean, nullable=False, server_default=text("false")))
+
 # Private operations metadata; not required by the app's PostgreSQL role at startup.
 doctor_reviews = Table(
     "doctor_reviews", metadata,
@@ -126,3 +128,17 @@ reminder_delivery = Table(
 )
 Index("reminder_delivery_changed", reminder_delivery.c.changed)
 Index("reminder_delivery_owner_due", reminder_delivery.c.user_id, reminder_delivery.c.due_at)
+
+
+patient_access_audit = Table(
+    "patient_access_audit", metadata,
+    Column("id", BigInteger, Identity(), primary_key=True),
+    fk("subject_id", "users", delete="SET NULL", nullable=True),
+    required("operator_name"),
+    Column("created_at", DateTime(timezone=True), nullable=False, server_default=text("statement_timestamp()")),
+    required("action"), Column("reason", Text),
+    CheckConstraint("action IN ('inspect','deactivate','reactivate','revoke_sessions')"),
+    CheckConstraint("reason IN ('support_request','security','policy')"),
+    CheckConstraint("(action='inspect') = (reason IS NULL)"),
+    schema="wellnexa_ops",
+)

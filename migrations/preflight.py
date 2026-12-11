@@ -188,7 +188,7 @@ def database_issues(conn, *, allow_runtime_rls=False, allow_pending_reminder=Fal
             issues.append("Required PostgreSQL audit triggers are missing or disabled.")
     if "users" in tables:
         user_columns = columns_by_table.get("users", set())
-        protected = [column for column in ("role", "verified") if column in user_columns]
+        protected = [column for column in ("role", "verified", "operator_disabled") if column in user_columns]
         updates = dict(conn.execute(text("""
             SELECT col, has_column_privilege('public.users', col, 'UPDATE')
             FROM unnest(CAST(:columns AS text[])) AS checked(col)

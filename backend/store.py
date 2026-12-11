@@ -598,7 +598,12 @@ def operator_policy(db, owner):
     return next(iter(entries(db, owner, [OPERATOR_POLICY])), {})
 
 
-def account_active(db, owner):
+def account_active(db, owner, *, user_row=None):
+    if PRODUCTION and isinstance(db, _PgConn):
+        if user_row is not None and "operator_disabled" in user_row.keys():
+            return not user_row["operator_disabled"]
+        row = db.execute("SELECT operator_disabled FROM users WHERE id=?", (owner,)).fetchone()
+        return row is not None and not row["operator_disabled"]
     return not operator_policy(db, owner).get("deactivated", False)
 
 

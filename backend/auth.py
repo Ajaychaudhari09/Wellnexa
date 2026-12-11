@@ -113,7 +113,7 @@ def authenticate(request, db, *, hold_for_audit=False):
     user = db.execute("""SELECT u.*,s.id AS session FROM users u JOIN sessions s ON s.user_id=u.id
                         WHERE u.id=? AND s.id=? AND s.revoked=0 AND s.expires>?""" + row_lock,
                       (claims["sub"], claims["sid"], now())).fetchone()
-    if (not user or not account_active(db, user["id"])
+    if (not user or not account_active(db, user["id"], user_row=user)
             or (user["role"] == "admin" and not admin_allowed_here(request))):
         raise HTTPException(401, "Sign in to continue.")
     return user
@@ -262,7 +262,7 @@ def login(data: S.Login, request: Request, response: Response):
     with connect() as db:
         user = db.execute("SELECT * FROM users WHERE email=?", (data.email,)).fetchone()
         if user and ((user["role"] == "admin" and not admin_allowed_here(request))
-                     or not account_active(db, user["id"])
+                     or not account_active(db, user["id"], user_row=user)
                      or (HOSTED_DEMO and (user["role"] != "patient" or not CLASSROOM_EMAIL.fullmatch(data.email)))):
             user = None
         valid = verify(data.password, user["password"] if user else dummy_hash())
@@ -388,7 +388,7 @@ def forgot(data: S.Forgot, request: Request, background_tasks: BackgroundTasks):
     allowed = False
     with connect() as db:
         user = db.execute("SELECT id,role FROM users WHERE email=?", (data.email,)).fetchone()
-        if user and account_active(db, user["id"]) and (user["role"] != "admin" or admin_allowed_here(request)):
+        if user and account_active(db, user["id"], user_row=user) and (user["role"] != "admin" or admin_allowed_here(request)):
             allowed = attempt(db, f"reset:{user['id']}", 3, 3600)
             if allowed:
                 db.execute("DELETE FROM resets WHERE user_id=?", (user["id"],))
@@ -471,7 +471,7 @@ def forgot_password_otp(data: S.Forgot, request: Request, background_tasks: Back
         if not attempt(db, f"otp_req:{digest(data.email)}", 3, 900):
             return {"message": "If an account exists, an OTP has been sent."}
         user = db.execute("SELECT id,email,role FROM users WHERE email=?", (data.email,)).fetchone()
-        if user and account_active(db, user["id"]) and (user["role"] != "admin" or admin_allowed_here(request)):
+        if user and account_active(db, user["id"], user_row=user) and (user["role"] != "admin" or admin_allowed_here(request)):
             otp = f"{secrets.randbelow(900000) + 100000}"
             otp_id = uid()
             timestamp = now()
