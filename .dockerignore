@@ -1,0 +1,11 @@
+.state
+.venv
+node_modules
+frontend/dist
+**/__pycache__
+.pytest_cache
+.coverage
+.env*
+docs
+tests
+synthetic

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WellNexa — Interface prototype</title>
+<style>
+:root{color-scheme:light;--ink:#102d48;--muted:#45627c;--blue:#155caa;--navy:#0e467f;--paper:#f4f8fd;--line:#cdddf0;--glass:#f8fbfff0;--r:16px;font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(70% 600px at 90% 0%,#d7ebff,transparent),var(--paper)}a{color:var(--navy);text-underline-offset:3px}button,select{font:inherit;color:inherit}button{cursor:pointer}button:focus-visible,a:focus-visible,select:focus-visible{outline:3px solid var(--blue);outline-offset:3px}
+[hidden]{display:none!important}.skip{position:absolute;left:8px;top:-80px;padding:10px;background:white;z-index:3}.skip:focus{top:8px}.frame{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100dvh}.sidebar{border-right:1px solid var(--line);background:linear-gradient(145deg,#fff,#eaf4ff);padding:20px 12px;position:sticky;top:0;height:100dvh;overflow:auto}.brand{display:flex;align-items:center;gap:10px;font-size:1.21rem;font-weight:760;margin:0 6px 18px}.brand-mark{width:35px;height:35px;border-radius:10px;background:var(--blue);color:white;display:grid;place-items:center;font-weight:600}.role-label{display:block;font-size:.84rem;font-weight:660;margin:0 6px 4px}select{width:100%;border:1px solid #7a98b5;background:white;min-height:44px;border-radius:8px;padding:0 10px}.nav{display:grid;gap:3px;margin-top:14px}.nav a{min-height:44px;display:flex;align-items:center;padding:8px 10px;border-radius:8px;text-decoration:none;color:var(--ink);font-size:.91rem}.nav a[aria-current=page]{background:#dcecff;box-shadow:inset 3px 0 var(--blue);color:var(--navy);font-weight:700}.nav a:hover{background:#e7f2ff}.surface{min-width:0}.top{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px clamp(12px,3vw,32px);min-height:56px;background:var(--glass);border-bottom:1px solid var(--line);box-shadow:inset 0 1px white}.top span:last-child{color:var(--muted);font-size:.84rem}.main{max-width:1180px;margin:auto;padding:clamp(16px,3vw,32px);min-width:0}.page-head{background:radial-gradient(ellipse at 100% 0%,#cee6ff,transparent 75%),linear-gradient(125deg,#fff,#edf7ff);box-shadow:inset 0 1px white,0 8px 22px #18375c0b;border:1px solid var(--line);border-radius:var(--r);padding:clamp(15px,3vw,26px);margin:0 0 16px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center}.eyebrow{font-size:.83rem;font-weight:700;color:var(--navy)}h1,h2,h3,p{margin:0}h1{font-size:clamp(1.7rem,4vw,2.5rem);line-height:1.08;letter-spacing:-.035em;margin:4px 0 8px}h2{line-height:1.25;font-size:1.08rem}p{color:var(--muted);max-width:66ch}.cta{background:var(--blue);color:white;text-decoration:none;border:1px solid var(--blue);min-height:44px;padding:9px 13px;border-radius:9px;display:inline-flex;align-items:center;font-weight:680;text-align:center}.cta:hover{background:var(--navy)}.metrics,.grid{display:grid;gap:12px;margin-bottom:16px}.metrics{grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr))}.grid{grid-template-columns:repeat(auto-fit,minmax(min(100%,325px),1fr));align-items:start}.card,.metric{background:white;border:1px solid var(--line);border-radius:var(--r);min-width:0;padding:clamp(12px,1.7vw,18px)}.metric{display:grid;gap:3px}.metric b{font-size:1.35rem;font-variant-numeric:tabular-nums}.metric span,.metric small{color:var(--muted)}.card p{font-size:.92rem;margin-top:4px}.rows{margin:10px 0 0;padding:0;list-style:none}.rows li{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:6px 10px;padding:8px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}.rows small{display:block;color:var(--muted);margin-top:2px}.value{font-size:.85rem;font-weight:680;color:var(--navy);text-align:right;white-space:normal}.notice{color:var(--muted);font-size:.82rem}.mobile-menu{display:none}
+@supports (backdrop-filter:blur(8px)){@media(min-width:741px){.top{backdrop-filter:blur(8px)}}}
+@media(max-width:900px){.frame{grid-template-columns:193px minmax(0,1fr)}}
+@media(max-width:740px){.frame{display:block}.sidebar{height:auto;position:static;border-right:0;border-bottom:1px solid var(--line);padding:12px}.brand{margin-bottom:8px}.nav{grid-template-columns:repeat(auto-fit,minmax(min(100%,138px),1fr));margin-top:5px}.nav a{font-size:.86rem}.nav a:not([aria-current=page]){border:1px solid var(--line)}.page-head{grid-template-columns:1fr}.cta{justify-self:start}.top{min-height:44px}.top span:last-child{text-align:right}}
+@media(prefers-reduced-transparency:reduce),(prefers-contrast:more){body,.sidebar,.top,.page-head{background:#fff;backdrop-filter:none;box-shadow:none}}
+@media(forced-colors:active){.nav a[aria-current=page]{outline:2px solid Highlight}.cta{border:1px solid ButtonText}}
+</style>
+<a class="skip" href="#main">Skip to screen</a>
+<div class="frame">
+<aside class="sidebar">
+<div class="brand"><span class="brand-mark" aria-hidden="true">+</span> WellNexa</div>
+<label class="role-label" for="area">Preview area</label>
+<select id="area"><option value="public">Public pages</option><option value="patient">Patient workspace</option><option value="doctor">Doctor workspace</option><option value="admin">Local admin</option></select>
+<nav class="nav" id="nav" aria-label="Screens in preview area"></nav>
+</aside>
+<div class="surface">
+<header class="top"><strong id="area-name">Public pages</strong><span>Design prototype · Sample data</span></header>
+<main class="main" id="main" tabindex="-1"></main>
+</div>
+</div>
+<script>
+/* No authentication, requests, persistence, remote assets, or real records. */
+const screens = {
+public: [
+['landing','WellNexa','Keep reports, medicines and visits together. You choose what to share with a clinician.','View patient workspace','patient-overview',[],[['Health records','Review extracted values before saving.','Lab report|Sample only'],['Appointments','Request and track a visit.','Confirmed visits|See reminders']]],
+['sign-in','Sign in','Public sign-in layout. This prototype does not accept or store credentials.','Open patient preview','patient-overview',[],[['Account details','Production fields are shown schematically.','Email address|name@example.invalid','Password|Not collected'],['Account help','New patients register and confirm email.','Recovery|View separate preview']]],
+['register','Create an account','Choose a patient or doctor account. Registration is not connected in this prototype.','View sign-in layout','public-sign-in',[],[['Patient account','A personal workspace for records and appointments.','Full name|Sample entry','Email|Not collected'],['Doctor account','Requires review before clinician access.','Medical council|Sample entry','Registration number|Not collected']]],
+['reset','Account recovery','Review the recovery layout without sending a message or collecting an email address.','Back to sign-in','public-sign-in',[],[['Reset request','The live app sends instructions after a valid request.','Email address|Not collected','Verification code|Not collected']]],
+['verify','Verify your email','The verification step is shown here as a design reference; this prototype sends no email.','Back to sign-in','public-sign-in',[],[['Check your inbox','Use the validation message in the live application.','Email address|name@example.invalid','Verification status|Example only']]],
+['classroom','Classroom entry','Preview synthetic patient and clinician roles. The live rehearsal has an access gate; this static preview does not.','View patient preview','patient-overview',[],[['Patient workspace','Inspect the overview and care modules.','Access code|Not collected'],['Clinician workspace','Choose the Doctor workspace in the preview selector.','Scope|Sample records only']]],
+['terms','Nexa terms and scope','A design reference, not legal terms or clinical advice.','Open Nexa preview','patient-assistant',[],[['Use within scope','The live assistant is for health education and management.','Diagnosis|Not provided','Emergency care|Not provided']]]
+],
+patient: [
+['overview','Today’s overview','Review upcoming care and daily activity without digging through each section.','Manage visits','patient-care',[['Next appointment','14 Dec','10:30 am'],['Medicine doses','2 / 3','Marked taken'],['Steps today','5,420','Goal: 7,000']],[['Care today','Figures are synthetic.','Morning medicine|Taken','Review lab draft|Pending'],['Quick access','Use the left navigation to inspect each module.','Share records|Patient controls','Upcoming reminder|Tomorrow']]],
+['records','Health records','Review reports and keep clearly labeled values and uploads.', 'See health trends','patient-trends',[],[['Report inbox','Review before saving to timeline.','Sample blood report|Draft','Sample eye report|Reviewed'],['Lab timeline','Illustrative values only.','Hemoglobin · 9 Dec|13.2 g/dL','Fasting blood glucose · 9 Dec|92 mg/dL']]],
+['medicines','Medicines','Check schedules, adherence and reviewed prescriptions.','See reminders','patient-reminders',[],[['Today’s schedule','Sample routine, not dosing advice.','Sample treatment A · 08:00|Taken','Sample treatment B · 20:00|Upcoming'],['Prescription drafts','Confirm written details before turning them into reminders.','Sample prescription|Review draft']]],
+['care','Doctors & visits','See available clinicians and keep requests separate from confirmed appointments.','See reminders','patient-reminders',[],[['Available clinicians','These clinicians and slots are synthetic.','Dr. Maya Shah, simulated|14 Dec · 10:30','Dr. Arjun Rao, simulated|15 Dec · 11:00'],['Your visits','Confirmation and reminder status are explicit.','General visit · 14 Dec|Approved','Follow-up request|Awaiting review']]],
+['reminders','Reminders','See what is due and where it came from.','Review medicines','patient-medicines',[],[['Upcoming','Sample in-app notifications.','Visit · Mon, 10:30|Tomorrow','Evening routine · 20:00|Today'],['Preferences','Prototype does not send email.','Appointment reminders|Enabled sample','Medication reminders|Enabled sample']]],
+['nutrition','Food & nutrition','Review the amount and unit before saving a log entry.','View overview','patient-overview',[['Recorded today','1,430 kcal','From sample log'],['Protein','58 g','From sample log']],[['Food log','Sample servings for layout only.','Banana|125 g','Milk|150 mL'],['Capture options','Scanner is not connected.','Search foods|Catalog','Read package barcode|Scanner','Read printed nutrition label|Review']]],
+['fitness','Fitness & lifestyle','Compare activity measurements using consistent units.','See trends','patient-trends',[['Steps','5,420','Today'],['Sleep','7.2 h','Last night'],['Water','1.4 L','Logged today']],[['Activity log','Sample measurements.','Walk|26 min','Distance|2.4 km'],['Goals','Goal and measured values are shown separately.','Daily steps|7,000','Water|2 L']]],
+['wellness','Mental wellness','A private place for check-ins and reflection.','View overview','patient-overview',[],[['Recent check-ins','Sample wellness history.','9 Dec · Mood check-in|Steady','8 Dec · Stress check-in|Moderate'],['Private journal','Journal text is not shown in other modules.','9 Dec|Sample entry','Relaxation timer|Preview only']]],
+['trends','Health trends','Look for patterns in logged measurements. These summaries are not diagnostic.','Review records','patient-records',[],[['Activity over time','Daily values shown as a compact comparison.','7 Dec|4,800 steps','8 Dec|5,100 steps','9 Dec|5,420 steps'],['Recorded vitals','Source and collection date belong beside each reading.','Blood pressure · 9 Dec|118 / 76','Resting pulse · 9 Dec|68 bpm']]],
+['assistant','Nexa assistant','Ask health-education questions. This static preview does not answer questions.','Review records','patient-records',[],[['Conversation sample','Example only.','You|How can I prepare for a visit?','Nexa|Write down key questions and take relevant reports.'],['Patient controls','Saved context requires permission in the real application.','Personal record access|Off in prototype','Source references|Shown with responses']]],
+['settings','Profile & settings','Keep account details and privacy controls in one place.','View overview','patient-overview',[],[['Profile','Sample settings, not editable here.','Display name|Sample Patient','Reminder preferences|Sample enabled'],['Privacy','Private exports and account changes need the real application.','JSON report export|Preview only','PDF report export|Preview only']]]
+],
+doctor: [
+['overview','Clinician overview','Review new requests and upcoming visits. All names and records are samples.','Open requests','doctor-appointments',[],[['Work queue','Status sits next to each request.','Appointment requests|2 pending','Shared records|1 available']]],
+['appointments','Appointment requests','See requests awaiting approval separately from confirmed visits.','See shared records','doctor-patients',[],[['Awaiting review','No actions are submitted from the prototype.','Sample patient A · Mon 10:30|Pending','Sample patient B · Tue 11:00|Pending'],['Confirmed visits','Sample schedule.','Sample patient C · Wed 09:30|Approved']]],
+['patients','Shared patients','Only patient-authorized information belongs in this view.','View prescriptions','doctor-prescriptions',[],[['Shared records','Synthetic consent scope shown beside record.','Sample Patient A · Lab results|Authorized','Sample Patient B|No records shared']]],
+['prescriptions','Prescriptions','See recorded prescriptions and drafts without exposing unrelated patient records.','View professional profile','doctor-profile',[],[['Recent entries','Example statuses.','Sample Patient A · Prescription|Reviewed','Sample Patient C · Visit note|Draft']]],
+['profile','Professional profile','See specialty, review state and schedule settings.','Open appointment requests','doctor-appointments',[],[['Clinician details','Illustrative role profile.','Specialty|General medicine','Credential status|Synthetic verified'],['Availability','Example published dates.','14 Dec · 10:30–12:00|Published']]]
+],
+admin: [
+['users','User management','Local-only admin design. Nothing here changes a real account.','View operations','admin-operations',[],[['Accounts','Synthetic people and account states.','Sample Patient A|Active','Sample Clinician|Pending review','Sample Patient B|Inactive']]],
+['operations','Operations','A private local maintenance overview.','View audit log','admin-audit',[['Active accounts','18','Sample'],['Sign-ins today','12','Sample']],[['Operational summary','Example-only figures.','Nexa activity|34 questions','Session maintenance|Review']]],
+['verifications','Verifications','Review clinician credential submissions in the local admin workspace.','View user management','admin-users',[],[['Review queue','This prototype cannot verify a clinician.','Sample Clinician B|Pending review','Sample Clinician C|Needs more information']]],
+['audit','Audit log','Show attributable local actions and dates. No real log events are included.','View operations','admin-operations',[],[['Recent actions','Synthetic examples.','Account reactivated · 9 Dec|Sample event','Session revoked · 8 Dec|Sample event']]],
+['knowledge','Knowledge sources','See reviewed source entries and their status.','View operations','admin-operations',[],[['Source register','Example source labels only.','Physical activity reference|Reviewed','Healthy eating reference|Reviewed']]]
+]};
+const names={public:'Public pages',patient:'Patient workspace',doctor:'Doctor workspace',admin:'Local admin'};
+const role=document.getElementById('area'),nav=document.getElementById('nav'),main=document.getElementById('main');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const hash=(area,id)=>'#'+area+'-'+id;
+function show(focus){
+  const k=location.hash.slice(1), dash=k.indexOf('-');
+  const a=Object.hasOwn(screens,k.slice(0,dash))?k.slice(0,dash):'public';
+  const group=screens[a], item=group.find(x=>x[0]===k.slice(dash+1))||group[0];
+  const [id,title,description,action,target,metrics,cards]=item;
+  role.value=a;document.getElementById('area-name').textContent=names[a];
+  nav.innerHTML=group.map(x=>'<a href="'+hash(a,x[0])+'"'+(x[0]===id?' aria-current="page"':'')+'>'+esc(x[1])+'</a>').join('');
+  main.innerHTML='<section class="page-head"><div><div class="eyebrow">'+esc(names[a])+'</div><h1>'+esc(title)+'</h1><p>'+esc(description)+'</p></div><a class="cta" href="#'+esc(target)+'">'+esc(action)+'</a></section>'
+  +(metrics.length?'<div class="metrics" aria-label="Summary">'+metrics.map(x=>'<div class="metric"><span>'+esc(x[0])+'</span><b>'+esc(x[1])+'</b><small>'+esc(x[2])+'</small></div>').join('')+'</div>':'')
+  +'<div class="grid">'+cards.map(([head,sub,...rows])=>'<section class="card"><h2>'+esc(head)+'</h2><p>'+esc(sub)+'</p><ul class="rows">'+rows.map(r=>{const [label,value]=r.split('|');return '<li><span>'+esc(label)+'</span><span class="value">'+esc(value)+'</span></li>'}).join('')+'</ul></section>').join('')+'</div><p class="notice">Visual reference only. Links switch prototype screens; credentials, edits, bookings, and clinical actions are not submitted.</p>';
+  if(focus) main.focus();
+}
+document.querySelector('.skip').addEventListener('click',e=>{e.preventDefault();main.focus();});
+role.addEventListener('change',()=>{location.hash=hash(role.value,screens[role.value][0][0]);});
+addEventListener('hashchange',()=>show(true));
+show(false);
+</script>
+</html>

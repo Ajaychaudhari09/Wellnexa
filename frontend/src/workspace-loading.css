@@ -1,0 +1,10 @@
+.workspace-wait {
+  min-height: 15rem;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+}
+.workspace-boot {
+  min-height: 100svh;
+  background: radial-gradient(ellipse at 50% 38%, var(--tint), var(--surface) 68%);
+}

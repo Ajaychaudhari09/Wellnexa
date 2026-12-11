@@ -1,0 +1,25 @@
+digraph ER {
+  rankdir=LR;
+  fontname="DejaVu Sans";
+  node [shape=record, fontname="DejaVu Sans", fontsize=10, style="filled", fillcolor="#FFFFFF", color="#334155"];
+  edge [fontname="DejaVu Sans", fontsize=9];
+
+  users [label="{users|PK id (TEXT)\lUNIQUE email (TEXT)\lrole (CHECK)\lverified, email_verified\l}", fillcolor="#E6F4F1", color="#0F766E"];
+  sessions [label="{sessions|PK id\lFK user_id\lexpires, revoked\l}"];
+  refresh [label="{refresh|PK hash\lFK family\lused\l}"];
+  entries [label="{entries|PK id\lFK owner\lkind, created\lpayload (AES-GCM)\l}"];
+  documents [label="{documents|PK/FK id\lbody (AES-GCM)\lstate (CHECK), lease\l}"];
+  appointments [label="{appointments|PK id\lFK patient, FK doctor\lUNIQUE slot, status\lpayload (AES-GCM)\l}"];
+  grants [label="{grants|PK id\lFK patient, FK doctor\lcategory, expires, revoked\l}"];
+  email_verifications [label="{email_verifications|PK hash\lFK user_id\lexpires\l}"];
+  audit [label="{audit|PK id (INT)\ltime, actor, subject\laction, category\l}"];
+
+  users -> sessions [label="1 : 0..*"];
+  sessions -> refresh [label="1 : 0..*"];
+  users -> entries [label="1 : 0..*"];
+  entries -> documents [label="1 : 0..1"];
+  users -> appointments [label="1 : 0..*"];
+  users -> grants [label="1 : 0..*"];
+  users -> email_verifications [label="1 : 0..1"];
+  users -> audit [label="audited (triggers)"];
+}

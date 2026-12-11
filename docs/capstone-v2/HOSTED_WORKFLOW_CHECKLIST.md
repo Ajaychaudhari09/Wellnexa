@@ -1,0 +1,25 @@
+# WellNexa: hosted workflow acceptance
+
+The baseline covered here is the reviewed normal-mode backend release `1a20db9`. On December 4, 2026, the public Vercel workspace returned HTTP 200 and the public Render API reported that exact revision, demo mode off, and successful database readiness. These checks do not establish email delivery, OCR worker output, or a verified clinician's workflow. Match both release revisions before accepting a new release.
+
+| Proposal module | Working behavior to demonstrate and accept | Observed at baseline / remaining gate |
+| --- | --- | --- |
+| 1. Health profile | Sign in, save a height/weight/time zone and goals, reload, and confirm the same account sees the data. Never show another account’s profile. | Synthetic live profile persistence checked earlier; confirm again after release. |
+| 2. Reports and OCR | With a verified mailbox, upload an approved synthetic scan, wait for extraction, correct or reject a value, confirm once, and download the original. Verify the result appears in the internal timeline and another patient cannot fetch it. | Real Tesseract, encrypted PostgreSQL report bytes, repeat confirmation, and cross-account access passed locally. Full hosted upload/worker/review requires a verified controlled mailbox. |
+| 3. Prescriptions and medicines | Create a reviewed schedule, explicitly mark a dose, prove retries do not subtract stock twice, and test the refill cue and editable date draft from written duration. | Dose/stock live synthetic baseline; new draft behavior requires deployed browser verification. No app-generated doses or automatic “taken.” |
+| 4. Nutrition | Enter food or repeat a recent entry, edit portion/date/meal, confirm, and check calories and macros are saved once. | Live baseline logging checked; new repeat and edited draft need live verification. Unknown food or nutrient data must stay unknown. |
+| 5. Fitness and lifestyle | Log a metric; separately import Health Connect totals with device consent. Reject bad units and replays, show one daily step total, and test disconnect. | Live baseline log and sync API checked. Physical Android permissions/data/reconnect are still an independent gate. Hydration remains manual. |
+| 6. Mental wellness | Save mood and stress and a private journal entry, reopen it, and verify another account cannot read it. | Synthetic live isolation checked at baseline. This is a private journal, not a diagnosis. |
+| 7. Doctor and appointments | A patient requests a future slot, verified doctor approves, issues an eligible prescription, and sees only granted categories. Revoke and show access stops. Decline past and overlapping bookings. | Hosted lists loaded. Full role flow passed locally. Needs an approved hosted test clinician; never fake a verification or make staff tools public. |
+| 8. Nexa assistant | Answer a health education question with approved citations; refuse unrelated tasks; read eligible private records only when enabled and chosen. | Cited answers and scope/consent tested live at baseline. Google is not active. Do not claim raw report search or medical advice. |
+| 9. Reminders | See the alert in the app; prove due/snooze/dismiss and medicine refill work. Verify account email separately with a controlled real inbox. | Live baseline in-app reminders checked; real local SMTP verification/reset passed. Hosted Gmail inbox still needs evidence; reminders are not automatic email/push. |
+| 10. Dashboard and timeline | Reload after entering a record; verify today's summaries and the timeline reflect saved data, including no duplicate synced steps. | Live workspace/profile persistence checked, with recent date/source rules covered locally. Trends are descriptive, not clinical predictions. |
+
+Account emails and local administration are shared capabilities, not extra proposal modules. Scope staff review to the named private operator and leave public admin routes absent. Local synthetic doctor/admin fixtures exercise authorization but are not evidence of real-world identity verification.
+
+## Release gates
+
+1. Stage the candidate and run Python/Node tests, the frontend production build, disposable PostgreSQL/Alembic rehearsals, and browser smoke tests. Read schema and permissions; do not fetch patient rows or expose credentials.
+2. Check provider dashboards for exact revision, intended domains, normal mode, restricted backend database role, and recovery plan. Do not log credentials, expose secrets to the frontend, or bypass provider verification. Do not change schema or move health data without separate rollback approval.
+3. With owner-approved controlled inbox and verified test clinician, rehearse the priority live flow. Do not send mail or process records to people who have not consented. Use authorized synthetic fixtures only and remove temporary accounts afterward.
+4. Give a per-module result with environment, revision, exact evidence, and remaining blocker. Treat a current HTTP 200, existing source code, and the ability to open a page as distinct from successful end-to-end verification.

@@ -1,0 +1,162 @@
+import { HealthLoading } from './health-loading';
+import React, { useCallback, useEffect, useState } from 'react';
+import { createRoot } from 'react-dom/client';
+import { Activity, Bell, CalendarDays, ChevronDown, CircleHelp, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
+import { AdminPortal, DoctorPortal, PatientCare } from './care';
+import { Dashboard, Medicines, Records } from './patient';
+import { Fitness, Nutrition, Preventive, Wellness } from './wellness';
+import { Auth, Mfa, PatientSettings } from './account';
+import { Assistant } from './assistant';
+import { Feedback } from './feedback';
+import { Alert, api, Brand, Card, Toast } from './ui';
+import './styles.css';
+
+const navigation: any = {
+  patient: [
+    ['', [['overview','Overview',House],['records','Health records',FileText],['medicines','Medicines',Pill],['care','Care',Stethoscope],['reminders','Reminders',Bell]]],
+    ['WELLNESS', [['nutrition','Nutrition',Utensils],['fitness','Fitness & lifestyle',Footprints],['wellness','Mental wellness',Heart],['preventive','Preventive insights',Activity]]],
+    ['WORKSPACE', [['assistant','Health assistant',Sparkles],['settings','Settings',Settings]]]
+  ],
+  doctor: [['', [['overview','Overview',House],['appointments','Appointments',CalendarDays],['patients','Shared patients',UsersRound],
+    ['prescriptions','Prescriptions',ClipboardList],['profile','Professional profile',UserRound]]]],
+  admin: [['', [['verifications','Verifications',ShieldCheck],['users','User management',UsersRound],['knowledge','Knowledge sources',FileText],['audit','Audit log',ClipboardList]]]]
+};
+const entry = (role: string) => role === 'admin' ? 'verifications' : 'overview';
+
+function App() {
+  const [user, setUser] = useState<any>(undefined);
+  const [demo, setDemo] = useState(false);
+  const [source, setSource] = useState(false);
+  const [page, setPage] = useState('');
+  const [info, setInfo] = useState<any>(null);
+  const [version, setVersion] = useState(0);
+  const [notice, setNotice] = useState<any>(null);
+  const [error, setError] = useState('');
+  const [menu, setMenu] = useState(false);
+  const [profileMenu, setProfileMenu] = useState(false);
+  const [careInitial, setCareInitial] = useState('');
+  const clearNotice = useCallback(() => setNotice(null), []);
+  const change = useCallback(() => setVersion(n => n + 1), []);
+  useEffect(() => {
+    api('/status').then(result => {setDemo(result.demo);setSource(result.source);}).catch(() => {});
+    if (location.hash.startsWith('#reset=')) setUser(null);
+    else api('/auth/me').then(setUser).catch(() => setUser(null));
+  }, []);
+  useEffect(() => {
+    if (!user) return;
+    const path = location.hash.slice(1);
+    const valid = navigation[user.role].some(([,items]: any) => items.some(([key]: any) => key === path));
+    setPage(valid ? path : entry(user.role));
+    setError('');
+    const navigate = () => {
+      const hash = location.hash.slice(1);
+      setPage(navigation[user.role].some(([,items]: any) => items.some(([key]: any) => key === hash)) ? hash : entry(user.role));
+      setMenu(false);
+    };
+    window.addEventListener('hashchange',navigate);
+    return () => window.removeEventListener('hashchange',navigate);
+  }, [user?.id, user?.role]);
+
+  function signedOut() {
+    setInfo(null);setUser(null);setPage('');setMenu(false);setProfileMenu(false);
+    history.replaceState(null, '', location.pathname);
+  }
+  async function logout() {
+    try {await api('/auth/logout','POST');signedOut();}
+    catch (e) {setNotice({text:(e as Error).message,error:true});}
+  }
+  useEffect(() => {
+    if (user?.role !== 'patient') return;
+    let alive = true;
+    async function load() {
+      try {const result = await api('/health/workspace');if (alive) {setInfo(result);setError('');}}
+      catch (e: any) {if (alive) {if(e.status===401) signedOut(); else setError(e.message);}}
+    }
+    load();
+    const interval = setInterval(() => { if (!document.hidden) load(); }, 30000);
+    return () => {alive=false;clearInterval(interval);};
+  }, [user?.id, user?.role, version]);
+
+  const go = (key: string, initial = '') => {
+    setCareInitial(initial);setPage(key);setMenu(false);setProfileMenu(false);
+    if (location.hash !== '#' + key) location.hash = key;
+    window.scrollTo({top:0});
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('#main-content')?.focus({preventScroll:true}));
+  };
+  const run = async (path: string, method: string, data: any, success: string) => {
+    try {await api(path,method,data);change();if (success) setNotice({text:success,error:false});}
+    catch (e) {setNotice({text:(e as Error).message,error:true});}
+  };
+  const login = (account: any) => {setInfo(null);setUser(account);setPage(entry(account.role));};
+  const switchDemo = async (role: string) => {
+    try {await api('/auth/logout','POST');const account = await api('/demo/' + role,'POST');history.replaceState(null,'',location.pathname);login(account);setProfileMenu(false);}
+    catch (e) {setNotice({text:(e as Error).message,error:true});}
+  };
+
+  if (user === undefined) return <div className="boot"><Brand/><p role="status">Opening your workspace…</p></div>;
+  if (!user) return <Auth setUser={login} demo={demo} source={source}/>;
+  if (user.needs_mfa) return <main className="enrollment"><Brand/><Card title="Secure your account" note="An authenticator is required for clinician and administrator access.">
+    <Mfa setUser={setUser}/><button className="text-button top-gap" onClick={logout}>Sign out</button></Card></main>;
+  const role = user.role;
+  const activePage = page || entry(role);
+  const roleName = role === 'doctor' ? 'Doctor portal' : role === 'admin' ? 'Admin console' : 'Patient portal';
+  const dueCount = info?.reminders?.filter((r: any) => r.due).length || 0;
+  const initials = user.name.split(/\s+/).filter((part: string) => part !== 'Dr.').slice(0,2).map((part: string) => part[0]).join('').toUpperCase();
+  const synthetic = demo && user.email === role + '@wellnexa.example';
+  const allOptions = navigation[role].flatMap(([,items]: any) => items);
+  const currentLabel = allOptions.find(([key]: any) => key === activePage)?.[1] || roleName;
+  const common = {info, user, go, change, run, version};
+  const pages: any = {overview:Dashboard, records:Records, medicines:Medicines, care:PatientCare, reminders:PatientCare,
+    nutrition:Nutrition, fitness:Fitness, wellness:Wellness, preventive:Preventive, assistant:Assistant, settings:PatientSettings};
+  const PatientPage = pages[activePage] || Dashboard;
+  const refreshDoctor = async () => {
+    try {setUser(await api('/auth/me'));change();} catch (e) {setNotice({text:(e as Error).message,error:true});}
+  };
+  const mobileLinks = role === 'patient' ? allOptions.filter(([key]: any) => ['overview','records','medicines','care'].includes(key)) : allOptions.slice(0,4);
+  return <div className="layout">
+    <a className="skip" href="#main-content" onClick={e => {e.preventDefault();document.getElementById('main-content')?.focus();}}>Skip to content</a>
+    {menu && <button className="mobile-shade" aria-label="Close navigation" onClick={() => setMenu(false)}/>}
+    <aside className={'sidebar ' + (menu ? 'sidebar-open' : '')} aria-label="Workspace navigation">
+      <div className="side-brand"><Brand/><button className="icon-btn side-close" aria-label="Close navigation" onClick={() => setMenu(false)}><X size={20}/></button></div>
+      <div className="portal-label"><span><ShieldCheck size={16}/></span>{roleName}</div>
+      <nav>{navigation[role].map(([group,items]: any, i: number) => <div className="nav-group" key={group || i}>
+        {group && <div className="nav-label">{group}</div>}
+        {items.map(([key,label,Icon]: any) => <button key={key} className={'nav-item ' + (activePage===key ? 'nav-active' : '')} aria-current={activePage===key?'page':undefined}
+          onClick={() => go(key)}><Icon size={19}/><span>{label}</span>{key==='reminders' && dueCount>0 && <small>{dueCount}</small>}</button>)}
+      </div>)}</nav>
+      <div className="side-bottom"><button type="button" className="nav-item" onClick={() => {if(role==='patient') go('settings');else if(role==='doctor') go('profile');else go('users');}}><CircleHelp size={18}/><span>Account support</span></button></div>
+    </aside>
+    <div className="main-layout">
+      <header className="topbar">
+        <div className="topbar-left"><button className="icon-btn top-menu" aria-label="Open navigation" onClick={() => setMenu(true)}><Menu size={22}/></button><span>{roleName}</span><span className="crumb-divider">/</span><strong>{currentLabel}</strong></div>
+        <div className="top-actions">
+          <Feedback key={user.id} page={activePage} role={role}/>
+          {synthetic && <span className="demo-tag">Demo workspace</span>}
+          {role==='patient' && <button className="icon-btn top-bell" aria-label={dueCount ? dueCount + ' due reminders' : 'Reminders'} onClick={() => go('reminders')}><Bell size={20}/>{dueCount>0 && <i/>}</button>}
+          <div className="account-wrap">
+            <button className="account-button" onClick={() => setProfileMenu(!profileMenu)} aria-label="Account menu" aria-expanded={profileMenu}><span className="avatar">{initials}</span><span className="account-name"><strong>{user.name}</strong><small>{roleName}</small></span><ChevronDown size={16}/></button>
+            {profileMenu && <div className="account-menu">
+              <button onClick={() => go(role==='patient'?'settings':role==='doctor'?'profile':'users')}><Settings size={17}/>Account settings</button>
+              {synthetic && Object.keys(navigation).filter(r => r!==role).map(r => <button key={r} onClick={() => switchDemo(r)}><UsersRound size={17}/>Open {r} demo</button>)}
+              {source && <a href="/api/demo/source" download><Download size={17}/>Download project ZIP</a>}
+              <button onClick={logout}><LogOut size={17}/>Sign out</button>
+            </div>}
+          </div>
+        </div>
+      </header>
+      <main className="main-content" id="main-content" tabIndex={-1}>
+        {error && <Alert danger>{error} <button className="text-button" onClick={change}>Try again</button></Alert>}
+        {role === 'patient' && (!info ? <HealthLoading message="Loading your health workspace…" size="panel"/> :
+          <PatientPage key={activePage + (activePage==='care' ? careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/>)}
+        {role === 'doctor' && <DoctorPortal page={activePage} {...common} change={refreshDoctor}/>}
+        {role === 'admin' && <AdminPortal page={activePage} {...common}/>}
+        <footer className="footer">WellNexa supports health management and education. For medical decisions, consult a qualified professional. Emergency: <a href="tel:112">112 (India)</a>.</footer>
+      </main>
+    </div>
+    <nav className="bottom-nav" aria-label="Mobile navigation">{mobileLinks.map(([key,label,Icon]: any) => <button key={key} className={activePage===key?'selected':''} aria-current={activePage===key?'page':undefined} onClick={() => go(key)}><Icon size={18}/><span>{label}</span></button>)}
+      <button onClick={() => setMenu(!menu)} aria-expanded={menu}><Menu size={19}/><span>More</span></button></nav>
+    <Toast value={notice} clear={clearNotice}/>
+  </div>;
+}
+
+createRoot(document.getElementById('root')!).render(<App/>);

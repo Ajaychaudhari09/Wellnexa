@@ -1,0 +1,34 @@
+digraph OCRActivity {
+  rankdir=TB;
+  fontname="DejaVu Sans";
+  node [fontname="DejaVu Sans", fontsize=11, shape=box, style="rounded,filled", fillcolor="#F8FAFC", color="#0F766E"];
+  edge [fontname="DejaVu Sans", fontsize=10];
+
+  Start [shape=circle, width=0.35, label="", style=filled, fillcolor="#0F172A"];
+  Upload [label="Upload Document (PDF/JPG/PNG/WEBP)"];
+  ValDec [shape=diamond, label="Valid size, magic bytes\n& not duplicate SHA-256?", fillcolor="#FEF3C7"];
+  Reject [label="Reject (409 / 413 / 415 / 422)"];
+  Extract [label="Worker: PyMuPDF Text or Tesseract OCR"];
+  StatusDec [shape=diamond, label="Extraction succeeded?", fillcolor="#FEF3C7"];
+  Failed [label="Mark failed -> Allow Retry / Manual Entry"];
+  Review [label="Side-by-Side Review & Provenance Edit"];
+  Confirm [label="POST /confirm (Idempotency Key)"];
+  TypeDec [shape=diamond, label="Document Type?", fillcolor="#FEF3C7"];
+  SaveLab [label="Save Lab + LabStatus Flags"];
+  SaveRx [label="Save Prescription Record"];
+  End [shape=doublecircle, width=0.35, label="", style=filled, fillcolor="#0F172A"];
+
+  Start -> Upload -> ValDec;
+  ValDec -> Reject [label="[Invalid / Dup]"];
+  ValDec -> Extract [label="[Valid]"];
+  Reject -> End;
+  Extract -> StatusDec;
+  StatusDec -> Failed [label="[Error]"];
+  Failed -> End;
+  StatusDec -> Review [label="[Success]"];
+  Review -> Confirm -> TypeDec;
+  TypeDec -> SaveLab [label="[Report]"];
+  TypeDec -> SaveRx [label="[Prescription]"];
+  SaveLab -> End;
+  SaveRx -> End;
+}
