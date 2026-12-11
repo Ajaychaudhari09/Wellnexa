@@ -1,4 +1,5 @@
 'use client';
+import { HealthLoading } from './health-loading';
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Apple, Bell, BookOpen, Check, Droplets, Footprints, Gauge, Heart, Leaf, Moon, Scale, ScanBarcode, ShoppingBasket, Wind } from 'lucide-react';
 import { Add, Alert, api, Card, Chart, Confirm, count, day, DialogForm, Empty, Emergency, Field, list, Modal, number, PageHead, Pill, Progress, Row, State, title, units, useLoad } from './ui';
@@ -68,7 +69,7 @@ function ExpandedFoodCatalog({ choose }: {choose: (food: any) => void}) {
         onChange={(event: React.ChangeEvent<HTMLSelectElement>) => {setCategory(event.target.value);setOffset(0);}}/>
     </div>
     {state.error ? <Alert danger>Couldn’t load this catalog page. <button type="button" className="text-button" onClick={() => setRetry(n => n + 1)}>Try again</button></Alert> :
-      state.pending ? <p role="status">Loading foods…</p> : found?.items?.length ? <>
+      state.pending ? <HealthLoading message="Loading foods…"/> : found?.items?.length ? <>
         <div className="food-catalog" role="group" aria-label="Full catalog results">
           {found.items.map((item: any) => <button className="button secondary" type="button" key={item.catalog_key} onClick={() => choose(item)}>
             {item.name}
@@ -291,7 +292,7 @@ export function Nutrition({ info, change, version, go, initial }: any) {
         </SuggestionField>
         <button className="button secondary" type="submit" disabled={busy || parsing || !nlText.trim()}>Find foods</button>
       </form>
-      {parsing && <p className="muted" role="status">Finding matching foods…</p>}
+      {parsing && <HealthLoading message="Finding matching foods…"/>}
       {parseError && <Alert danger>{parseError}</Alert>}
       {nlResult && <div className="subsection" style={{marginTop: '12px'}}>
         {nlResult.items?.length ? <>
@@ -356,7 +357,7 @@ export function Nutrition({ info, change, version, go, initial }: any) {
       </> : <Empty Icon={Leaf}>Generate a plan to see food suggestions.</Empty>}
     </Card>
     <Card title="Grocery list" note="Check ingredients off as you shop.">
-      {savedGroceries.error ? <Alert danger>Could not load your grocery list.</Alert> : savedGroceries.pending ? <p className="muted">Loading grocery list…</p> : groceries.length
+      {savedGroceries.error ? <Alert danger>Could not load your grocery list.</Alert> : savedGroceries.pending ? <HealthLoading message="Loading grocery list…"/> : groceries.length
         ? <div className="shopping">{groceries.map((item: any, idx: number) => <label className="check" key={item.name + '-' + idx}><input type="checkbox" checked={Boolean(item.checked)} disabled={busy} onChange={() => toggleGrocery(idx)}/><span>{item.name}</span><small>{item.amount}</small></label>)}</div>
         : <Empty Icon={ShoppingBasket}>Choose “Use plan as grocery list” to add a plan’s ingredients.</Empty>}
     </Card>
@@ -386,13 +387,14 @@ export function Nutrition({ info, change, version, go, initial }: any) {
       listLabel="Food suggestions" onEdit={pickFood} onSearch={setFoodSearchOpen}
       onSelect={item => item.catalog_key ? chooseExpanded(item) : pickFood(item.name)}
       maxLength={80} placeholder="Search foods, e.g. roti, dahi or sambar"
+      loading={searchValue.length >= 2 && (foods.pending || searchValue !== foodSearchTerm || fullSearch && foodSearch.pending)}
       status={searchValue.length < 2 ? undefined : foods.pending || searchValue !== foodSearchTerm || fullSearch && foodSearch.pending
         ? 'Searching foods…' : foodSearch.error || foods.error ? 'Some suggestions are unavailable. Browse the catalog or scan a label.'
         : 'No catalog matches. Try a shorter name or scan a package label.'}/>
     {!expandedChoice && !repeatKey && <button className="button secondary small" type="button" aria-expanded={browseFood}
       onClick={() => setBrowseFood(value => !value)}>{browseFood ? 'Hide full food catalog' : 'Browse full food catalog'}</button>}
     {browseFood && <ExpandedFoodCatalog choose={chooseExpanded}/>}
-    {repeatKey && repeatState.pending && <p role="status">Loading the saved food’s catalog entry…</p>}
+    {repeatKey && repeatState.pending && <HealthLoading message="Loading the saved food’s catalog entry…"/>}
     {repeatKey && !repeatState.pending && !repeatFood && <p className="muted">This catalog entry is unavailable. Search for the food again or scan its label.</p>}
     <div className="form-grid"><Field label="Portion unit" options={[[ 'g', 'Grams (g)'],
       ...Object.entries(unitOptions).map(([key, value]) => [key, key[0].toUpperCase() + key.slice(1) + ' (about ' + value + ' g)'])]}
@@ -501,7 +503,7 @@ export function Fitness({ info, change, version, go }: any) {
       {showSync && <div className="wellness-disclosure-body">
       <p className="muted">Synced steps replace the manual total for the same date in the chart. Both entries still appear in Recent logs.</p>
       <button type="button" className="button secondary small" disabled={syncInfo.pending} onClick={() => {retrySync(n => n + 1);change();}}>Refresh sync status</button>
-      {syncInfo.pending || !syncInfo.data && !syncInfo.error ? <p className="muted" role="status">Checking device status…</p> : syncInfo.error ? <Alert danger>Could not check device status.</Alert> : <>
+      {syncInfo.pending || !syncInfo.data && !syncInfo.error ? <HealthLoading message="Checking device status…"/> : syncInfo.error ? <Alert danger>Could not check device status.</Alert> : <>
         <p className="muted">Authorized devices: {syncInfo.data.device_count} · Synced records: {syncInfo.data.synced_records}</p>
         <p className="muted">{syncInfo.data.last_sync ? 'Last sync: ' + new Date(syncInfo.data.last_sync * 1000).toLocaleString()
           : syncInfo.data.device_count ? 'No sync has completed for your authorized devices yet.'
@@ -514,7 +516,7 @@ export function Fitness({ info, change, version, go }: any) {
       <summary>Statistical trend signals</summary>
       {showTrends && <div className="wellness-disclosure-body">
       <p className="muted">Trends compare recorded days and are not clinical assessments.</p>
-      {mlTrends.pending || !mlTrends.data && !mlTrends.error ? <p className="muted" role="status">Loading fitness statistics…</p> : mlTrends.error ? <Alert danger>Could not load fitness statistics.</Alert> :
+      {mlTrends.pending || !mlTrends.data && !mlTrends.error ? <HealthLoading message="Loading fitness statistics…"/> : mlTrends.error ? <Alert danger>Could not load fitness statistics.</Alert> :
       metrics.some(([key]) => mlTrends.data?.metrics?.[key]) ? metrics.map(([key, label]) => {
         const v = mlTrends.data.metrics[key];
         if (!v) return null;
@@ -564,6 +566,7 @@ function ActivityDetail({metric, value, onEdit}: {metric: string; value: string;
     placeholder={exercise ? 'Try walking, yoga or bench press' : 'Type a short label'} maxLength={200} required={exercise}
     value={value} items={matches} nameFor={name => name} onEdit={onEdit} onSelect={onEdit} onSearch={setSearchOpen}
     listLabel={exercise ? 'Suggested exercises' : 'Suggested activity context'}
+    loading={exercise && !names.length && !unavailable}
     status={value.trim() && !matches.length ? exercise && !names.length && !unavailable ? 'Loading exercise names…' :
       'No matching suggestion. You can keep your own text.' : undefined}>
     {exercise && <small>Names from <a href="https://github.com/yuhonas/free-exercise-db" target="_blank" rel="noreferrer">Free Exercise DB</a>. Select what you did, then enter your actual minutes.</small>}

@@ -1,5 +1,6 @@
 'use client';
 
+import { HealthLoading } from './health-loading';
 import { useEffect, useState } from 'react';
 import { ClipboardList, Download, LockKeyhole, ShieldCheck, UserRound } from 'lucide-react';
 import { EmailVerification, Mfa } from './account';
@@ -96,7 +97,7 @@ export function PatientSettings({ info, user, setUser, change, signedOut }: any)
           <p className="muted">Turning doctor sharing off pauses existing grants. Turning it back on restores any unexpired grants you have not revoked. Revoke individual grants in Doctors &amp; visits to remove access permanently.</p>
           {consentMsg && <Alert>{consentMsg}</Alert>}
           <button className="button primary small" disabled={consentBusy}>{consentBusy ? 'Saving…' : 'Save preferences'}</button>
-        </form> : consentBusy && <p className="muted" role="status">Loading privacy preferences…</p>}
+        </form> : consentBusy && <HealthLoading message="Loading privacy preferences…"/>}
         {consentError && <Alert danger>{consentError} {!consent && <button type="button" className="text-button" onClick={loadConsent}>Try again</button>}</Alert>}
       </Card>
       <Card title="Export health summary" note="Download the same structured tables as JSON or PDF. Original reports and private review notes remain in Health records.">

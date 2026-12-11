@@ -1,5 +1,6 @@
 'use client';
 
+import { HealthLoading } from './health-loading';
 import React, {useEffect, useRef, useState} from 'react';
 import {Camera} from 'lucide-react';
 import {Alert, Field, Modal} from './ui';
@@ -35,7 +36,7 @@ export function FoodPhoto({close, draft}: {close: () => void; draft: (name: stri
       <button type="button" className="button primary" disabled={busy} onClick={() => capture.current?.click()}><Camera size={18} aria-hidden="true"/>Open phone camera</button>
     </>}
     <Field label="Upload food photo" type="file" accept="image/*" disabled={busy} onChange={choose}/>
-    {busy && <p role="status">Looking for a food match. The first scan downloads the model…</p>}
+    {busy && <HealthLoading message="Looking for a food match. The first scan downloads the model…"/>}
     {error && <Alert danger>{error}</Alert>}
     <button type="button" className="text-button" onClick={() => draft('')}>Choose a food manually</button>
   </Modal>;

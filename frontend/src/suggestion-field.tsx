@@ -2,12 +2,13 @@
 
 import { useId, useState } from 'react';
 import { Field } from './ui';
+import { HealthLoading } from './health-loading';
 import './catalog-name-field.css';
 
-export function SuggestionField<T>({ value, items, nameFor, onSelect, onEdit, onSearch, status, listLabel, children, ...props }: {
+export function SuggestionField<T>({ value, items, nameFor, onSelect, onEdit, onSearch, status, listLabel, children, loading = false, ...props }: {
   value: string; items: T[]; nameFor: (item: T) => string; onSelect: (item: T) => void;
   onEdit: (text: string) => void; onSearch?: (open: boolean) => void; status?: string; listLabel: string;
-  children?: React.ReactNode; [key: string]: any;
+  children?: React.ReactNode; loading?: boolean; [key: string]: any;
 }) {
   const id = useId();
   const list = id + '-options';
@@ -43,7 +44,7 @@ export function SuggestionField<T>({ value, items, nameFor, onSelect, onEdit, on
           event.preventDefault(); select(items[active]);
         }
       }}/>
-    {open && !expanded && status && <small role="status">{status}</small>}
+    {open && !expanded && status && (loading ? <HealthLoading message={status}/> : <small role="status">{status}</small>)}
     {expanded && <>
       <ul className="catalog-name-options" id={list} role="listbox" aria-label={listLabel}>
         {items.map((item, i) => <li id={list + '-' + i} key={nameFor(item)} role="option"

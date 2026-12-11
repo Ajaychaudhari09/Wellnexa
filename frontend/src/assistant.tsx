@@ -1,4 +1,5 @@
 'use client';
+import { HealthLoading } from './health-loading';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { BookOpen, Clipboard, Cpu, MessageSquare, Plus, Send, Sparkles, Trash2 } from 'lucide-react';
 import { Alert, api, Confirm, Emergency, useLoad } from './ui';
@@ -154,7 +155,7 @@ export function Assistant({ version, change, go }: any) {
           <button type="button" className="button secondary" onClick={startNew} disabled={!threadsEnabled || busy}><Plus size={16} /> New chat</button>
         </div>
         <div className="nexa-history-items">
-          {history.pending && !groups.length && <p role="status">Loading chats…</p>}
+          {history.pending && !groups.length && <HealthLoading message="Loading chats…"/>}
           {!history.pending && !groups.length && <p>No saved chats yet.</p>}
           {history.error && <Alert danger>{history.error}</Alert>}
           {groups.map(([key, items]) => (
@@ -192,7 +193,7 @@ export function Assistant({ version, change, go }: any) {
             </div>
           )}
           {messages.map(item => <NexaAnswer key={item.id} item={item} openReport={id => go('records', id)} />)}
-          {busy && <p className="nexa-typing" role="status">{own ? 'Checking your saved records…' : 'Checking reviewed sources…'}</p>}
+          {busy && <HealthLoading message={own ? 'Checking your saved records…' : 'Checking reviewed sources…'}/>}
           <div ref={end} aria-hidden="true" />
         </div>
         <div className="nexa-composer-wrap">
@@ -328,7 +329,7 @@ export function NexaQuickChat({onNavigate}: {onNavigate?: () => void} = {}) {
       )}
       <div className="nexa-results nexa-quick-transcript" role="log" aria-label="Conversation" aria-live="polite" aria-busy={busy}>
         {replies.map(item => <NexaAnswer key={item.id} item={item} onNavigate={onNavigate} />)}
-        {busy && <p className="nexa-intro" role="status">Checking reviewed sources…</p>}
+        {busy && <HealthLoading message="Checking reviewed sources…"/>}
         <div ref={end} aria-hidden="true" />
       </div>
       <form className="form" onSubmit={event => { event.preventDefault(); if (!busy && question.trim()) gemini.withChoice(use => void submit(use)); }}>

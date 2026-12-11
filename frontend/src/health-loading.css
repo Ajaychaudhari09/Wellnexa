@@ -1,0 +1,47 @@
+.health-loading {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  color: var(--muted);
+  min-width: 0;
+  min-height: 2.5rem;
+  line-height: 1.4;
+}
+.health-loading--panel {
+  flex-direction: column;
+  justify-content: center;
+  text-align: center;
+  gap: .6rem;
+  min-height: 10rem;
+  padding: 1rem;
+}
+.health-loading-icon { flex: none; display: block; width: 2.3rem; height: 2.3rem; overflow: visible; }
+.health-loading--panel .health-loading-icon { width: 4.6rem; height: 4.6rem; }
+.health-loading-caption { display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: center; overflow-wrap: anywhere; }
+.health-loading--panel .health-loading-caption { justify-content: center; }
+.health-loading-caption > span:first-child { font-weight: 560; }
+.health-loading-heart { fill: var(--tint); stroke: var(--purple); stroke-width: 2; stroke-linejoin: round; }
+.health-loading-shadow { fill: var(--line); }
+.health-loading-face, .health-loading-shine, .health-loading-cross, .health-loading-cheeks, .health-loading-spark {
+  fill: none; stroke: var(--purple-dark); stroke-width: 2; stroke-linecap: round;
+}
+.health-loading-shine { stroke: var(--white); }
+.health-loading-cheeks { stroke: #4088ca; opacity: .6; }
+.health-loading-badge { fill: var(--purple); stroke: var(--white); stroke-width: 2; }
+.health-loading-cross { stroke: var(--white); }
+.health-loading-spark { stroke: var(--purple); opacity: .6; }
+.health-loading-dots { display: inline-flex; gap: .2rem; align-items: center; }
+.health-loading-dots i { display: block; width: .3rem; height: .3rem; border-radius: 50%; background: var(--purple); opacity: .55; }
+@media (prefers-reduced-motion: no-preference) {
+  .health-loading-body { animation: health-loader-bob 1.55s ease-in-out .12s infinite alternate; }
+  .health-loading-dots i { animation: health-loader-dot 1.2s ease-in-out .12s infinite alternate; }
+  .health-loading-dots i:nth-child(2) { animation-delay: .28s; }
+  .health-loading-dots i:nth-child(3) { animation-delay: .44s; }
+}
+@keyframes health-loader-bob { from { transform: translateY(0); } to { transform: translateY(-4px); } }
+@keyframes health-loader-dot { from { opacity: .35; } to { opacity: .9; transform: translateY(-2px); } }
+@media (forced-colors: active) {
+  .health-loading-heart, .health-loading-badge { fill: Canvas; stroke: CanvasText; }
+  .health-loading-face, .health-loading-cross, .health-loading-spark { stroke: CanvasText; }
+  .health-loading-dots i { background: CanvasText; }
+}

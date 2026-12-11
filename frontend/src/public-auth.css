@@ -45,25 +45,10 @@
   background: radial-gradient(ellipse at 25% 26%, #f8fcff, #eaf4ff 53%, #dbeafd);
   border-right-color: #d7e5f3;
 }
-.auth-connection {
-  display: flex;
-  align-items: flex-start;
-  gap: .55rem;
-  margin: .85rem 0 .25rem;
-  padding: .6rem .75rem;
-  border-radius: 8px;
-  background: var(--auth-soft);
-  color: var(--auth-ink);
+.public-auth .health-loading {
+  margin: .85rem 0 .35rem; padding: .45rem .6rem;
+  border-radius: 8px; background: var(--auth-soft); color: var(--auth-ink);
   font-size: .875rem;
-  line-height: 1.4;
-}
-.auth-connection span {
-  flex: none;
-  width: .55rem;
-  height: .55rem;
-  margin-top: .32rem;
-  border-radius: 50%;
-  background: var(--auth-blue);
 }
 .public-auth .form-submit { width: 100%; }
 .public-auth .form-submit:disabled {

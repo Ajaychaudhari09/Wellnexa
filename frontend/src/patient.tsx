@@ -1,4 +1,5 @@
 'use client';
+import { HealthLoading } from './health-loading';
 import React, { useEffect, useRef, useState } from 'react';
 import { Activity, Bell, CalendarDays, Check, ChevronRight, ClipboardList, Clock3, Droplets, FileText, Footprints, Heart, Moon, Pill as PillIcon, ScanLine, Sparkles, Stethoscope, UploadCloud, Utensils, X } from 'lucide-react';
 import { Add, after, Alert, api, AppointmentRow, Card, Chart, Confirm, count, day, DialogForm, downloadBlob, Empty, Field, Form, LinkButton, Modal, number, PageHead, Pill, Progress, readOriginalDocument, Row, State, title, units, useLoad, when } from './ui';
@@ -588,12 +589,12 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
       </div>
       {actionError && <Alert danger>{actionError}</Alert>}
       {preview && <div className="top-gap">
-        {previewError ? <Alert danger>{previewError}</Alert> : !originalUrl ? <p role="status">Loading original…</p> :
+        {previewError ? <Alert danger>{previewError}</Alert> : !originalUrl ? <HealthLoading message="Loading original…"/> :
           item.media === 'application/pdf'
             ? <a className="button secondary" href={originalUrl} target="_blank" rel="noopener noreferrer">Open original PDF in a new tab</a>
             : <img alt={'Original ' + item.name} src={originalUrl} style={{maxWidth: '100%', maxHeight: '320px'}}/>}
       </div>}
-      {['queued','running'].includes(item.status) && <p className="muted" role="status">Extraction runs in the background. You can close this window and reopen the file later.</p>}
+      {['queued','running'].includes(item.status) && <HealthLoading message="Extraction runs in the background. You can close this window and reopen the file later."/>}
       {['needs_review','partially_confirmed','confirmed'].includes(item.status) && <section className="top-gap" aria-label="Save destination">
         <strong>{item.status === 'confirmed' ? 'Saved in: ' : 'After you confirm: '}
           {narrative ? 'Private report note and Timeline' : isLab ? 'Lab results and Timeline' : 'Medicines → Prescriptions'}</strong>

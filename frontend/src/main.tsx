@@ -1,3 +1,4 @@
+import { HealthLoading } from './health-loading';
 import React, { useCallback, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Activity, Bell, CalendarDays, ChevronDown, CircleHelp, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
@@ -145,7 +146,7 @@ function App() {
       </header>
       <main className="main-content" id="main-content" tabIndex={-1}>
         {error && <Alert danger>{error} <button className="text-button" onClick={change}>Try again</button></Alert>}
-        {role === 'patient' && (!info ? <div className="loading" role="status">Loading your health workspace…</div> :
+        {role === 'patient' && (!info ? <HealthLoading message="Loading your health workspace…" size="panel"/> :
           <PatientPage key={activePage + (activePage==='care' ? careInitial : '')} {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/>)}
         {role === 'doctor' && <DoctorPortal page={activePage} {...common} change={refreshDoctor}/>}
         {role === 'admin' && <AdminPortal page={activePage} {...common}/>}

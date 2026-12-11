@@ -20,7 +20,7 @@ test('patient navigation coalesces recent reads but mutations and time-sensitive
   await page.getByRole('button',{name:'Patient demo',exact:true}).click();
   try {
     await expect(page.getByRole('status').filter({hasText:'Loading your health workspace'})).toBeVisible();
-    await expect(page.locator('.workspace-wait-lines')).toHaveCSS('animation-name', 'none');
+    await expect(page.locator('.workspace-wait .health-loading-body')).toHaveCSS('animation-name', 'none');
   } finally {release();}
   await expect(page.getByRole('heading',{name:/Hello, Ananya/})).toBeVisible();
   const nav = page.getByRole('navigation',{name:'Workspace sections'});

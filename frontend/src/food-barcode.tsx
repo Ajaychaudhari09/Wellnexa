@@ -1,4 +1,5 @@
 'use client';
+import { HealthLoading } from './health-loading';
 import React, { useEffect, useRef, useState } from 'react';
 import { Camera } from 'lucide-react';
 import { measuredAmount, portionText, suggestedBarcodePortion } from './nutrition.mjs';
@@ -161,7 +162,7 @@ export function FoodBarcode({ close, onSaved, today, day, manual, scanLabel }: {
         onChange={(e: React.ChangeEvent<HTMLInputElement>) => { reset(); setPending(''); setCode(e.target.value); }}/>
       <button type="submit" className="button secondary" disabled={saving || Boolean(pending) || !code.trim()}>Find product</button>
     </form>
-    {pending && <p role="status">{pending}</p>}
+    {pending && <HealthLoading message={pending}/>}
     {error && <Alert danger>{error}</Alert>}
     {product && <div className="subsection">
       <h3>{product.food}</h3>
@@ -257,7 +258,7 @@ export function FoodLabel({ close, onSaved, today, day, manual, foodName }: {
       <button type="button" className="button primary" disabled={busy || saving.current} onClick={() => camera.current?.click()}><Camera size={18} aria-hidden="true"/> Open phone camera</button>
     </>}
     <Field label="Upload nutrition-label photo" type="file" accept="image/jpeg,image/png,image/webp" disabled={busy || saving.current} onChange={onImage}/>
-    {busy && <p role="status">Reading the printed label…</p>}
+    {busy && <HealthLoading message="Reading the printed label…"/>}
     {error && <Alert danger>{error}</Alert>}
     {draft && <Form key={draft.preview_token} label="Confirm & log label values" onSave={async (values: Record<string,string>) => {
       if (saving.current) return;

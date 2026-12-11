@@ -1,10 +1,10 @@
 import { Brand } from './ui';
+import { HealthLoading } from './health-loading';
 import './workspace-loading.css';
 
 export function BootLoading() {
   return <main className="boot workspace-boot">
     <Brand/>
-    <p role="status">Opening your workspace…</p>
-    <div className="workspace-boot-track" aria-hidden="true"><span/></div>
+    <HealthLoading size="panel" message="Opening your workspace…"/>
   </main>;
 }

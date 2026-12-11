@@ -1,4 +1,5 @@
 'use client';
+import { HealthLoading } from './health-loading';
 import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { Activity, Bell, CalendarDays, ChevronDown, ClipboardList, Download, FileText, Footprints, Heart, House, LockKeyhole, LogOut, Menu, Pill, Search, Settings, ShieldCheck, Sparkles, Stethoscope, UserRound, UsersRound, Utensils, X } from 'lucide-react';
 import { BootLoading } from './workspace-loading';
@@ -57,11 +58,7 @@ const timelyRead = new Set(['care', 'reminders']);
 const recentWorkspaceMs = 5_000;
 
 function WorkspaceLoading({message}: {message: string}) {
-  return <div className="workspace-wait">
-    <p role="status">{message}</p>
-    <div className="workspace-wait-lines" aria-hidden="true"><span/><span/><span/></div>
-    <div className="workspace-wait-track" aria-hidden="true"><span/></div>
-  </div>;
+  return <div className="workspace-wait"><HealthLoading message={message} size="panel"/></div>;
 }
 
 export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: 'login' | 'register' } = {}) {
@@ -413,7 +410,7 @@ export default function App({ initialAuthMode = 'login' }: { initialAuthMode?: '
                   {...common} initial={careInitial} reminderOnly={activePage==='reminders'} setUser={setUser} signedOut={signedOut}/>
               : <WorkspaceLoading message={activePage === 'assistant' ? 'Opening Nexa assistant…' : 'Opening this section…'}/>)}
         {role === 'doctor' && <Suspense fallback={<WorkspaceLoading message="Opening the doctor portal…"/>}><DoctorPortal key={user.id} page={activePage} {...common} change={refreshDoctor}/></Suspense>}
-        {role === 'admin' && localAdmin && <Suspense fallback={<div className="loading" role="status">Opening the local admin console…</div>}><AdminPortal key={user.id + ':' + activePage} page={activePage} user={user} change={change} version={version}/></Suspense>}
+        {role === 'admin' && localAdmin && <Suspense fallback={<WorkspaceLoading message="Opening the local admin console…"/>}><AdminPortal key={user.id + ':' + activePage} page={activePage} user={user} change={change} version={version}/></Suspense>}
         {collegeDemo && <p className="footer">College demo: synthetic data only. Do not upload real health records. Visits are simulations.</p>}
         <footer className="footer">WellNexa supports health management and education. For medical decisions, consult a qualified professional. 24/7 emergency help in India: <a href="tel:112">Call 112</a>. WellNexa is not an emergency service.</footer>
       </main>

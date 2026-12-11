@@ -1,5 +1,6 @@
 'use client';
 
+import { HealthLoading } from './health-loading';
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { Activity, ArrowUpRight, CalendarDays, Check, CircleAlert, HeartPulse, Plus, ScanLine, X } from 'lucide-react';
 
@@ -205,7 +206,7 @@ export function Empty({ children, action, Icon = ScanLine }: any) {
 }
 
 export function State({ state, children }: any) {
-  if (state.pending) return <div className="loading" role="status">Loading…</div>;
+  if (state.pending) return <HealthLoading message="Loading…"/>;
   if (state.error) return <div className="alert danger" role="alert"><CircleAlert size={18}/>{state.error}</div>;
   return children(state.data);
 }

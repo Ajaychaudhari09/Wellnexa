@@ -1,4 +1,5 @@
 'use client';
+import { HealthLoading } from './health-loading';
 import React, { useEffect, useState } from 'react';
 import { EmailVerification } from './account';
 import { CatalogNameField } from './catalog-name-field';
@@ -203,7 +204,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
             <Pill value={status}/>{status === 'active' && <button className="button small secondary" onClick={() => { setTarget(item); setModal('revoke'); }}>Revoke</button>}
           </Row>;
         }) : <Empty Icon={LockKeyhole} action={shareDirectory.length ? <button className="button secondary" onClick={() => setModal('share')}>Grant access</button> : undefined}>Your records are private. No sharing permissions have been granted.</Empty>}</State>
-        {!shareDirectory.length && (doctors.pending ? <p role="status">Loading verified doctors…</p> :
+        {!shareDirectory.length && (doctors.pending ? <HealthLoading message="Loading verified doctors…"/> :
           doctors.error ? <Alert danger>Could not load verified doctors. Try again before sharing.</Alert> :
           <p className="muted">You can grant access when a verified doctor is available.</p>)}
       </Card>
@@ -265,7 +266,7 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
         <Field label="Clinician or clinic name" name="external" required maxLength={200}/>
         <Field label="Date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Uses your device time zone."/>
       </> : <>
-        {!hasDoctors && <p role="status">{doctors.pending ? 'Loading doctor availability…' : doctors.error ? 'The doctor list could not load.' : 'No doctors have open slots right now.'}</p>}
+        {!hasDoctors && (doctors.pending ? <HealthLoading message="Loading doctor availability…"/> : <p role="status">{doctors.error ? 'The doctor list could not load.' : 'No doctors have open slots right now.'}</p>)}
         {bookableDoctors.length > 0 && <div className="doctor-picker-grid" role="group" aria-label="Quick doctor selection">
           {bookableDoctors.map((d: any) => {
             const active = selectedDoctor === d.id;

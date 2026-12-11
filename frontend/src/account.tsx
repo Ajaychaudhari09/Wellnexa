@@ -1,4 +1,5 @@
 'use client';
+import { HealthLoading } from './health-loading';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ClipboardList, LockKeyhole, MailCheck, ShieldCheck, Stethoscope, UserRound } from 'lucide-react';
 import { Alert, api, Brand, Card, Field, Form, Modal, Row, title, useLoad } from './ui';
@@ -309,7 +310,7 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
       <a className="auth-mobile-brand public-auth-home" href="/" aria-label="WellNexa home"><Brand/></a>
       <h1>{heading}</h1><p className="muted">{description}</p>
       {message && <Alert>{message}</Alert>}
-      {connecting && <p className="auth-connection" role="status"><span aria-hidden="true"/>Connecting to WellNexa. You can fill in your details now.</p>}
+      {connecting && <HealthLoading message="Connecting to WellNexa. You can fill in your details now."/>}
       <Form key={view} onSave={submit} label={label} submitDisabled={connecting}>
         {view === 'register' && <><div className="role-select" aria-label="Account role">{[['patient','Patient',UserRound],['doctor','Doctor',Stethoscope]].map(([key,text,Icon]: any) => <button type="button" key={key}
           className={key===role ? 'chosen' : ''} aria-pressed={key===role} onClick={() => setRole(key)}><Icon size={19}/>{text}</button>)}</div>

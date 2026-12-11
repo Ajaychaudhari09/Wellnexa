@@ -49,7 +49,7 @@ export function CatalogNameField({ kind, defaultValue = '', ...props }: {kind: '
   return <SuggestionField {...props} value={value} items={matches} nameFor={match => match.label}
     listLabel={kind === 'lab' ? 'Lab test suggestions' : 'Matching generic medicine names'}
     onEdit={setValue} onSearch={setSearching} onSelect={match => setValue(match.value)}
-    status={searching && value.trim().length >= 2 ? status : undefined}>
+    loading={loading} status={searching && value.trim().length >= 2 ? status : undefined}>
     {kind === 'medicine' && <small>Generic names from <a href="https://nppa.gov.in/en/nlem2022" target="_blank" rel="noreferrer">India’s essential medicines list</a> and <a href="https://www.nlm.nih.gov/research/umls/rxnorm/overview.html" target="_blank" rel="noreferrer">NLM RxNorm</a>. Verify the exact medicine and enter the dose as prescribed.</small>}
   </SuggestionField>;
 }
