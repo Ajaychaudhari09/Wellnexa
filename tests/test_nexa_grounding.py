@@ -178,16 +178,16 @@ def test_new_nutrition_topics_are_open_ended_but_cited(question, label):
 def test_answer_budget_scales_and_never_cuts_referenced_paragraphs():
     assert education.answer_budget("What should I eat?") == 200
     assert education.answer_budget("Why is sleep important?") == 350
-    assert education.answer_budget("Explain a balanced diet in detail with examples.") == 500
+    assert education.answer_budget("Explain a balanced diet in detail with examples.") == 900
     small = education.advice(PublicCatalog(), "fixture", "What should I eat?", False)
     detailed = education.advice(PublicCatalog(), "fixture", "Explain a balanced diet in detail with examples.", False)
-    assert 0 < len(small["answer"].split()) < len(detailed["answer"].split()) <= 500
+    assert 0 < len(small["answer"].split()) < len(detailed["answer"].split()) <= 900
     assert "seasonal vegetables" in detailed["answer"]
     chosen = [(1, " ".join(["alpha"] * 300), {"title": "First"}),
               (1, " ".join(["beta"] * 300), {"title": "Next"})]
     longest = education._answer(chosen, {}, question="Explain in detail")
-    assert len(longest["answer"].split()) == 301
-    assert longest["sources"] == [{"title": "First"}]
+    assert len(longest["answer"].split()) == 602
+    assert longest["sources"] == [{"title": "First"}, {"title": "Next"}]
 
 
 @pytest.mark.parametrize("question", ["Generate an image of a balanced diet.", "Draw a picture about sleep.",
@@ -230,3 +230,37 @@ def test_no_reviewed_article_fallback_gives_related_topic_without_making_a_healt
     from backend.education import _no_source_text
     assert "What supports healthy sleep?" in _no_source_text("bedtime after flying across six time zones")
     assert "earlier citation" in _no_source_text("tell me more", {"url": "removed"})
+
+
+def test_long_answers_use_reviewed_passages_without_exceeding_2500_words():
+    assert education.answer_budget("Explain in 2,500 words") == 2500
+    assert education.answer_budget("Explain in 5000 words") == 2500
+    passages = [(3, " ".join([str(i)] * 600), {"title": f"Source {i}"}) for i in range(6)]
+    result = education._answer(passages, {}, question="Explain in 2,500 words.")
+    assert len(result["answer"].split()) == 2404
+    assert len(result["sources"]) == 4
+    assert result["answer"].count("[4]") == 1
+
+
+def test_nexa_grocery_calculation_uses_user_price_only_and_never_contacts_models(monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("Local arithmetic must not reach a provider.")
+    monkeypatch.setattr(education.gemini_provider, "compose_evidence", forbidden)
+    monkeypatch.setattr(education.local_model, "select_evidence", forbidden)
+    output = education.advice(None, "unused", "What does 250 g of rice cost at ₹80 per kg?", False)
+    assert "₹20.00" in output["answer"]
+    assert "not a live store price" in output["answer"]
+    assert output["workspace_target"] == "nutrition" and output["sources"] == []
+    no_price = education.advice(None, "unused", "How can I budget grocery expenses?", False)
+    assert "For example" in no_price["answer"] and "fetch local prices" in no_price["answer"]
+
+
+def test_workspace_guide_covers_each_patient_section():
+    from backend import nexa_navigation
+    guide = nexa_navigation.navigation_answer("how does wellnexa work?")
+    assert guide["provider_mode"] == "workspace_help"
+    assert len(guide["answer"].splitlines()) == 11
+    assert set(nexa_navigation.HOW_TO) == {key for key, _, _ in nexa_navigation.DESTINATIONS}
+    assert guide["sources"] == []
+    nutrition = nexa_navigation.navigation_answer("how do i log food?")
+    assert nutrition["workspace_target"] == "nutrition" and "Confirm before" in nutrition["answer"]

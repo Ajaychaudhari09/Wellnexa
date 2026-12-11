@@ -17,7 +17,7 @@ test('ordinary Nexa chat never opens the optional 18+ dialog and can link to int
   await page.getByRole('button',{name:'Patient demo',exact:true}).click();
   await page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:'Nexa assistant',exact:true}).click();
   const question = page.getByRole('textbox',{name:'Your question'});
-  for (const text of ['How can I sleep better?', 'Where can I upload a report?', 'What does OCR confidence mean?']) {
+  for (const text of ['How can I sleep better?', 'Where can I upload a report?', 'What does OCR confidence mean?', 'What does 250 g of rice cost at ₹80 per kg?', 'How does WellNexa work?']) {
     await question.fill(text);
     const result = page.waitForResponse(r => new URL(r.url()).pathname === '/api/education/chat' && r.request().method() === 'POST');
     await page.getByRole('button',{name:'Send',exact:true}).click();
@@ -36,6 +36,8 @@ test('ordinary Nexa chat never opens the optional 18+ dialog and can link to int
   await expect(settings.getByRole('button',{name:'I’m 18+ and opt in'})).toBeHidden();
   await expect(page.getByRole('dialog',{name:'Use optional Gemini?'})).toHaveCount(0);
   await expect(page.getByText(/OCR confidence estimates how clearly/)).toBeVisible();
+  await expect(page.getByText(/₹20.00.*not a live store price/)).toBeVisible();
+  await expect(page.getByText(/Mood & stress for a check-in/)).toBeVisible();
   await page.getByRole('link',{name:'Open Health records',exact:true}).first().click();
   await expect(page.getByRole('heading',{name:'Health intake',exact:true})).toBeVisible();
   await page.getByRole('button',{name:'Scan a food label',exact:true}).click();

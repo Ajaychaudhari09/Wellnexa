@@ -10,6 +10,7 @@ import './nexa-chat.css';
 
 const topics = [
   { label: 'Meal plan', question: 'Give me a simple one-day vegetarian meal plan' },
+  { label: 'Food budget', question: 'How do I estimate grocery costs for a meal?' },
   { label: 'Mental wellness', question: 'Guide me through a short everyday stress routine' },
   { label: 'Sleep', question: 'What supports healthy sleep?' },
   { label: 'Activity', question: 'What counts as physical activity?' },
@@ -223,7 +224,7 @@ export function Assistant({ version, change, go }: any) {
             </>}
           </form>
           <GeminiOptions eligible={eligible} control={gemini} />
-          {mlStatus.data?.model_name && <details className="nexa-method"><summary><Cpu size={13}/> How Nexa answers</summary><p>Nexa looks up reviewed sources before answering and links to them. Ask “Tell me more” after a cited answer to stay on the same topic. When you allow it, Nexa can summarize confirmed lab values, vitals, dose logs, nutrition, fitness, mood and stress check-ins, visits, reminders and health profile fields. It does not read journal entries or raw report text, send private records to a model, or diagnose conditions.</p></details>}
+          {mlStatus.data?.model_name && <details className="nexa-method"><summary><Cpu size={13}/> How Nexa answers</summary><p>Nexa looks up reviewed sources before answering and links to them. Ask for up to 2,500 words when there is enough reviewed material. “Tell me more” after a cited answer stays on the same topic. When you allow it, Nexa can summarize confirmed lab values, vitals, dose logs, nutrition, fitness, mood and stress check-ins, visits, reminders and health profile fields. It does not read journal entries or raw report text, send private records to a model, or diagnose conditions.</p></details>}
         </div>
       </div>
       {clear && (

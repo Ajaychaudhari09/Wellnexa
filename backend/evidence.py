@@ -104,7 +104,7 @@ def catalog(rows):
     return passages
 
 
-def retrieve(question, passages, *, intent="unknown"):
+def retrieve(question, passages, *, intent="unknown", limit=3):
     """Return ranked extractive evidence and public catalog labels for the optional model."""
     query = Counter(terms(question))
     if not query or not passages:
@@ -141,6 +141,6 @@ def retrieve(question, passages, *, intent="unknown"):
     # Limit low-scoring tangents, but allow cross-topic evidence when the question
     # actually supplies anchors for each topic.
     cutoff = scored[0][0] * 0.49
-    chosen = [row for row in scored if row[0] >= cutoff][:3]
+    chosen = [row for row in scored if row[0] >= cutoff][:max(1, min(6, limit))]
     labels = sorted({term for _, _, _, anchors in chosen for term in anchors})
     return [(relevance, passage.summary, passage.citation()) for relevance, _, passage, _ in chosen], labels

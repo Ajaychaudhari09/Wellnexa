@@ -1,5 +1,6 @@
 import re
 import time
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -196,10 +197,34 @@ def _workspace_help(question):
     return None
 
 
+def _food_budget(question):
+    text = evidence.normalized(question)
+    if not re.search(r"\b(?:food|grocery|groceries|ingredient|meal|diet|rice|dal|lentils|vegetables?)\b", text):
+        return None
+    if not re.search(r"\b(?:budget|cost|costs|expense|expenses|prices?|cheaper|afford|save money)\b", text):
+        return None
+    rates = list(re.finditer(r"(?:₹\s*|(?:rs\.?|inr)\s+)(\d{1,6}(?:\.\d{1,2})?)\s*(?:per|/)\s*(kg|kilograms?|g|grams?)\b", text))
+    amounts = list(re.finditer(r"(?<![.\d])(\d{1,6}(?:\.\d{1,3})?)\s*(kg|kilograms?|g|grams?)\b", text))
+    if len(rates) == 1 and len(amounts) == 1:
+        rate, amount = rates[0], amounts[0]
+        grams = Decimal(amount[1]) * (1000 if amount[2] in {"kg", "kilogram", "kilograms"} else 1)
+        per_gram = Decimal(rate[1]) / (1000 if rate[2] in {"kg", "kilogram", "kilograms"} else 1)
+        estimate = (grams * per_gram).quantize(Decimal(".01"), rounding=ROUND_HALF_UP)
+        answer = f"Using the price and amount you entered, that portion costs about ₹{estimate:,.2f}. This is an ingredient estimate, not a live store price. Add the other ingredients separately to estimate the full meal."
+    else:
+        answer = ("Compare foods by cost for the amount you actually use, not just pack price. "
+                  "For example, at ₹80 per kg, 250 g of rice costs ₹20. Add each ingredient’s cost, then divide by the number of portions. "
+                  "WellNexa’s meal and grocery tools don’t fetch local prices. For a calculation, give one food, its price per kg or per gram, and how much you plan to use.")
+    return {"answer": answer, "workspace_target": "nutrition", "flag": None, "sources": [],
+            "provider_mode": "workspace_help"}
+
+
 def _no_source_text(question, previous_source=None):
     if previous_source:
         return "The earlier citation is no longer available in the reviewed library. Ask about the topic again so I can look for a current source."
     wording = evidence.normalized(question)
+    if FOLLOW_UP.fullmatch(wording):
+        return "I don’t have a reviewed source to follow up on in this chat. Ask about a specific topic first."
     for pattern, example in (
         (r"\b(?:sleep|bedtime|rest)\b", "What supports healthy sleep?"),
         (r"\b(?:stress|mood|wellness)\b", "What is a short everyday stress routine?"),
@@ -215,7 +240,7 @@ def advice(db, owner, question, allow_records, deferred=None, *, previous_source
     restricted = safety_response(question)
     if restricted is not None:
         return restricted
-    if explanation := _workspace_help(question):
+    if explanation := _workspace_help(question) or _food_budget(question):
         return explanation
     intent_info = ml.INTENT_CLASSIFIER.predict(question)
     if intent_info["fallback"]:
@@ -251,8 +276,9 @@ def advice(db, owner, question, allow_records, deferred=None, *, previous_source
             reviewed = [p for p in reviewed if p.citation() == previous_source]
         elif planner:
             reviewed = [p for p in reviewed if p.url == (DIET_URL if planner == "meal" else STRESS_GUIDE.url)]
-        chosen, public_labels = evidence.retrieve(topic_question, reviewed, intent=intent_info["intent"])
-        if not planner and not allow_records and not previous_source and chosen and public_labels:
+        detailed = answer_budget(question) > 500
+        chosen, public_labels = evidence.retrieve(topic_question, reviewed, intent=intent_info["intent"], limit=6 if detailed else 3)
+        if not detailed and not planner and not allow_records and not previous_source and chosen and public_labels:
             # The optional model only receives approved public evidence and labels derived
             # from approved public titles, not the question, identifier, or saved records.
             if deferred is not None:
@@ -267,17 +293,24 @@ def advice(db, owner, question, allow_records, deferred=None, *, previous_source
     return {**answer, "record_based": True} if personal else answer
 
 
-ANSWER_WORD_LIMIT = 500
-DETAIL = re.compile(r"\b(?:in detail|detailed|thorough|step by step|step-by-step|examples?|compare|pros and cons|500 words)\b")
+ANSWER_WORD_LIMIT = 2500
+REQUESTED_WORDS = re.compile(r"\b(\d{1,3}(?:,\d{3})|\d{1,6})\s+words?\b")
+DETAIL = re.compile(r"\b(?:in detail|detailed|thorough|step by step|step-by-step|examples?|compare|pros and cons)\b")
 MORE = re.compile(r"\b(?:benefits?|how can|how do|why|difference|tips?|explain|350 words)\b")
 
 
 def answer_budget(question):
     phrasing = evidence.normalized(question)
+    if request := REQUESTED_WORDS.search(phrasing):
+        return min(ANSWER_WORD_LIMIT, max(100, int(request[1].replace(",", ""))))
+    if re.search(r"\b(?:comprehensive|very detailed|in depth|in-depth)\b", phrasing):
+        return 1500
     if FOLLOW_UP.fullmatch(phrasing):
         return 350
-    if DETAIL.search(phrasing) or nexa_records.DASHBOARD.search(phrasing):
+    if nexa_records.DASHBOARD.search(phrasing):
         return 500
+    if DETAIL.search(phrasing):
+        return 900
     if len(phrasing.split()) >= 12 or MORE.search(phrasing):
         return 350
     return 200
@@ -286,7 +319,8 @@ def answer_budget(question):
 def _answer(chosen, intent_info, model=None, layout=None, *, question=""):
     # Budget complete reviewed passages; never chop off qualifiers or leave dangling citations.
     sources, parts = [], []
-    remaining = answer_budget(question)
+    budget = answer_budget(question)
+    remaining = budget
     for _, text, source in chosen:
         count = len(text.split()) + 1  # Include the inline citation marker.
         if count > remaining:
@@ -315,7 +349,7 @@ def _answer(chosen, intent_info, model=None, layout=None, *, question=""):
             note = PRACTICAL_NOTES.get(source.get("url"))
             if not note or (source.get("title"), source.get("publisher")) != (note["title"], note["publisher"]):
                 continue
-            limit = 3 if answer_budget(question) == 500 else 2 if answer_budget(question) == 350 else 1
+            limit = 3 if budget >= 500 else 2 if budget >= 350 else 1
             for paragraph in note["paragraphs"][:limit]:
                 count = len(paragraph.split()) + 1
                 if count <= remaining:
