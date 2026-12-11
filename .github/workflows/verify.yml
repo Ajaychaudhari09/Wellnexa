@@ -2,9 +2,12 @@ name: Verify WellNexa
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/wellnexa-live']
   pull_request:
-    branches: [main]
+    branches: [main, 'release/wellnexa-live']
+
+permissions:
+  contents: read
 
 jobs:
   verify:
@@ -26,7 +29,7 @@ jobs:
         run: npm ci
       - name: Run Python tests
         run: python -m pytest -v
-      - name: Run launcher tests
-        run: node --test tests/launcher.test.mjs
+      - name: Run JavaScript tests
+        run: npm run test:js
       - name: Typecheck and build frontend
         run: npm run typecheck && npm run build
