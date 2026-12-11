@@ -1,8 +1,0 @@
-# Signup and account email
-
-- Production requests one verification email automatically after the new account and verification hash are committed. Use the current production Gmail bridge. A signup success response means the account is saved, not that the recipient's inbox accepted or displayed the message.
-- Before verification, the user can sign in, request another message, verify a token, sign out, and recover the account. The server denies access to health features with an unverified account. Email verification does not replace clinician approval or MFA.
-- A verification email can open the verification screen and prefill its token; it does not verify on page load. The signed-in user explicitly confirms. Tokens expire after 30 minutes, are stored only as a hash, and cannot be used by a different account or reused. Resending replaces the old token and is limited to three requests per hour, with one minute between requests.
-- Gmail messages for verification and password recovery include text and HTML versions. No email credentials or database schema changes are part of this release.
-- To rehearse the email gate outside production, run a local non-demo environment with `WELLNEXA_REQUIRE_VERIFIED_EMAIL=1` and the local Mailpit provider. The demo remains unaffected.
-- Rollout order: deploy the frontend built with production settings, verify the existing Vercel Gmail bridge remains enabled, then deploy the matching Render backend. The new frontend waits for the backend to advertise verification as required before switching on the gate. Smoke-test signup, Gmail SMTP acceptance, verification and account access with a disposable test account. Check inbox delivery separately.
