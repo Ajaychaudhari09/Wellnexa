@@ -67,3 +67,50 @@ test('fitness summary uses logged values and defers optional APIs until their pa
   await expect(page.getByText('No active Android device.',{exact:false})).toBeVisible();
   expect(reads).toEqual(['/api/health/analytics/trends','/api/health/sync/status']);
 });
+
+
+test('section, exercise, lifestyle and private wellness suggestions fill only what was selected', async ({page}) => {
+  await register(page);
+  await page.getByRole('combobox',{name:'Find a WellNexa tool'}).fill('exercise');
+  await page.getByRole('option',{name:'Fitness & lifestyle',exact:true}).click();
+  await expect(page.getByRole('heading',{name:'Fitness & lifestyle',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Log exercise',exact:true}).click();
+  const log = page.getByRole('dialog',{name:'Log fitness or lifestyle metric'});
+  const name = log.getByRole('combobox',{name:'Exercise type'});
+  await name.fill('dumbbell bench press');
+  await expect(log.getByRole('option',{name:'Dumbbell Bench Press',exact:true})).toBeVisible();
+  await name.press('ArrowDown');
+  await name.press('Enter');
+  await expect(name).toHaveValue('Dumbbell Bench Press');
+  await expect(log.getByLabel('Amount (min)')).toHaveValue('');
+  await log.getByLabel('Amount (min)').fill('25');
+  await log.getByRole('button',{name:'Save activity'}).click();
+  await expect(page.getByText(/Manual\/profile · Dumbbell Bench Press/)).toBeVisible();
+  await page.getByRole('button',{name:'Log exercise',exact:true}).click();
+  await log.getByLabel('Amount (min)').fill('10');
+  await log.getByLabel('Activity',{exact:true}).selectOption('water');
+  await expect(log.getByLabel('Amount (L)')).toHaveValue('');
+  await log.getByRole('combobox',{name:'Log context (optional)'}).fill('refill');
+  await log.getByRole('option',{name:'Water bottle refill'}).click();
+  await log.getByLabel('Amount (L)').fill('0.5');
+  await log.getByRole('button',{name:'Save activity'}).click();
+  await expect(page.getByText(/Manual\/profile · Water bottle refill/)).toBeVisible();
+
+  await page.getByRole('navigation',{name:'Workspace sections'}).getByRole('button',{name:'Mental wellness',exact:true}).click();
+  await page.getByRole('button',{name:'Exercises',exact:true}).click();
+  await page.getByRole('combobox',{name:'Search wellness practices'}).fill('kindness');
+  await page.getByRole('option',{name:'A kinder sentence',exact:true}).click();
+  const practice = page.getByRole('dialog',{name:'A kinder sentence'});
+  await expect(practice.getByText('Nothing in this exercise is saved.')).toBeVisible();
+  await practice.getByRole('button',{name:'Done',exact:true}).click();
+  await page.getByRole('button',{name:'Journal',exact:true}).click();
+  await page.getByRole('button',{name:'Write entry',exact:true}).click();
+  const journal = page.getByRole('dialog',{name:'Write a journal entry'});
+  await journal.getByRole('combobox',{name:'Tags',exact:true}).fill('grat');
+  await journal.getByRole('option',{name:'Gratitude',exact:true}).click();
+  await expect(journal.getByRole('textbox',{name:'Entry',exact:true})).toHaveValue('');
+  await journal.getByRole('textbox',{name:'Entry',exact:true}).fill('Synthetic journal body typed by the test.');
+  await journal.getByRole('button',{name:'Save entry'}).click();
+  await expect(page.getByText('Synthetic journal body typed by the test.',{exact:true})).toBeVisible();
+  await expect(page.getByText('Gratitude',{exact:true})).toBeVisible();
+});

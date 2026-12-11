@@ -7,6 +7,7 @@ import { FoodBarcode, FoodLabel, LoggedFoodNutrients } from './food-barcode';
 import { FoodPhoto } from './food-photo';
 import './food-catalog.css';
 import { SuggestionField } from './suggestion-field';
+import { commonActivities, lifestyleLabels, journalTopics, textMatches } from './wellness-catalog.mjs';
 import './wellness-layout.css';
 import { weeklyCheckins, weeklyFitness } from './wellness-summary.mjs';
 import { foodCatalogMatches, foodTotals, measuredAmount, nutrientFields, portionText, servingEstimate } from './nutrition.mjs';
@@ -428,6 +429,7 @@ export function Fitness({ info, change, version, go }: any) {
   const [chartMetric, setChartMetric] = useState('steps');
   const [modal, setModal] = useState('');
   const [metric, setMetric] = useState<string>('steps');
+  const [activityDetail, setActivityDetail] = useState('');
   const [target, setTarget] = useState<any>(null);
   const today = info.today;
   const history = info.rows.filter((r: any) => r.kind === 'fitness').sort((a: any,b: any) => b.day.localeCompare(a.day));
@@ -449,7 +451,7 @@ export function Fitness({ info, change, version, go }: any) {
       unit: ['km','kcal','min'][index]}] : [];
   });
   const close = () => setModal('');
-  const openLog = (key: string) => {setMetric(key);setModal('log');};
+  const openLog = (key: string) => {setMetric(key);setActivityDetail('');setModal('log');};
   function save(v: any) {
     return api('/health/metrics','POST',{metric:v.metric,value:Number(v.value),day:v.day,detail:v.detail || ''});
   }
@@ -530,16 +532,41 @@ export function Fitness({ info, change, version, go }: any) {
     <strong>{count(item.value)} {units[item.metric] || item.unit || ''}</strong><button className="button secondary small" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button>
   </Row>) : <Empty Icon={Activity}>Your activity logs will appear here.</Empty>}</Card>
   {modal === 'log' && <DialogForm title="Log fitness or lifestyle metric" close={close} label="Save activity" onDone={change} onSave={save}>
-    <Field label="Activity" name="metric" value={metric} onChange={(e: any) => setMetric(e.target.value)} options={metrics.map(([key,label]) => [key,label])}/>
-    <div className="form-grid"><Field label={'Amount (' + units[metric] + ')'} name="value" type="number" min={metric === 'steps' ? '1' : metric === 'weight' ? '2' : '.01'} max={String(metricMaximum[metric])} step={metric === 'steps' ? '1' : 'any'} required/>
+    <Field label="Activity" name="metric" value={metric} onChange={(e: any) => {setMetric(e.target.value);setActivityDetail('');}} options={metrics.map(([key,label]) => [key,label])}/>
+    <div className="form-grid"><Field key={metric} label={'Amount (' + units[metric] + ')'} name="value" type="number" min={metric === 'steps' ? '1' : metric === 'weight' ? '2' : '.01'} max={String(metricMaximum[metric])} step={metric === 'steps' ? '1' : 'any'} required/>
     <Field label="Date" name="day" type="date" max={today} defaultValue={today} required/></div>
-    {metric === 'exercise' && <Field label="Exercise type" name="detail" placeholder="Walking, cycling, yoga…" maxLength={200} required/>}
+    <ActivityDetail key={metric} metric={metric} value={activityDetail} onEdit={setActivityDetail}/>
   </DialogForm>}
   {modal === 'goals' && <DialogForm title="Edit fitness goals" close={close} onDone={change} onSave={saveGoals}>
     <div className="form-grid">{metrics.map(([key,label]) => <Field key={key} label={label + ' (' + units[key] + ')'} name={key} type="number" step={key === 'steps' ? '1' : 'any'} min={key === 'steps' ? '1' : '.01'} max={String(metricMaximum[key])} defaultValue={profile.goals?.[key] ?? ''}/>)}</div>
   </DialogForm>}
   {modal === 'delete' && <Confirm title="Delete fitness entry?" close={close} label="Delete entry" onDone={change} onSave={() => api('/health/record/' + target.id,'DELETE')}>This entry will be removed from your totals and charts.</Confirm>}
   </>;
+}
+
+function ActivityDetail({metric, value, onEdit}: {metric: string; value: string; onEdit: (text: string) => void}) {
+  const exercise = metric === 'exercise';
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [names, setNames] = useState<string[]>([]);
+  const [unavailable, setUnavailable] = useState(false);
+  useEffect(() => {
+    if (!exercise || !searchOpen || names.length || unavailable) return;
+    let active = true;
+    import('./exercise-names.json').then(module => {
+      if (active) setNames(module.default);
+    }).catch(() => { if (active) setUnavailable(true); });
+    return () => { active = false; };
+  }, [exercise, searchOpen, names.length, unavailable]);
+  const pool: string[] = exercise ? [...new Set([...commonActivities, ...names])] : lifestyleLabels[metric] ?? [];
+  const matches = textMatches(pool, value);
+  return <SuggestionField label={exercise ? 'Exercise type' : 'Log context (optional)'} name="detail"
+    placeholder={exercise ? 'Try walking, yoga or bench press' : 'Type a short label'} maxLength={200} required={exercise}
+    value={value} items={matches} nameFor={name => name} onEdit={onEdit} onSelect={onEdit} onSearch={setSearchOpen}
+    listLabel={exercise ? 'Suggested exercises' : 'Suggested activity context'}
+    status={value.trim() && !matches.length ? exercise && !names.length && !unavailable ? 'Loading exercise names…' :
+      'No matching suggestion. You can keep your own text.' : undefined}>
+    {exercise && <small>Names from <a href="https://github.com/yuhonas/free-exercise-db" target="_blank" rel="noreferrer">Free Exercise DB</a>. Select what you did, then enter your actual minutes.</small>}
+  </SuggestionField>;
 }
 
 const prompts = ['What felt manageable today?', 'What supported you through a difficult moment?', 'What small thing would help you tomorrow?', 'What is one thing you can set aside for now?'];
@@ -553,6 +580,15 @@ const exercises = [
     'Pause and notice how your feet, chair or another surface supports you.',
     'Find a detail you can see, a sound you can hear, and a sensation you can feel.',
     'Bring your attention back to what you are doing, at your own pace.',
+  ]},
+  {name:'Name the feeling', aim:'Notice what you feel without having to change it', seconds:0, steps:[
+    'Pause and name the feeling that is most noticeable right now.',
+    'Notice where you feel it in your body, if that is comfortable.',
+    'Let yourself take a moment before you decide what to do next.',
+  ]},
+  {name:'A kinder sentence', aim:'Respond to yourself with a little kindness', seconds:0, steps:[
+    'Think of one thing you would say to a friend in the same situation.',
+    'Try saying a version of it to yourself, or write it down privately.',
   ]},
   {name:'One small next step', aim:'Make a demanding moment more manageable', seconds:0, steps:[
     'Name one thing you want to make a little easier today.',
@@ -595,6 +631,12 @@ export function Wellness({ info, change, version, go }: any) {
   const [exercise, setExercise] = useState<typeof exercises[number] | null>(null);
   const [crisis, setCrisis] = useState(false);
   const [prompt, setPrompt] = useState(0);
+  const [journalTags, setJournalTags] = useState('');
+  const [exerciseSearch, setExerciseSearch] = useState('');
+  const tagParts = journalTags.split(',');
+  const tagPrefix = tagParts.slice(0, -1).map(part => part.trim()).filter(Boolean);
+  const tagSuggestions = textMatches(journalTopics.filter(tag => !tagPrefix.some(part => part.toLowerCase() === tag.toLowerCase())), tagParts.at(-1) || '');
+  const openJournal = () => {setJournalTags('');setModal('journal');};
   const journal = useLoad(tab === 'journal' ? '/health/journal' : null, version, true);
   const days = series(info.today,30);
   const data = info.rows.filter((r: any) => r.kind === 'mood');
@@ -620,7 +662,7 @@ export function Wellness({ info, change, version, go }: any) {
   };
   const close = () => setModal('');
   return <><PageHead title="Mental wellness" description="Check in with yourself, reflect privately or take a short pause.">
-    {tab === 'journal' ? <Add onClick={() => setModal('journal')}>Write entry</Add> : <Add onClick={() => setModal('mood')}>Log mood</Add>}
+    {tab === 'journal' ? <Add onClick={openJournal}>Write entry</Add> : <Add onClick={() => setModal('mood')}>Log mood</Add>}
   </PageHead>
   <div className="tabs">{[['checkin','Mood & stress'],['journal','Journal'],['exercises','Exercises']].map(([key,text]) => <button key={key} className={key===tab ? 'selected' : ''} aria-pressed={key===tab} onClick={() => setTab(key)}>{text}</button>)}</div>
   {crisis && <Emergency crisis/>}
@@ -640,8 +682,8 @@ export function Wellness({ info, change, version, go }: any) {
       <Card title="What would help right now?" note="Try a short exercise or write something for yourself. Neither requires a check-in.">
         <div className="wellness-actions">
           <button type="button" className="button secondary small" onClick={() => setExercise(exercises[1])}><Wind size={17} aria-hidden="true"/>Take a short pause</button>
-          <button type="button" className="button secondary small" onClick={() => setExercise(exercises[2])}>Find one small next step</button>
-          <button type="button" className="button secondary small" onClick={() => {setTab('journal');setModal('journal');}}><BookOpen size={17} aria-hidden="true"/>Reflect privately</button>
+          <button type="button" className="button secondary small" onClick={() => setExercise(exercises.find(item => item.name === 'One small next step')!)}>Find one small next step</button>
+          <button type="button" className="button secondary small" onClick={() => {setTab('journal');openJournal();}}><BookOpen size={17} aria-hidden="true"/>Reflect privately</button>
         </div>
         <p className="muted wellness-copy">For extra support, consider talking with someone you trust or a qualified professional.</p>
       </Card>
@@ -654,13 +696,19 @@ export function Wellness({ info, change, version, go }: any) {
     <Card title="Private journal" note="Your journal entries stay in your patient portal.">
       <State state={journal}>{(items: any[]) => items.length ? items.map(item => <Row Icon={BookOpen} key={item.id} title={day(item.day)} note={item.body}>
         {item.tags?.length > 0 && <Pill value={item.tags.join(', ')}/>}<button className="button small secondary" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button></Row>) :
-        <Empty Icon={BookOpen} action={<button className="button secondary" onClick={() => setModal('journal')}>Write an entry</button>}>You haven’t written any entries yet.</Empty>}</State>
+        <Empty Icon={BookOpen} action={<button className="button secondary" onClick={openJournal}>Write an entry</button>}>You haven’t written any entries yet.</Empty>}</State>
     </Card>
     <Card title="A prompt for reflection"><blockquote>{prompts[prompt]}</blockquote>
       <button className="button secondary" onClick={() => setPrompt((prompt+1)%prompts.length)}>Next prompt</button>
     </Card>
   </div>}
   {tab === 'exercises' && <>
+    <Card title="Find a short practice" note="Search by practice name or topic. Starting one does not create a log.">
+      <SuggestionField label="Search wellness practices" value={exerciseSearch} maxLength={80}
+        items={textMatches(exercises, exerciseSearch, item => item.name + ' ' + item.aim)} nameFor={item => item.name}
+        onEdit={setExerciseSearch} onSelect={item => {setExerciseSearch(item.name);setExercise(item);}}
+        listLabel="Suggested wellness practices" placeholder="Try grounding, breathing or kindness"/>
+    </Card>
     <div className="wellness-grid">{exercises.map(item => <Card key={item.name} title={item.name} note={item.aim + ' · ' + (item.seconds ? item.seconds + ' seconds' : 'Untimed')}>
       <p className="muted wellness-copy">{item.steps[0]}</p><button className="button primary small" onClick={() => setExercise(item)}>
         <Wind size={17} aria-hidden="true"/>Start {item.name.toLowerCase()}
@@ -677,7 +725,9 @@ export function Wellness({ info, change, version, go }: any) {
   {modal === 'journal' && <DialogForm title="Write a journal entry" close={close} label="Save entry" onDone={change} onSave={async (v: any) => {
     const result = await api('/health/journal','POST',{body:v.body,day:v.day,tags:list(v.tags)});setCrisis(Boolean(result.crisis));
   }}><Field label="Entry" name="body" area rows={7} required placeholder={prompts[prompt]}/>
-    <Field label="Tags" name="tags" placeholder="rest, gratitude" hint="Optional, separated by commas."/><Field label="Date" name="day" type="date" defaultValue={info.today} max={info.today} required/>
+    <SuggestionField label="Tags" name="tags" value={journalTags} items={tagSuggestions} nameFor={tag => tag}
+      onEdit={setJournalTags} onSelect={tag => setJournalTags([...tagPrefix, tag].join(', ') + ', ')}
+      listLabel="Suggested journal tags" placeholder="Try rest or gratitude" hint="Optional, separated by commas. Suggestions never read your entry." maxLength={200}/><Field label="Date" name="day" type="date" defaultValue={info.today} max={info.today} required/>
   </DialogForm>}
   {exercise && <GuidedExercise exercise={exercise} close={() => setExercise(null)}/>}
   {modal === 'delete' && <Confirm title="Delete journal entry?" close={close} label="Delete entry" onDone={change} onSave={() => api('/health/record/' + target.id,'DELETE')}>This entry will be permanently deleted.</Confirm>}
