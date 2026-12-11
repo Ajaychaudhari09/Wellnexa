@@ -16,7 +16,7 @@ export function PrescriptionFields() {
       <CatalogNameField kind="medicine" label="Medicine name" name={'name' + i} required maxLength={200}/>
       <Field label="Dose as written" name={'dose' + i} required maxLength={200}/>
       <Field label="Frequency" name={'frequency' + i} required maxLength={200}/>
-      <Field label="Duration" name={'duration' + i} required maxLength={200}/>
+      <Field label="Duration (if written)" name={'duration' + i} maxLength={200}/>
     </div></fieldset>)}</div>
     {lines < 24 && <button type="button" className="button secondary" onClick={() => setLines(lines + 1)}>Add another medicine</button>}
     <Field label="Additional instructions" name="instructions" area/></>;
@@ -25,7 +25,7 @@ export function PrescriptionFields() {
 export function prescriptionInput(values: any, document?: string) {
   const medicines = [];
   for (let i = 0; values['name' + i]; i++) {
-    medicines.push({name: values['name' + i], dose: values['dose' + i], frequency: values['frequency' + i], duration: values['duration' + i]});
+    medicines.push({name: values['name' + i], dose: values['dose' + i], frequency: values['frequency' + i], duration: values['duration' + i] || ''});
   }
   return {medicines, instructions: values.instructions || '', ...(document ? {document} : {})};
 }

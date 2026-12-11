@@ -238,3 +238,31 @@ def test_nexa_summarizes_saved_fitness_mood_medicines_and_vitals_without_identit
         assert "not an interpretation or diagnosis" in vitals
         assert patient.put("/api/health/consent", json={"allow_ai_analysis": False, "allow_doctor_sharing": False}).status_code == 200
         ask("Show my mood", 403)
+
+
+def test_reviewed_note_is_discoverable_and_private_in_generic_nexa_report_query(monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("Private account request reached a model")
+
+    monkeypatch.setattr(education.gemini_provider, "compose_evidence", forbidden)
+    monkeypatch.setattr(education.local_model, "select_evidence", forbidden)
+    headers = {"X-WellNexa-Request": "1"}
+    with TestClient(app, headers=headers) as a, TestClient(app, headers=headers) as b:
+        owner, stranger = register(a), register(b)
+        for client in (a, b):
+            assert client.put("/api/health/consent", json={"allow_ai_analysis": True, "allow_doctor_sharing": False}).status_code == 200
+        with connect() as db:
+            doc = put(db, owner, "document", {"type": "report", "status": "needs_review",
+                             "report_review_mode": "lab", "report_type": "MIXED_REPORT"})
+        path = "/api/health/documents/" + doc
+        response = a.patch(path + "/review-note", json={"note": "SYNTHETIC_PRIVATE_NOTE"})
+        assert response.status_code == 200 and response.json()["document_status"] == "needs_review"
+        assert a.get(path).json()["review_note"] == "SYNTHETIC_PRIVATE_NOTE"
+        assert b.get(path).status_code == 404
+        query = {"question": "Summarize my latest uploaded report", "use_records": True, "gemini_consent": education.GEMINI_CONSENT}
+        reply = a.post("/api/education/chat", json=query).json()
+        assert reply["record_based"] and reply["sources"][0]["kind"] == "report"
+        assert reply["sources"][0]["record"] == doc and "SYNTHETIC_PRIVATE_NOTE" not in reply["answer"]
+        assert doc not in str(b.post("/api/education/chat", json=query).json())
+        assert a.patch(path + "/review-note", json={"note": ""}).status_code == 200
+        assert doc not in str(a.post("/api/education/chat", json=query).json())

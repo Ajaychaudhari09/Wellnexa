@@ -115,7 +115,7 @@ export function Nutrition({ info, change, version, go, initial }: any) {
   const repeatState = useLoad(modal === 'food' && repeatKey ? '/health/foods/search?' + new URLSearchParams({q:repeatKey, limit:'1'}) : null);
   const repeatFood = repeatState.data?.items?.find((item: any) => item.catalog_key === repeatKey);
   const catalog = new Map<string, any>((foods.data ?? []).map((item: any) => [item.name, item]));
-  const estimates = (nlResult?.items ?? []).map((item: any, i: number) => servingEstimate(catalog.get(item.food), Number(portions[i])));
+  const estimates = (nlResult?.items ?? []).map((item: any, i: number) => servingEstimate(item.reference || catalog.get(item.food), Number(portions[i])));
   const match = expandedChoice || repeatFood ||
     (foods.data ?? []).find((item: any) => item.name.toLowerCase() === foodName.trim().toLowerCase());
   const suggestions = foodCatalogMatches(foods.data ?? [], foodName);
@@ -185,7 +185,7 @@ export function Nutrition({ info, change, version, go, initial }: any) {
     try {
       await api('/health/foods/batch', 'POST', {
         items: nlResult.items.map((item: any, index: number) => ({
-          food: item.food, grams: Number(portions[index]), meal: mealType, day: draftDay,
+          food: item.catalog_key || item.food, grams: Number(portions[index]), meal: mealType, day: draftDay,
         })),
       });
       resetParse();
@@ -274,11 +274,11 @@ export function Nutrition({ info, change, version, go, initial }: any) {
           {nlResult.items.map((it: any, i: number) => (
             <div key={i}>
               <Row Icon={Apple} title={it.food} note={estimates[i]
-                ? nutrientSummary(estimates[i]) + catalogPortionDetails(catalog.get(it.food), Number(portions[i])) : 'An estimate needs a catalog match and a portion of 0.1–5000 g.'}>
+                ? nutrientSummary(estimates[i]) + catalogPortionDetails(it.reference || catalog.get(it.food), Number(portions[i])) : 'An estimate needs a catalog match and a portion of 0.1–5000 g.'}>
                 <Field label={it.food + ' portion (g)'} type="number" min="0.1" max="5000" step="0.1" value={portions[i]} disabled={busy}
                   onChange={(e: any) => setPortions(portions.map((value, index) => index === i ? e.target.value : value))}/>
               </Row>
-              <CatalogSource item={catalog.get(it.food)}/>
+              <CatalogSource item={it.reference || catalog.get(it.food)}/>
             </div>
           ))}
           {nlResult.assumptions?.map((a: string, i: number) => <p className="muted" key={i}>{a}</p>)}

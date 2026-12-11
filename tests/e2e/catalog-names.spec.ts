@@ -14,6 +14,9 @@ test('catalog suggestions supply names, not doses or lab values', async ({page})
   await nav.getByRole('button', {name:'Medicines', exact:true}).click();
   await page.getByRole('button', {name:'Add medicine', exact:true}).click();
   let dialog = page.getByRole('dialog', {name:'Add medicine schedule'});
+  await dialog.getByLabel('Medicine name').fill('Synthetic Medicine Not Listed');
+  await expect(dialog.getByRole('status')).toContainText('No catalog match');
+  await expect(dialog.getByLabel('Medicine name')).toHaveValue('Synthetic Medicine Not Listed');
   await dialog.getByLabel('Medicine name').fill('para');
   await dialog.getByRole('button', {name:'paracetamol (acetaminophen)', exact:true}).click();
   await expect(dialog.getByLabel('Medicine name')).toHaveValue('paracetamol');
@@ -64,5 +67,14 @@ test('catalog suggestions supply names, not doses or lab values', async ({page})
   dialog = page.getByRole('dialog',{name:'Repeat food entry'});
   await expect(dialog.getByLabel('Food from catalog')).toHaveValue('Sambar, vegetable stew');
   await expect(dialog.getByText(/213.3 kcal/)).toBeVisible();
+  await dialog.getByRole('button', {name:'Close dialog'}).click();
+
+  await page.getByLabel('What did you eat?').fill('100 g sambar and 150 g paneer tikka masala');
+  await page.getByRole('button', {name:'Find foods'}).click();
+  await expect(page.getByLabel('Sambar, vegetable stew portion (g)')).toHaveValue('100');
+  await expect(page.getByText(/Not matched: 150 g paneer tikka masala/)).toBeVisible();
+  await page.getByLabel('Sambar, vegetable stew portion (g)').fill('125');
+  await page.getByRole('button', {name:'Confirm & log meal'}).click();
+  await expect(log.getByText('Sambar, vegetable stew', {exact:true})).toHaveCount(2);
 
 });

@@ -659,7 +659,7 @@ def log_food_batch(data: S.FoodBatch, db=Depends(transaction, scope="function"),
 
 @router.post("/health/foods/parse")
 def parse_food(data: S.FoodParse, user=Depends(patient)):
-    return nlp.parse_food_text(data.text, FOODS)
+    return nlp.parse_food_text(data.text, FOODS, food_catalog.match_exact)
 
 
 @router.get("/health/meal-plan")

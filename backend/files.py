@@ -227,13 +227,15 @@ def save_review_note(ident: str, data: DocumentReviewNote, db=Depends(transactio
         doc["review_note"] = data.note
     else:
         doc.pop("review_note", None)
-    if doc.get("report_review_mode") == "narrative":
+    if doc.get("type") == "report":
+        narrative = doc.get("report_review_mode") == "narrative"
         if data.note:
             doc["reviewed_at"] = now()
-            doc["status"] = "confirmed"
+            if narrative:
+                doc["status"] = "confirmed"
         else:
             doc.pop("reviewed_at", None)
-            if doc.get("status") == "confirmed":
+            if narrative and doc.get("status") == "confirmed":
                 doc["status"] = "needs_review"
         reviewed_reports.synchronize(db, user["id"], doc)
     put(db, user["id"], "document", payload(doc), ident)
@@ -395,7 +397,7 @@ def run_one():
             recovered_labs = item.get("type") == "report" and info.get("report_review_mode") == "lab" and info.get("candidates")
             if item.get("reviewed_at") and item.get("report_review_mode") == "narrative" and not recovered_labs:
                 info.update(report_type=item.get("report_type", "UNKNOWN"), report_review_mode="narrative", candidates=[])
-            status = "failed" if "error" in info else "confirmed" if item.get("reviewed_at") and not recovered_labs else "needs_review"
+            status = "failed" if "error" in info else "confirmed" if item.get("reviewed_at") and info.get("report_review_mode") == "narrative" and not recovered_labs else "needs_review"
             put(db, row["owner"], "document", {**{k: v for k, v in payload(item).items() if k not in ("error", "pages", "candidates", "eye_findings", "report_type", "report_review_mode", "report_sections", "warnings")}, **info, "status": status}, row["id"])
             audit(db, row["owner"], "extraction_complete", "document")
     return True

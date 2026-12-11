@@ -101,7 +101,7 @@ const LEGACY_CHAT = 'previous';
 const threadKey = (item: any) => item.thread_id || LEGACY_CHAT;
 const newThread = () => crypto.randomUUID().replace(/-/g, '');
 
-export function Assistant({ version, change }: any) {
+export function Assistant({ version, change, go }: any) {
   const history = useLoad('/education/chat', version, true);
   const mlStatus = useLoad('/education/ml-status', version, true);
   const eligible = mlStatus.data?.gemini_consent_version === GEMINI_CONSENT;
@@ -206,7 +206,7 @@ export function Assistant({ version, change }: any) {
               ))}</div>
             </div>
           )}
-          {messages.map(item => <NexaAnswer key={item.id} item={item} />)}
+          {messages.map(item => <NexaAnswer key={item.id} item={item} openReport={id => go('records', id)} />)}
           {busy && <p className="nexa-typing" role="status">{own ? 'Checking your saved records…' : 'Checking reviewed sources…'}</p>}
           <div ref={end} aria-hidden="true" />
         </div>
@@ -258,7 +258,7 @@ const destinations = new Map([
   ['settings', 'Profile & settings'],
 ]);
 
-function NexaAnswer({ item, onNavigate }: { item: any; onNavigate?: () => void }) {
+function NexaAnswer({ item, onNavigate, openReport }: { item: any; onNavigate?: () => void; openReport?: (id: string) => void }) {
   const destination = destinations.get(item.workspace_target);
   const [copied, setCopied] = useState(false);
   async function copyAnswer() {
@@ -280,7 +280,9 @@ function NexaAnswer({ item, onNavigate }: { item: any; onNavigate?: () => void }
           <ol className="sources">
             {item.sources.map((source: any, i: number) => (
               <li key={i}>
-                {source.url ? <a href={source.url} target="_blank" rel="noreferrer">{source.title}{source.publisher ? ' · ' + source.publisher : ''}</a> : source.title}
+                {source.url ? <a href={source.url} target="_blank" rel="noreferrer">{source.title}{source.publisher ? ' · ' + source.publisher : ''}</a> :
+                  openReport && source.kind === 'report' && /^[a-f0-9]{32}$/.test(source.record) ?
+                    <button type="button" className="text-button" onClick={() => openReport(source.record)}>Open {source.title.toLowerCase()}</button> : source.title}
               </li>
             ))}
           </ol>

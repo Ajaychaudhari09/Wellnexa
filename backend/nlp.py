@@ -84,7 +84,7 @@ def normalize_query(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip()
 
 
-def parse_food_text(text: str, food_catalog: dict) -> dict:
+def parse_food_text(text: str, food_catalog: dict, match_exact=None) -> dict:
     clauses = re.split(r"[,;]|\band\b|\baur\b", text.lower())
     items, assumptions, unresolved = [], [], []
     for clause in clauses:
@@ -105,10 +105,22 @@ def parse_food_text(text: str, food_catalog: dict) -> dict:
             else:
                 unresolved.append(clause)
             continue
+        exact_phrase = None
+        if match_exact and grams_match and 0.1 <= (grams := float(grams_match[1])) <= 5000:
+            # Whole printed catalog name plus explicit grams, never a partial dish match.
+            name = (clause[:grams_match.start()] + " " + clause[grams_match.end():]).strip(" :")
+            exact_phrase = re.sub(r"^(?:i\s+)?(?:ate|had)\s+", "", normalize_query(name))
+            if item := match_exact(exact_phrase):
+                reference = {key: item[key] for key in ("kcal", "protein", "carbs", "fat", "fiber", "sodium", "source_label", "source_kind", "source_url")}
+                nutrients = {key: round(reference[key] * grams / 100, 1) for key in ("kcal", "protein", "carbs", "fat")}
+                items.append({"food": item["name"], "catalog_key": item["catalog_key"], "grams": grams,
+                              "nutrients": nutrients, "reference": reference})
+                continue
         matched = False
         for alias in sorted(FOOD_ALIASES, key=len, reverse=True):
             canonical, default_g = FOOD_ALIASES[alias]
-            if re.search(rf"\b{re.escape(alias)}\b", clause) and canonical in food_catalog:
+            if ((exact_phrase == alias if exact_phrase is not None else re.search(rf"\b{re.escape(alias)}\b", clause))
+                    and canonical in food_catalog):
                 if grams_match:
                     grams = float(grams_match[1])
                 else:
@@ -128,7 +140,7 @@ def parse_food_text(text: str, food_catalog: dict) -> dict:
                 items.append({"food": canonical, "grams": grams, "nutrients": nutrients})
                 matched = True
                 break
-        if not matched and len(clause.split()) <= 5:
+        if not matched:
             unresolved.append(clause)
     return {
         "items": items,

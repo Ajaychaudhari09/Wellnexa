@@ -51,6 +51,15 @@ def get(key):
     return None
 
 
+def match_exact(name):
+    term = _text(name)
+    matches = [item for item, label, _ in _index().values() if label == term]
+    if not matches:
+        matches = [item for item, _, _ in _index().values() if "," in item["name"]
+                   and _text(item["name"].split(",", 1)[0]) == term]
+    return matches[0] if len(matches) == 1 else None
+
+
 def search(query, category, limit, offset):
     query = query.strip().casefold()
     if KEY.fullmatch(query):

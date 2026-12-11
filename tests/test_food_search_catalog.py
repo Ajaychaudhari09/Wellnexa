@@ -64,3 +64,19 @@ def test_selected_sambar_uses_exact_source_portion_and_logs_once(patient):
     assert row["nutrients"]["fiber"] == 9.92 and row["nutrients"]["sodium"] == .51336
     assert row["source_url"] == sambar["source_url"]
     assert ws["nutrition"]["kcal"] == 213.3
+
+
+def test_meal_text_uses_unique_named_dish_and_never_guesses_a_variant(patient):
+    path = "/api/health/foods/parse"
+    result = patient.post(path, json={"text": "100 g sambar and 150 g paneer tikka masala"}).json()
+    [item] = result["items"]
+    assert item["food"] == "Sambar, vegetable stew" and item["grams"] == 100
+    assert item["catalog_key"] == "fdc:2707430" and item["nutrients"]["kcal"] == 86
+    assert result["unresolved"] == ["150 g paneer tikka masala"]
+    ws = patient.get("/api/health/workspace").json()
+    assert not [row for row in ws["rows"] if row["kind"] == "food"]
+    saved = patient.post("/api/health/foods/batch", json={"items": [{
+        "food": item["catalog_key"], "grams": 125, "meal": "Lunch", "day": ws["today"],
+    }]})
+    assert saved.status_code == 201
+    assert patient.get("/api/health/workspace").json()["nutrition"]["kcal"] == 107.5

@@ -282,7 +282,7 @@ class Drug(Input):
     name: Text
     dose: Text
     frequency: Text
-    duration: Text
+    duration: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)] = ""
 
 
 class Prescription(Input):

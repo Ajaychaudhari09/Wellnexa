@@ -91,28 +91,33 @@ def _lab_number(value):
     return format(value, ".10g")
 
 
+def _reviewed_note(db, owner, wording=""):
+    notes = entries(db, owner, (reviewed_reports.KIND,), limit=100)
+    type_terms = {
+        "EYE_EXAM": r"eye|ophthalmology|refraction|visual acuity|iop|tonometry",
+        "DEXA": r"dexa|dxa|bone density", "BONE_XRAY": r"x[ -]?rays?", "XRAY": r"x[ -]?rays?",
+        "MRI": r"mri", "CT": r"ct scan", "ECG": r"ecg",
+        "ECHOCARDIOGRAM": r"echo(?:cardiogram)?", "PATHOLOGY": r"pathology|biopsy",
+        "DISCHARGE_SUMMARY": r"discharge summary", "ULTRASOUND": r"ultrasound|sonography",
+    }
+    wanted = {kind for kind, terms in type_terms.items() if re.search(r"\b(?:" + terms + r")\b", wording)}
+    matches = [record for record in notes if not wanted or record.get("report_type") in wanted]
+    if not matches:
+        return None
+    latest = max(matches, key=lambda row: row["reviewed_at"])
+    label = reviewed_reports.LABELS.get(latest.get("report_type"), "Medical report")
+    return (1, f"Your latest matching reviewed note is from a {label}. Open the saved report for your verified text and original. "
+               "Private note text is not read into chat or sent to a model.",
+            {"title": f"Your reviewed {label}", "record": latest["document"], "kind": "report"})
+
+
 def _lab_summary(db, owner, wording, today):
     title = "Your saved laboratory results"
     if NARRATIVE_REPORT.search(wording):
-        notes = entries(db, owner, (reviewed_reports.KIND,))
-        if notes:
-            type_terms = {
-                "EYE_EXAM": r"eye|ophthalmology|refraction|visual acuity|iop|tonometry",
-                "DEXA": r"dexa|dxa|bone density", "BONE_XRAY": r"x[ -]?rays?", "XRAY": r"x[ -]?rays?",
-                "MRI": r"mri", "CT": r"ct scan", "ECG": r"ecg",
-                "ECHOCARDIOGRAM": r"echo(?:cardiogram)?", "PATHOLOGY": r"pathology|biopsy",
-                "DISCHARGE_SUMMARY": r"discharge summary", "ULTRASOUND": r"ultrasound|sonography",
-            }
-            wanted = {kind for kind, terms in type_terms.items() if re.search(r"\b(?:" + terms + r")\b", wording)}
-            matches = [record for record in notes if not wanted or record.get("report_type") in wanted]
-            if matches:
-                recent = max(matches, key=lambda record: record["reviewed_at"])
-                label = reviewed_reports.LABELS.get(recent.get("report_type"), "Medical report")
-                return [_line(f"You have a reviewed {label} in Health records → Reports. "
-                              "Open it to read your private note and compare it with the original. "
-                              "I don’t read the note or interpret scan images.", "Your reviewed reports", recent["document"])]
-        return [_line("Open the reviewed document in Health records → Reports for eye or imaging findings and compare them with the original. "
-                      "I do not read raw OCR text, summarize scan images, or interpret private narrative notes in chat.", title)]
+        note = _reviewed_note(db, owner, wording)
+        return [note] if note else [_line(
+            "No matching reviewed note was found. Open Health records → Reports to review the original and save a private note. "
+            "I don’t interpret scan images or infer findings.", title)]
     # Never decrypt uploaded documents here. A lab row only exists after a save.
     # OCR confirmation attaches both identifiers; direct entry with a report
     # linked is not evidence that the value came from that report's OCR.
@@ -158,7 +163,10 @@ def _lab_summary(db, owner, wording, today):
         rows = [r for r in rows if r.get("candidate_id") and r.get("document")]
     display = lambda row: f'{row["name"]}: {_lab_number(row["value"])} {row["unit"]}'
     if not selected:
+        note = _reviewed_note(db, owner) if report_overview and not (day or LAB_PANEL.search(wording) or "lab report" in wording) else None
         if not rows:
+            if note:
+                return [note]
             return [_line("No confirmed OCR lab results match this request. Open Health records → Reports, correct the prefilled fields, and confirm them before asking Nexa. "
                           "Draft values and unreadable results are not shown." if report_overview or ocr_only
                           else "No saved laboratory results match this request. Check Health records → Lab results.", title)]
@@ -172,10 +180,12 @@ def _lab_summary(db, owner, wording, today):
                           + ". Open Health records → Lab results for all saved rows and the original reports.", title)]
         report_rows = [r for r in rows if r["document"] == latest["document"] and r["day"] == latest["day"]]
         shown = report_rows[:6]
-        return [_line(f"Confirmed OCR measurements dated {latest['day']} from one saved report: " + "; ".join(map(display, shown))
+        answer = [_line(f"Confirmed OCR measurements dated {latest['day']} from one saved report: " + "; ".join(map(display, shown))
                       + ". " + ("More measurements are saved in this report. " if len(report_rows) > len(shown) else "")
                       + "Check Health records → Reports for the original and Lab results for your saved values.",
                       f"Your reviewed lab report ({latest['day']})", latest["document"])]
+        answer[0][2]["kind"] = "report"
+        return answer + ([note] if note and note[2]["record"] != latest["document"] else [])
 
     results = []
     for name in selected[:3]:

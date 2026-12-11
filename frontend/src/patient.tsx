@@ -311,7 +311,7 @@ export function Medicines({ info, change, run, version, withDocumentAccess, init
     </Modal>}
     {modal === 'view' && <Modal title="Prescription details" close={close}>
       <p className="muted">By {target.author} · {when(target.created, info.profile.timezone)}</p>
-      {target.medicines.map((d: any, i: number) => <Row key={i} Icon={PillIcon} title={d.name} note={[d.dose,d.frequency,d.duration].join(' · ')}>
+      {target.medicines.map((d: any, i: number) => <Row key={i} Icon={PillIcon} title={d.name} note={[d.dose,d.frequency,d.duration].filter(Boolean).join(' · ')}>
         <button className="button small secondary" onClick={() => openSchedule(target.id, d)}>Create schedule</button>
       </Row>)}{target.instructions && <p>{target.instructions}</p>}
     </Modal>}
@@ -678,7 +678,7 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
                 <p className="muted">The product strength and the dose taken are separate. Leave the medicine unconfirmed if the original doesn’t clearly specify the schedule; you can save a private note instead.</p>
                 <div className="form-grid"><CatalogNameField kind="medicine" label="Medicine name" name="name0"
                   defaultValue={candidate.name || ''} required maxLength={200}/>
-                  {[['dose','Dose to take'],['frequency','Frequency'],['duration','Duration']].map(([key,label]) => <Field key={key} label={label} name={key + '0'} defaultValue={key === 'dose' && !candidate.source_text ? '' : candidate[key] || ''} required maxLength={200}/>)}</div>
+                  {[['dose','Dose to take'],['frequency','Frequency'],['duration','Duration']].map(([key,label]) => <Field key={key} label={label} name={key + '0'} defaultValue={key === 'dose' && !candidate.source_text ? '' : candidate[key] || ''} required={key !== 'duration'} hint={key === 'duration' ? 'Leave blank if no duration is printed.' : undefined} maxLength={200}/>)}</div>
                 <Field label="Prescription instructions (including strength and form)" name="instructions" area defaultValue={[
                   candidate.strength && 'Printed strength or pack size: ' + candidate.strength,
                   candidate.form && 'Printed dosage form: ' + candidate.form,
@@ -699,11 +699,12 @@ function dateInProfileZone(instant: Date, timezone: string) {
   return `${value('year')}-${value('month')}-${value('day')}`;
 }
 
-export function Records({ info, change, version, withDocumentAccess, go }: any) {
+export function Records({ info, change, version, withDocumentAccess, go, initial }: any) {
   const [tab, setTab] = useState('labs');
   const docs = useDocumentList(tab === 'labs' || tab === 'timeline', version);
-  const [modal, setModal] = useState('');
-  const [target, setTarget] = useState<any>(null);
+  const reportId = typeof initial === 'string' && /^[a-f0-9]{32}$/.test(initial) ? initial : '';
+  const [modal, setModal] = useState(reportId ? 'review' : '');
+  const [target, setTarget] = useState<any>(reportId ? {id: reportId, type: 'report', name: 'saved report'} : null);
   const [filter, setFilter] = useState('all');
   const explanation = useLoad(modal === 'explain' ? '/education/lab/' + target.id : null, version);
   const labs = info.rows.filter((item: any) => item.kind === 'lab').sort((a: any,b: any) => b.day.localeCompare(a.day));
@@ -732,7 +733,7 @@ export function Records({ info, change, version, withDocumentAccess, go }: any) 
         <Pill value={item.range_status}/><button className="button secondary small" onClick={() => {setTarget(item);setModal('explain');}}>Details</button>
         <button className="button secondary small" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button>
       </Row>) : <Empty Icon={Activity} action={<button className="button secondary" onClick={() => setModal('lab')}>Add result</button>}>Confirmed lab results will appear here.</Empty>}</Card>
-      <Card title="Uploaded medical reports" note="Review extracted fields before saving them." action={<LinkButton onClick={docs.reload}>Refresh scans</LinkButton>}>
+      <Card title="Uploaded medical reports" note="Open a report to see its saved private note and verified results." action={<LinkButton onClick={docs.reload}>Refresh scans</LinkButton>}>
         <State state={docs}>{(items: any[]) => <DocumentsList items={items.filter(item => item.type === 'report')} onOpen={(item: any) => {setTarget(item);setModal('review');}} onDelete={(item: any) => {setTarget(item);setModal('delete');}}/>}</State>
       </Card>
     </div>}
