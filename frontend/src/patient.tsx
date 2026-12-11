@@ -530,6 +530,7 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
   const [actionError, setActionError] = useState('');
   const [actionPending, setActionPending] = useState(false);
   const [noteSaved, setNoteSaved] = useState(false);
+  const [manualLabSaved, setManualLabSaved] = useState(0);
   const [noteDraft, setNoteDraft] = useState<string | null>(null);
   const manualDraft = useRef<{ payload: string; key: string } | null>(null);
   const state = useLoad('/health/documents/' + doc.id, revision, true, true);
@@ -555,12 +556,14 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
   }
   useEffect(() => {
     if (state.error || !['queued', 'running'].includes(state.data?.status)) return;
-    const id = setTimeout(() => setRevision(n => n + 1), 2500);
+    const id = setTimeout(() => setRevision(n => n + 1), revision < 2 ? 900 : 2500);
     return () => clearTimeout(id);
-  }, [state.data, state.error]);
+  }, [state.data, state.error, revision]);
   const isLab = (state.data?.type || doc.type) === 'report';
   const narrative = state.data?.report_review_mode === 'narrative';
   const qualitative = state.data?.report_sections?.some((section: any) => section.label === 'Reported qualitative results');
+  const manualLabFallback = isLab && narrative && state.data?.report_type === 'UNKNOWN'
+    && ['needs_review', 'confirmed'].includes(state.data?.status);
   const hasFindings = Boolean(state.data?.report_sections?.length);
   const preparedNote = (narrative || hasFindings) && state.data ? sourceNoteDraft(state.data) : '';
   const visibleNote = noteDraft ?? state.data?.review_note ?? preparedNote;
@@ -600,6 +603,18 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
       {item.status === 'failed' && <p className="muted">Retry extraction, or close this dialog and use {isLab ? 'Add lab result' : 'Add prescription'} to record the details yourself.</p>}
       {item.error && <Alert danger>{item.error}</Alert>}
       {item.warnings?.map((warning: string) => <Alert key={warning}>{warning}</Alert>)}
+      {manualLabFallback && <details className="document-candidates">
+        <summary>Enter a lab result from this report</summary>
+        <p className="muted">The scan read text but didn’t find a reliable test, number and unit together. If the original shows an actual lab result, copy its printed fields here. Saved results appear in Lab results and Overview; the original and any private note are kept.</p>
+        <Form key={manualLabSaved} label="Save linked lab result" onSave={async (v: any) => {
+          await api('/health/labs', 'POST', labInput(v, item.id));
+          setManualLabSaved(count => count + 1);
+          change();
+        }}>
+          <LabFields today={today} requireDate/>
+        </Form>
+        {manualLabSaved > 0 && <p role="status">Lab result saved and linked to this report.</p>}
+      </details>}
       {isLab && !narrative && <SavedLabReportSummary candidates={item.candidates || []}/>}
       {isLab && !narrative && !['queued','running','failed'].includes(item.status) && <LabBatchReview key={item.id} item={item} today={today}
         onSaved={() => { setRevision(n => n + 1); change(); }}/>}
@@ -614,7 +629,7 @@ function DocumentReview({ doc, today, close, change, onSchedule }: any) {
       {!!item.pages?.length && <section aria-label="Extracted text">
         <h3>Extracted text by page</h3>
         {item.pages.map((p: any, i: number) => <details key={i} className="extracted">
-          <summary>Page {i + 1} · {p.mode}{p.confidence != null ? ' · ' + p.confidence + '% page confidence' : ''}</summary>
+          <summary>Page {i + 1} · {p.mode}{p.confidence != null ? ' · ' + p.confidence + '% text-reading confidence' : ''}</summary>
           <pre>{p.text || 'No readable text on this page.'}</pre>
         </details>)}
       </section>}

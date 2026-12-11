@@ -29,6 +29,10 @@ LAB_NAMES = {
     "total cholesterol": "Total cholesterol", "hdl": "HDL", "ldl": "LDL", "triglycerides": "Triglycerides",
     "tsh": "TSH", "ft3": "FT3", "ft4": "FT4",
     "wbc": "White blood cell count", "white blood cell count": "White blood cell count",
+    "hematocrit": "Hematocrit", "haematocrit": "Hematocrit", "hct": "Hematocrit",
+    "mcv": "MCV", "mch": "MCH", "mchc": "MCHC", "rdw": "RDW",
+    "crp": "C-reactive protein", "c-reactive protein": "C-reactive protein",
+    "esr": "ESR", "erythrocyte sedimentation rate": "ESR",
 }
 # Correct O only inside a decimal-shaped value containing at least one actual digit.
 # Never repair integer-looking tokens, labels, units, OD/OS, or missing decimal punctuation.
@@ -455,8 +459,12 @@ def parse(text, kind, page_num=1):
     day = collected_day(text) if kind == "report" else None
     columns = None
     lines = text.splitlines()
+    wrapped_through = -1
     for idx, line in enumerate(lines):
+        if idx <= wrapped_through:
+            continue
         parsed_lab = None
+        lab_source = line.strip()
         if kind == "report":
             if found := lab_columns(line):
                 columns = found
@@ -467,13 +475,26 @@ def parse(text, kind, page_num=1):
                 parsed_lab = table_lab_candidate(line, columns, day)
             else:
                 parsed_lab = lab_candidate(line, day)
+            # A known analyte on its own line can be followed by the printed
+            # value and unit. Do not cross blanks, sections, or another label.
+            name = lab_source.rstrip(":").strip()
+            if (not parsed_lab and not columns and name.casefold() in LAB_NAMES
+                    and idx + 1 < len(lines)):
+                for end in range(idx + 1, min(idx + 3, len(lines))):
+                    tail = [part.strip() for part in lines[idx + 1:end + 1]]
+                    if not all(tail):
+                        break
+                    if parsed_lab := lab_candidate(f"{name}: " + " ".join(tail), day):
+                        lab_source = "\n".join([lab_source, *tail])
+                        wrapped_through = end
+                        break
         if parsed_lab:
             detected, repaired = parsed_lab
             result.append({
                 **detected,
                 "candidate_id": make_candidate_id(page_num, idx, "lab", detected),
                 "source_page": page_num,
-                "source_text": line.strip()[:240],
+                "source_text": lab_source[:240],
                 "kind": "lab",
                 "possible_ocr_character_correction": repaired,
                 "detected": detected,

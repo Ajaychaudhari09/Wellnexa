@@ -4,7 +4,7 @@ import test from 'node:test';
 import { catalogMatches, medicineBuckets } from '../frontend/src/catalog-names.mjs';
 
 test('known ingredient aliases stay names only and unknown entries are not guessed', () => {
-  const entries = readFileSync(new URL('../frontend/public/catalog/rx-a-f.txt', import.meta.url), 'utf8').split('\n');
+  const entries = JSON.parse(readFileSync(new URL('../frontend/src/rx-catalog/rx-a-f.json', import.meta.url), 'utf8'));
   assert.deepEqual(medicineBuckets('para'), ['m-r', 'a-f']);
   const [choice] = catalogMatches('medicine', 'para', entries);
   assert.deepEqual(choice, {value:'paracetamol', label:'paracetamol (acetaminophen)', rank:1});

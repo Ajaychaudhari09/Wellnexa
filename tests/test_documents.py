@@ -868,3 +868,18 @@ def test_rescan_recovers_structured_review_without_overwriting_private_note(monk
     assert rescanned["review_note"] == note
     assert [row["name"] for row in rescanned["candidates"]] == ["Hemoglobin"]
     assert not [r for r in patient.get("/api/health/workspace").json()["rows"] if r["kind"] == "lab"]
+
+
+def test_wrapped_lab_values_prefill_only_with_printed_unit_and_keep_source():
+    from backend.ocr_worker import extract
+    raw = make_pdf("Annual laboratory results\nCollection date: 2026-12-01\n"
+                   "Hemoglobin\n13.2\ng/dL (12-16)\n"
+                   "Creatinine\n1.1 mg/dL\n"
+                   "HbA1c\n6.2\nFerritin\n\n15 ng/mL\n"
+                   "Some unlabelled reading\n20 mg/dL")
+    result = extract(raw, "application/pdf", "report")
+    assert result["report_review_mode"] == "lab"
+    assert [(r["name"], r["value"], r["unit"]) for r in result["candidates"]] == [
+        ("Hemoglobin", 13.2, "g/dL"), ("Creatinine", 1.1, "mg/dL")]
+    assert result["candidates"][0]["source_text"] == "Hemoglobin\n13.2\ng/dL (12-16)"
+    assert all(r["status"] == "needs_review" for r in result["candidates"])

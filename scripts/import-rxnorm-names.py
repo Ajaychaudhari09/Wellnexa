@@ -6,7 +6,7 @@ import sys
 from urllib.request import urlopen
 
 SOURCE = "https://rxnav.nlm.nih.gov/REST/Prescribe/allconcepts.json?tty=IN"
-TARGET = Path(__file__).resolve().parents[1] / "frontend" / "public" / "catalog"
+TARGET = Path(__file__).resolve().parents[1] / "frontend" / "src" / "rx-catalog"
 GROUPS = ("a-f", "g-l", "m-r", "s-z")
 
 
@@ -24,7 +24,7 @@ def main():
     TARGET.mkdir(parents=True, exist_ok=True)
     for span in GROUPS:
         rows = [name for name in names if span[0] <= name[0].lower() <= span[-1]]
-        (TARGET / ("rx-" + span + ".txt")).write_text("\n".join(rows) + "\n", encoding="utf-8")
+        (TARGET / ("rx-" + span + ".json")).write_text(json.dumps(rows, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
 
 
 if __name__ == "__main__":

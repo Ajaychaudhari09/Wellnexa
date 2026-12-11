@@ -6,14 +6,17 @@ import { catalogMatches, medicineBuckets } from './catalog-names.mjs';
 import './catalog-name-field.css';
 
 const medicineLists = new Map<string, Promise<string[]>>();
+const lazyCatalog: Record<string, () => Promise<{default: string[]}>> = {
+  'a-f': () => import('./rx-catalog/rx-a-f.json'),
+  'g-l': () => import('./rx-catalog/rx-g-l.json'),
+  'm-r': () => import('./rx-catalog/rx-m-r.json'),
+  's-z': () => import('./rx-catalog/rx-s-z.json'),
+};
 
 function loadList(bucket: string) {
   const existing = medicineLists.get(bucket);
   if (existing) return existing;
-  const request = fetch('/catalog/rx-' + bucket + '.txt', { credentials:'omit' }).then(response => {
-    if (!response.ok) throw new Error('Catalog unavailable');
-    return response.text();
-  }).then(text => text.split('\n').filter(Boolean)).catch(error => {
+  const request = lazyCatalog[bucket]().then(module => module.default).catch(error => {
     medicineLists.delete(bucket);
     throw error;
   });
