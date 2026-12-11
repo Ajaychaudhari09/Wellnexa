@@ -1,6 +1,7 @@
 import {expect, test, type Locator} from '@playwright/test';
 
 test('appointment calendar stays usable at 320px and shares date/time controls with rescheduling', async ({page}) => {
+  test.skip(process.env.WELLNEXA_QA_CLASSROOM_SCHEDULE !== '1', 'Requires an isolated classroom with seeded clinician slots and visits.');
   await page.setViewportSize({width: 320, height: 740});
   await page.goto('/workspace');
   await page.getByRole('button', {name:'Patient demo', exact:true}).click();
