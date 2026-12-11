@@ -31,7 +31,7 @@ _ROWS = {
     "carbs": _row(r"(?:total\s+)?(?:carbohydrates?|carbs)", "g"),
     "fat": _row(r"(?:total\s+)?fat", "g"),
     "fiber": _row(r"(?:dietary\s+)?fib(?:er|re)", "g"),
-    "sugars": _row(r"(?:(?:total|of which)\s+)?sugars?", "g"),
+    "sugars": _row(r"(?:(?:total|(?:of )?which)\s+)?sugars?", "g"),
     "saturated_fat": _row(r"(?:saturated fat|saturates)", "g"),
     "salt": _row("salt", "g"),
     "sodium": _row("sodium", "g"),
@@ -65,7 +65,7 @@ class LabelEntry(FoodBarcodeEntry):
     portion_unit: None = None
 
 
-def parse_label(raw_text):
+def parse_label(raw_text, *, unit_review_text=None):
     text = unicodedata.normalize("NFKC", raw_text)
     bases = {unit.lower() for unit in _BASIS.findall(text)}
     if len(bases) != 1 or re.search(r"\bper\s+(?:serving|portion|pack|piece)\b", text, re.I):
@@ -88,6 +88,8 @@ def parse_label(raw_text):
             raise HTTPException(422, "More than one value was found for a nutrient. Crop to one printed Per 100 g or Per 100 mL column.")
         if len(matches) == 1 and matches[0][0] is not None:
             values[key] = round(matches[0][0] * matches[0][1], 6)
+    if unit_review_text and values:
+        _fill_corroborated_grams(values, text, basis, unit_review_text)
     if not values:
         raise HTTPException(422, "No nutrition values with readable units were found. Crop to one clear nutrition column and try again.")
     names = {" ".join(match[1].split()) for line in lines if (match := _PRODUCT_NAME.fullmatch(line))}
@@ -97,6 +99,27 @@ def parse_label(raw_text):
         if any(char.isalpha() for char in name):
             draft["food"] = name
     return draft
+
+
+def _fill_corroborated_grams(values, first_text, basis, second_text):
+    """Require an independently readable unit and the same numeric value."""
+    try:
+        second = parse_label(second_text)
+    except HTTPException:
+        return
+    extra = second["nutrients"]
+    if second["basis"] != basis or any(extra[key] != values[key] for key in extra.keys() & values.keys()):
+        return
+    for key in ("protein", "carbs", "fat", "fiber", "sugars", "saturated_fat", "salt"):
+        if key in values or key not in extra:
+            continue
+        comparable = []
+        for line in first_text.splitlines():
+            suspect = re.fullmatch(r"(.+?\b\d+[.,]\d+)9[ \t]*", line)
+            if suspect and (parsed := _ROWS[key].fullmatch(suspect[1] + " g")):
+                comparable.append(float((parsed[1] or parsed[2]).replace(",", ".")))
+        if comparable == [extra[key]]:
+            values[key] = extra[key]
 
 
 def _key():

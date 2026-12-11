@@ -13,3 +13,7 @@ The Admin Console is available only in the loopback local launcher. Neither the 
 - Manage local doctor verification and reviewed knowledge sources. Admin does not impersonate a patient or gain access to private reports, journals, prescriptions or chat content.
 
 **Dashboard design reference:** [Tabler's admin dashboard](https://tabler.io/admin-template) for the account table, operational metric cards, and navigation layout. The console uses WellNexa's own components and contains no remotely loaded dashboard scripts.
+
+## Live site scope
+
+The public website uses a separate production database. This console cannot list or change its patients, and local account deactivation and Nexa limits do not apply to production. Do not point the local launcher at hosted Supabase. The public doctors marked **Simulation only** are virtual booking profiles, not sign-in accounts. The local demo's seeded doctor accounts are separate and are only for rehearsal.

@@ -82,29 +82,34 @@ function SlotPicker({ doctor, visit, version, tz }: {doctor: string; visit?: str
       const daySlots = grouped.get(selected) || [];
       const activeSlot = daySlots.some(s => String(s) === slotValue) ? slotValue : '';
       if (!grouped.size) return <p role="status">{visit ? 'This doctor has no other open times right now.' : 'This doctor has no open times. Choose another doctor or check back later.'}</p>;
-      return <>
-        <div className="calendar-strip" role="group" aria-label="Quick calendar dates">
-          {Array.from(grouped.keys()).slice(0, 7).map(key => {
-            const label = formatChip.format(grouped.get(key)![0] * 1000);
-            return <button key={key} type="button" className={'calendar-day' + (selected === key ? ' selected' : '')}
-              aria-pressed={selected === key} onClick={() => { setDate(key); setSlotValue(''); }}>{label}</button>;
-          })}
+      return <fieldset className="booking-schedule">
+        <legend>Appointment time</legend>
+        <div className="booking-schedule-step">
+          <Field label="Available date" name="bookingDate" value={selected} required
+            onChange={(event: React.ChangeEvent<HTMLSelectElement>) => { setDate(event.target.value); setSlotValue(''); }}
+            options={ [['', 'Choose a date'], ...Array.from(grouped.keys()).map(key => [key, day(key)])]}/>
+          <div className="calendar-strip" role="group" aria-label="Quick calendar dates">
+            {Array.from(grouped.keys()).slice(0, 7).map(key => {
+              const label = formatChip.format(grouped.get(key)![0] * 1000);
+              return <button key={key} type="button" className={'calendar-day' + (selected === key ? ' selected' : '')}
+                aria-pressed={selected === key} onClick={() => { setDate(key); setSlotValue(''); }}>{label}</button>;
+            })}
+          </div>
         </div>
-        <Field label="Available date" name="bookingDate" value={selected} required
-          onChange={(event: React.ChangeEvent<HTMLSelectElement>) => { setDate(event.target.value); setSlotValue(''); }}
-          options={ [['', 'Choose a date'], ...Array.from(grouped.keys()).map(key => [key, day(key)])]}/>
-        {daySlots.length > 0 && <div className="slot-pills" role="group" aria-label="Quick time slots">
-          {daySlots.slice(0, 12).map(slot => {
-            const str = String(slot);
-            return <button key={str} type="button" className={'slot-pill' + (activeSlot === str ? ' selected' : '')}
-              aria-pressed={activeSlot === str} onClick={() => setSlotValue(str)}>{formatShortTime.format(slot * 1000)}</button>;
-          })}
-        </div>}
-        <Field key={selected} label="Available time" name="slot" value={activeSlot} required disabled={!selected}
-          onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setSlotValue(event.target.value)}
-          hint={'30-minute visit · ' + zone} options={ [['', 'Choose a time'], ...daySlots.map(slot =>
-            [String(slot), formatTime.format(slot * 1000)])]}/>
-      </>;
+        <div className="booking-schedule-step">
+          <Field key={selected} label="Available time" name="slot" value={activeSlot} required disabled={!selected}
+            onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setSlotValue(event.target.value)}
+            hint={'30-minute visit · ' + zone} options={ [['', 'Choose a time'], ...daySlots.map(slot =>
+              [String(slot), formatTime.format(slot * 1000)])]}/>
+          {daySlots.length > 0 && <div className="slot-pills" role="group" aria-label="Quick time slots">
+            {daySlots.slice(0, 12).map(slot => {
+              const str = String(slot);
+              return <button key={str} type="button" className={'slot-pill' + (activeSlot === str ? ' selected' : '')}
+                aria-pressed={activeSlot === str} onClick={() => setSlotValue(str)}>{formatShortTime.format(slot * 1000)}</button>;
+            })}
+          </div>}
+        </div>
+      </fieldset>;
     }}</State>
   </>;
 }

@@ -17,7 +17,7 @@ from PIL import Image, ImageOps
 Image.MAX_IMAGE_PIXELS = 24_000_000
 LAB_NAMES = {
     "hemoglobin": "Hemoglobin", "haemoglobin": "Hemoglobin", "hb": "Hemoglobin",
-    "glucose": "Glucose", "fasting glucose": "Fasting glucose", "hba1c": "HbA1c",
+    "glucose": "Glucose", "fasting glucose": "Fasting glucose", "glucose, fasting": "Fasting glucose", "hba1c": "HbA1c",
     "platelets": "Platelets", "creatinine": "Creatinine", "serum creatinine": "Creatinine",
     "egfr": "eGFR", "urea": "Urea", "blood urea": "Urea", "bun": "BUN", "blood urea nitrogen": "BUN",
     "uric acid": "Uric acid", "sodium": "Sodium", "potassium": "Potassium", "chloride": "Chloride",
@@ -45,15 +45,16 @@ UNITS = re.compile(
     r"|(?:x\s*)?10\s*\^\s*(?:3|6|9|12)\s*/\s*(?:[µμu][lL]|[lL])"
     r"|(?:cells|RBCs?|WBCs?)?\s*/\s*(?:HPF|LPF)|mm\s*/\s*h(?:r|our)?|mm\s*Hg|f[lL]|pg|seconds?|sec)", re.I)
 LAB_PREFIX = (
-    rf"^\s*(?P<label>(?:[A-Za-z]|[0-9]{{1,3}}[-, ]?[A-Za-z])[A-Za-z0-9 ()%/+.&_-]{{0,75}}?)\s*(?:[:|]\s*|\s+)"
+    rf"^\s*(?P<label>(?:[A-Za-z]|[0-9]{{1,3}}[-, ]?[A-Za-z])[A-Za-z0-9 ()%/+.&_,\-]{{0,75}}?)\s*(?:[:|]\s*|\s+)"
     rf"(?P<value>{NUMBER})\s*\|?\s*(?P<flag>[HL]\b)?"
 )
 PRINTED_RANGE = rf"\(?(?P<low>{NUMBER})\s*[-–—]\s*(?P<high>{NUMBER})\)?"
+TRAILING_LAB_FLAG = r"(?:\s+\|?\s*[HL]\b)?"
 LAB_LINE = re.compile(
-    rf"{LAB_PREFIX}\s*(?P<unit>{UNITS.pattern})(?:\s*[HL]\b)?(?:\s*\|?\s*{PRINTED_RANGE})?\s*$", re.I
+    rf"{LAB_PREFIX}\s*(?P<unit>{UNITS.pattern})(?:\s*[HL]\b)?(?:\s*\|?\s*{PRINTED_RANGE})?{TRAILING_LAB_FLAG}\s*$", re.I
 )
 LAB_RANGE_THEN_UNIT = re.compile(
-    rf"{LAB_PREFIX}\s*\|?\s*{PRINTED_RANGE}\s*\|?\s*(?P<unit>{UNITS.pattern})\s*$", re.I
+    rf"{LAB_PREFIX}\s*\|?\s*{PRINTED_RANGE}\s*\|?\s*(?P<unit>{UNITS.pattern}){TRAILING_LAB_FLAG}\s*$", re.I
 )
 COLLECTION_DATE = re.compile(
     r"^\s*(?:sample collection date|specimen collection date|collection date|sample collected(?: on)?|specimen collected(?: on)?|collected(?: on)?)"
@@ -92,7 +93,12 @@ def lab_candidate(line, day):
     match = LAB_LINE.fullmatch(clean) or LAB_RANGE_THEN_UNIT.fullmatch(clean)
     if not match:
         return None
-    label = " ".join(match["label"].split())
+    printed_label = match["label"]
+    label = " ".join(printed_label.split()).rstrip(",")
+    # Narrow OCR artifact on a known analyte, not a suffix like Troponin I.
+    stray_creatinine = re.fullmatch(r"((?:[Ss]erum )?[Cc]reatinine)\s{2,}i", printed_label)
+    if stray_creatinine:
+        label = stray_creatinine[1]
     # Exclude common administrative and reference-only rows, even if they contain a unit.
     if re.search(r"\b(?:reference|normal range|patient|sample|specimen|collection|age|address|doctor|page|method|control|calibrator|threshold|target|dose|medication|refill|instruction|weight|height|visual acuity|intraocular pressure|iop|od|os|ou|right eye|left eye|both eyes)\b", label, re.I):
         return None
@@ -117,7 +123,7 @@ def lab_candidate(line, day):
     result = {"name": LAB_NAMES.get(label.casefold(), label), "value": value, "unit": unit, "low": low, "high": high}
     if day:
         result["day"] = day
-    repaired = any("O" in (match[key] or "").upper() for key in ("value", "low", "high"))
+    repaired = bool(stray_creatinine) or any("O" in (match[key] or "").upper() for key in ("value", "low", "high"))
     return result, repaired
 
 
@@ -230,6 +236,11 @@ DOSE = re.compile(
     rf"(?:apply|instill|take)\s+(?:a thin layer|{DOSE_AMOUNT}\s*(?:mg|mcg|g|mL)\b))"
     r"(?:\s+(?:in(?:to)?|to|on)\s+(?:the\s+)?(?:right eye|left eye|both eyes|affected area|OD|OS|OU)\b)?", re.I)
 PRESCRIPTION_DIRECTION = re.compile(r"^\s*(?:take|instill|apply|inhale|use)\s+", re.I)
+# Keep ambiguous letters such as TT in source text, never as a tablet count.
+LEGACY_ORAL_SIG = re.compile(
+    rf"(?:sig\s*[:.]?\s*)?(?P<dose>(?:{DOSE_AMOUNT}|[ilt]{{1,3}})\s+(?:tablets?|capsules?))"
+    r"\s+p\.?\s*o\.?\s+(?P<frequency>t\.?\s*i\.?\s*d\.?)[\s:;,]*[x×]\s*"
+    r"(?P<duration>\d{1,2}\s+days?)\s*\.?$", re.I)
 EYE_SIDE = r"(?P<side>OD|OS|OU|right eye|left eye|both eyes)"
 EYE_LABEL = r"(?P<label>visual acuity|VA|IOP|intraocular pressure|sphere|sph|cylinder|cyl|axis|add)"
 EYE_VALUE = r"(?P<value>\d{1,3}/\d{1,3}|[+\-−]?\d{1,3}(?:\.\d{1,3})?)"
@@ -356,7 +367,8 @@ def eye_findings(text, page_num):
 def medicine_line(line):
     # Only suggest a printed name on a row anchored by a medication form or strength.
     # A strength adjacent to the name is not a patient dose.
-    content = re.sub(r"^\s*(?:\d+[.)]\s*|Rx\s*:\s*)", "", line, flags=re.I).strip()
+    content = re.sub(r"^\s*(?:\d+[.)]\s*|Rx\b(?:\s*:\s*|\s+))", "", line, flags=re.I).strip()
+    content = re.sub(r"\s+#\s*\d{1,4}\s*$", "", content)
     prefixed_form = FORM_PREFIX.match(content)
     if prefixed_form:
         content = content[prefixed_form.end():]
@@ -405,12 +417,15 @@ def resolve_tesseract():
     raise FileNotFoundError("tesseract")
 
 
-def scan(image, stop, *, preserve_columns=False):
+def scan(image, stop, *, preserve_columns=False, psm=None, threshold=None):
     grey = ImageOps.autocontrast(image.convert("L"))
+    if threshold is not None:
+        grey = grey.point(lambda pixel: 255 if pixel > threshold else 0)
     pixels = io.BytesIO()
     grey.save(pixels, format="PNG")
     cmd = resolve_tesseract()
-    result = subprocess.run([cmd, "stdin", "stdout", "-l", os.getenv("WELLNEXA_OCR_LANG", "eng"), "tsv"],
+    modes = ["--psm", str(psm)] if psm is not None else []
+    result = subprocess.run([cmd, "stdin", "stdout", "-l", os.getenv("WELLNEXA_OCR_LANG", "eng"), *modes, "tsv"],
                             input=pixels.getvalue(), capture_output=True, check=True,
                             timeout=max(1, stop - time.monotonic()), env={**os.environ, "OMP_THREAD_LIMIT": "1"})
     lines, scores, right_edges = {}, [], {}
@@ -507,6 +522,13 @@ def parse(text, kind, page_num=1):
         elif kind == "prescription" and (detected := medicine_line(line)):
             source = line.strip()
             for next_line in (line.strip() for line in lines[idx + 1:idx + 4]):
+                if not any(detected[key] for key in ("dose", "frequency", "duration")):
+                    if legacy := LEGACY_ORAL_SIG.fullmatch(next_line):
+                        detected.update(dose=legacy["dose"] if DOSE.fullmatch(legacy["dose"]) else "",
+                                        frequency=legacy["frequency"], duration=legacy["duration"])
+                        source += "\n" + next_line
+                        wrapped_through = idx + 1
+                        break
                 direction = (not any(detected[key] for key in ("dose", "frequency", "duration"))
                              and PRESCRIPTION_DIRECTION.match(next_line))
                 schedule = (detected["dose"] and not detected["duration"]
@@ -573,8 +595,22 @@ def extract(raw, media, kind):
         with Image.open(io.BytesIO(raw)) as image:
             if image.width * image.height > 24_000_000:
                 raise ValueError("Image is too large to process.")
-            text, confidence = scan(ImageOps.exif_transpose(image), stop, preserve_columns=kind == "report")
-            pages.append({"text": text[:20000], "confidence": confidence, "mode": "OCR"})
+            image = ImageOps.exif_transpose(image)
+            text, confidence = scan(image, stop, preserve_columns=kind == "report")
+            page = {"text": text[:20000], "confidence": confidence, "mode": "OCR"}
+            # One bounded retry for possibly misread gram units, only on small label images.
+            if (kind == "food_label" and confidence >= 60 and image.width * image.height <= 4_000_000
+                    and re.search(r"\bper\s+100\s*(?:g|ml)\b", text, re.I)
+                    and re.search(r"(?m)^[A-Za-z][A-Za-z ]*\s+\d+[.,]\d+9[ \t]*$", text)
+                    and stop - time.monotonic() > 1.5):
+                try:
+                    retry, score = scan(image, min(stop, time.monotonic() + 2.5), psm=6, threshold=172)
+                except (subprocess.TimeoutExpired, subprocess.CalledProcessError):
+                    pass
+                else:
+                    if score >= 60:
+                        page["unit_review_text"] = retry[:20000]
+            pages.append(page)
     readable = [(page_num, page["text"]) for page_num, page in enumerate(pages, 1)
                 if page["confidence"] is None or page["confidence"] >= 60]
     warnings = [f"Page {i + 1} needs manual review." for i, page in enumerate(pages)

@@ -114,6 +114,7 @@ export function AdminPortal({page, user, change, version}: {page:string; user?: 
       </button>
       {page === 'knowledge' && <Add onClick={() => open({kind:'source'})}>Add source</Add>}
     </PageHead>
+    <p className="muted">Local database only. This console does not manage accounts on the live website.</p>
     {feedback && <p className="admin-feedback" role="status">{feedback}</p>}
     {page === 'users' && <State state={users}>{(items: Account[]) => <AccountDirectory items={items} manage={account => open({kind:'manage',account})}/>}</State>}
     {page === 'verifications' && <Card title="Verification queue">

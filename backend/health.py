@@ -588,7 +588,7 @@ def preview_food_label(request: Request, file: UploadFile = File()):
     pages = result.get("pages") or []
     if not pages or float(pages[0].get("confidence") or 0) < 60:
         raise HTTPException(422, "The label wasn’t clear enough. Crop one well-lit nutrition column and try again.")
-    draft = food_label.parse_label(pages[0]["text"])
+    draft = food_label.parse_label(pages[0]["text"], unit_review_text=pages[0].get("unit_review_text"))
     return {**draft, "preview_token": food_label.issue_preview(user["id"], draft["basis"])}
 
 
@@ -640,8 +640,9 @@ def food_entry(data: S.Food, today):
         entry.update(grams=grams, entered_amount=data.portion.amount, entered_unit=data.portion.unit)
     provenance = {key: food[key] for key in ("source_kind", "source_label", "source_url") if key in food}
     nutrients = {key: round(food[key] * grams / 100, 2) for key in MACROS}
-    if food.get("source_kind") == "survey_recipe":
-        nutrients.update(food_barcode.portion_nutrients({key: food[key] for key in ("fiber", "sodium")}, grams))
+    if food.get("source_kind") in {"survey_recipe", "recipe_estimate"}:
+        micros = {key: food[key] for key in ("fiber", "sodium") if food.get(key) is not None}
+        nutrients.update(food_barcode.portion_nutrients(micros, grams))
     return {**entry, **provenance, "nutrients": nutrients}
 
 

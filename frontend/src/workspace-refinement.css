@@ -544,34 +544,58 @@
 .layout[data-workspace-role] .grid.columns,
 .layout[data-workspace-role] .dashboard-grid { align-items: stretch; }
 .layout[data-workspace-role] :is(.row-end > strong, .chart-value strong) { font-variant-numeric: tabular-nums; }
-.layout[data-workspace-role] .calendar-strip,
-.layout[data-workspace-role] .slot-pills {
-  display: flex;
-  flex-wrap: wrap;
+.form .booking-schedule {
+  display: grid;
+  gap: 12px;
+  min-inline-size: 0;
+  padding: 8px 10px 10px;
+  background: var(--tint, #f4f8fd);
+}
+.booking-schedule-step {
+  display: grid;
+  gap: 6px;
+  min-inline-size: 0;
+}
+.booking-schedule .field select { min-block-size: 44px; }
+.booking-schedule :is(.calendar-strip, .slot-pills) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 5rem), 1fr));
   gap: 6px;
 }
-.layout[data-workspace-role] .calendar-day,
-.layout[data-workspace-role] .slot-pill {
-  min-height: 36px;
-  padding: 6px 10px;
+.booking-schedule :is(.calendar-day, .slot-pill) {
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: 6px 4px;
   border-radius: 8px;
-  border: 1px solid var(--line);
-  background: var(--white);
+  border: 1px solid var(--workspace-border-control, #8aa3be);
+  background: var(--white, #fff);
   color: var(--ink);
   font-size: .8rem;
-  font-weight: 600;
+  font-weight: 650;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-.layout[data-workspace-role] .calendar-day:hover,
-.layout[data-workspace-role] .slot-pill:hover {
-  background: var(--tint);
-  border-color: var(--workspace-border-control);
+@media (hover:hover) {
+  .booking-schedule :is(.calendar-day, .slot-pill):hover:not(.selected) {
+    background: var(--tint, #f4f8fd);
+    border-color: var(--purple);
+  }
 }
-.layout[data-workspace-role] .calendar-day.selected,
-.layout[data-workspace-role] .slot-pill.selected {
+.booking-schedule :is(.calendar-day, .slot-pill).selected {
   background: var(--purple);
-  color: var(--white);
+  color: var(--white, #fff);
   border-color: var(--purple);
+}
+.booking-schedule :is(.calendar-day, .slot-pill):focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  .booking-schedule :is(.calendar-day, .slot-pill).selected {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
 }
 .app-modal .field :is(input, select, textarea):focus-visible,
 .layout[data-workspace-role] .field :is(input, select, textarea):focus-visible {

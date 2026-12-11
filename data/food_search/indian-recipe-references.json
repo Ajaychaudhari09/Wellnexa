@@ -1,0 +1,19 @@
+[
+  {
+    "catalog_key": "anuvaad:khaman-dhokla",
+    "name": "Khaman dhokla",
+    "category": "indian",
+    "aliases": "khaman dhokla steamed besan snack",
+    "kcal": 54.73,
+    "protein": 1.92,
+    "carbs": 5.36,
+    "fat": 2.8,
+    "fiber": 1.49,
+    "sodium": 0.1241,
+    "portions": {},
+    "reference_basis": "g",
+    "source_kind": "recipe_estimate",
+    "source_label": "Anuvaad Indian Nutrient Databank recipe estimate",
+    "source_url": "https://www.anuvaad.org.in/nutrition-fact/khaman-dhokla/"
+  }
+]

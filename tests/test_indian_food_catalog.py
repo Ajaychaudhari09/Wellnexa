@@ -46,3 +46,25 @@ def test_survey_recipe_catalog_provenance_and_explicit_portions():
         plan = patient.get("/api/health/meal-plan")
         assert plan.status_code == 200, plan.text
         assert all(not foods[item["food"]].get("source_kind") for item in plan.json()["items"])
+
+
+def test_khaman_dhokla_typeahead_keeps_cooked_reference_and_units():
+    with TestClient(app, headers={"X-WellNexa-Request": "1"}, client=("127.0.0.28", 50000)) as patient:
+        assert patient.post("/api/auth/register", json={
+            "name": "Synthetic Gujarati Catalog Tester",
+            "email": f"khaman-{uuid4().hex}@example.invalid",
+            "password": "Synthetic-khaman-catalog-2062!", "role": "patient",
+        }).status_code == 201
+        for prefix in ("kham", "dhok", "dhokla"):
+            out = patient.get("/api/health/foods/search", params={"q": prefix, "category": "indian"}).json()
+            item = out["items"][0]
+            assert item["name"] == "Khaman dhokla" and item["reference_basis"] == "g"
+            assert item["source_kind"] == "recipe_estimate" and item["portions"] == {}
+        day = patient.get("/api/health/workspace").json()["today"]
+        saved = patient.post("/api/health/foods", json={
+            "food": item["catalog_key"], "meal": "Snack", "day": day, "grams": 100,
+        })
+        assert saved.status_code == 201, saved.text
+        row = next(r for r in patient.get("/api/health/workspace").json()["rows"] if r["id"] == saved.json()["id"])
+        assert row["nutrients"]["kcal"] == 54.73 and row["nutrients"]["sodium"] == 0.1241
+        assert row["source_url"] == item["source_url"]
