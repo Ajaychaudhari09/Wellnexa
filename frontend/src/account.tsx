@@ -20,15 +20,20 @@ function AuthField({ check, hint, clean, ...props }: {
   [key: string]: any;
 }) {
   const [issue, setIssue] = useState('');
+  const [formatValid, setFormatValid] = useState(false);
   function validate(field: HTMLInputElement) {
     const problem = check(field.value);
     field.setCustomValidity(problem);
     setIssue(problem);
+    setFormatValid(!problem && field.value.length > 0);
   }
   return <Field {...props} data-inline-error aria-invalid={Boolean(issue) || undefined}
+    data-auth-format-valid={formatValid ? 'true' : undefined}
     hint={<>{hint && <span>{hint}{' '}</span>}<span className="auth-field-error" aria-live="polite" aria-atomic="true">{issue}</span></>}
     onInvalid={(event: React.FormEvent<HTMLInputElement>) => validate(event.currentTarget)}
-    onBlur={(event: React.FocusEvent<HTMLInputElement>) => validate(event.currentTarget)}
+    onBlur={(event: React.FocusEvent<HTMLInputElement>) => {
+      if (event.currentTarget.value) validate(event.currentTarget);
+    }}
     onInput={(event: React.FormEvent<HTMLInputElement>) => {
       clean?.(event);
       validate(event.currentTarget);

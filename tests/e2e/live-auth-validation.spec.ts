@@ -1,15 +1,23 @@
 import { expect, test } from '@playwright/test';
 
 test('patient input receives and clears its own message before blur', async ({page}) => {
-  await page.goto('/workspace?mode=register');
+  await page.goto('/register');
   await expect(page.getByRole('heading',{name:'Create your account',exact:true})).toBeVisible();
   const name=page.getByLabel('Full name');
   const email=page.getByLabel('Email address');
   const password=page.getByLabel('Password',{exact:true});
+  await name.focus();
+  await name.press('Tab');
+  await expect(name).not.toHaveAttribute('aria-invalid','true');
+  await expect(name).toHaveCSS('background-color','rgb(255, 255, 255)');
   await name.fill('12345');
   await expect(name).toBeFocused();
+  await expect(name).toHaveCSS('border-top-color','rgb(165, 42, 67)');
+  await expect(name).toHaveCSS('background-color','rgb(255, 241, 243)');
   await expect(page.getByText('Enter a name with at least one letter.',{exact:true})).toBeVisible();
   await name.fill('આશા પટેલ');
+  await expect(name).toHaveCSS('border-top-color','rgb(40, 96, 76)');
+  await expect(name).toHaveCSS('background-color','rgb(255, 255, 255)');
   await expect(name).not.toHaveAttribute('aria-invalid','true');
   await email.fill('asha@-example.com');
   await expect(email).toHaveAttribute('aria-invalid','true');
@@ -40,6 +48,7 @@ test('doctor registration provides separate council and certificate-number guida
   await council.fill('Gujarat Medical Council');
   await expect(council).not.toHaveAttribute('aria-invalid','true');
   await reg.fill('ABC');
+  await expect(reg).toHaveCSS('background-color','rgb(255, 241, 243)');
   await expect(reg).toHaveAttribute('aria-invalid','true');
   await expect(page.getByText(/Use the letters, digits, spaces and separators shown/)).toBeVisible();
   await reg.fill('123456');
@@ -55,6 +64,7 @@ test('sign-in validates format but does not enforce signup password strength', a
   const email=page.getByLabel('Email address');
   const password=page.getByLabel('Password',{exact:true});
   await email.fill('qa@example');
+  await expect(email).toHaveCSS('background-color','rgb(255, 241, 243)');
   await expect(email).toHaveAttribute('aria-invalid','true');
   await email.fill('qa@example.invalid');
   await expect(email).not.toHaveAttribute('aria-invalid','true');

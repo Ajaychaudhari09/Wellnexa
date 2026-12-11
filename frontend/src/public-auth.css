@@ -16,8 +16,15 @@
 .public-auth .muted,.public-demo .muted{color:var(--auth-muted);line-height:1.5}
 .public-auth .auth-inner .form{gap:12px}
 .public-auth .field input,.public-auth .role-select button{min-height:44px;border-color:var(--auth-line);font-size:1rem}
-.public-auth .field input[aria-invalid="true"]{border-color:var(--danger)}
-.public-auth .auth-field-error{display:block;color:var(--danger);font-weight:600}
+.public-auth input[data-inline-error][aria-invalid="true"] {
+  border-color: var(--danger);
+  background-color: #fff1f3;
+}
+.public-auth input[data-inline-error][data-auth-format-valid="true"] {
+  border-color: var(--good);
+}
+.public-auth .auth-field-error { display:block; color:var(--danger); font-weight:650; }
+.public-auth .auth-field-error:empty { display:none; }
 .public-auth .role-select button.chosen{background:var(--auth-soft);border-color:var(--auth-blue);color:var(--auth-ink)}
 .public-auth .button,.public-demo .button{min-height:44px;border-radius:8px}
 .public-auth .button.primary,.public-demo .button.primary{background:var(--auth-blue);border-color:var(--auth-blue);color:white;box-shadow:none}
@@ -26,6 +33,9 @@
 .public-auth .button.secondary:hover,.public-demo .button.secondary:hover{background:var(--auth-soft)}
 .public-auth .text-button{color:var(--auth-blue);min-height:44px}
 .public-auth :is(button,a,input,summary):focus-visible,.public-demo :is(button,a):focus-visible{outline:3px solid var(--auth-blue);outline-offset:3px}
+.public-auth input[data-inline-error][aria-invalid="true"]:focus-visible {
+  outline-color: var(--danger);
+}
 .public-auth details summary{min-height:44px;align-content:center;color:var(--auth-blue);font-weight:680}
 .public-auth details ol{line-height:1.5;padding-inline-start:1.5rem}
 .public-demo.enrollment{max-width:none;min-height:100dvh;padding:32px max(16px,env(safe-area-inset-right)) 32px max(16px,env(safe-area-inset-left));display:block}
