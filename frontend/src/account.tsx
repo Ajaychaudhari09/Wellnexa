@@ -193,6 +193,24 @@ export function VerifyEmailGate({ accountId, email, requested, mailToken, onVeri
   </main>;
 }
 
+function AuthLayout({ children, home = "/" }: { children: React.ReactNode; home?: string }) {
+  return <main className="auth-page public-auth">
+    <aside className="auth-visual" aria-label="About WellNexa">
+      <a className="public-auth-home" href={home} aria-label="WellNexa home"><Brand/></a>
+      <div className="public-auth-note">
+        <ClipboardList size={28} aria-hidden="true"/>
+        <h2>Keep a record of your care.</h2>
+        <p>Review your reports and medicine schedules in one workspace. You choose which records to share with your clinician.</p>
+      </div>
+      <p className="auth-foot"><ShieldCheck size={17} aria-hidden="true"/>Use WellNexa for tracking and education, not emergencies.</p>
+    </aside>
+    <section className="auth-main"><div className="auth-inner">
+      <a className="auth-mobile-brand public-auth-home" href={home} aria-label="WellNexa home"><Brand/></a>
+      {children}
+    </div></section>
+  </main>;
+}
+
 export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = false, source, mode: initial, connecting = false, existingSession = false, onLeaveRegistration }: any) {
   const [mode, setMode] = useState(initial || 'login');
   const [token, setToken] = useState('');
@@ -300,9 +318,7 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
     label="Demo doctor profile" value={doctorProfile} disabled={busy} onChange={(event: React.ChangeEvent<HTMLSelectElement>) => setDoctorProfile(event.target.value)}
     options={[['','Default: Dr. Arjun Mehta'], ...demoClinicians.data.map((clinician: any) =>
       [clinician.id, clinician.name + ' · ' + clinician.specialty])]} />;
-  if (process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1') return <main className="enrollment public-demo">
-    <div className="public-demo-inner">
-      <Brand/>
+  if (process.env.NEXT_PUBLIC_WELLNEXA_COLLEGE_DEMO === '1') return <AuthLayout home="https://wellnexa-health.vercel.app/">
       <h1>WellNexa college demo</h1>
       <p className="muted">Patient and doctor accounts use the same workspace. Use sample health records only. Appointments here are classroom simulations.</p>
       {message && <Alert danger>{message}</Alert>}
@@ -326,20 +342,8 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
             autoComplete={classroomMode==='create'?'new-password':'current-password'} required/>
         </Form>}
       </section>
-    </div>
-  </main>;
-  return <main className="auth-page public-auth">
-    <aside className="auth-visual" aria-label="About WellNexa">
-      <a className="public-auth-home" href="/" aria-label="WellNexa home"><Brand/></a>
-      <div className="public-auth-note">
-        <ClipboardList size={28} aria-hidden="true"/>
-        <h2>Keep a record of your care.</h2>
-        <p>Review your reports and medicine schedules in one workspace. You choose which records to share with your clinician.</p>
-      </div>
-      <p className="auth-foot"><ShieldCheck size={17} aria-hidden="true"/>Use WellNexa for tracking and education, not emergencies.</p>
-    </aside>
-    <section className="auth-main"><div className="auth-inner">
-      <a className="auth-mobile-brand public-auth-home" href="/" aria-label="WellNexa home"><Brand/></a>
+  </AuthLayout>;
+  return <AuthLayout>
       <h1>{heading}</h1><p className="muted">{description}</p>
       {existingSession && view === 'register' && <p className="muted">Your current session stays signed in until you create a new account in this browser.</p>}
       {message && <Alert>{message}</Alert>}
@@ -408,8 +412,7 @@ export function Auth({ setUser, demo, hasDemoClinicians = false, localAdmin = fa
         <button disabled={busy} className="button secondary" onClick={() => demoLogin('doctor')}>Doctor demo</button>
         {localAdmin && <button disabled={busy} className="button secondary" onClick={() => demoLogin('admin')}>Admin demo</button>}
       </div>{source && <a href="/api/demo/source" download>Download project ZIP</a>}</div>}
-    </div></section>
-  </main>;
+  </AuthLayout>;
 }
 
 export function Mfa({ setUser, close }: any) {
