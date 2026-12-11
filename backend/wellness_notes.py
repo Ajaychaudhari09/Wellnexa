@@ -39,6 +39,11 @@ PRACTICAL_NOTES = {
 }
 
 EXTRA_BY_TOPIC = {
+    "diabetes": Passage("Diabetes overview", "https://medlineplus.gov/diabetes.html", "MedlinePlus",
+            "Diabetes involves blood glucose staying too high because the body makes too little insulin, does not use it well, or both. "
+            "The main types are type 1, type 2 and gestational diabetes."),
+    "creatinine": Passage("Creatinine test", "https://medlineplus.gov/lab-tests/creatinine-test/", "MedlinePlus",
+            "Creatinine is a waste product that the kidneys remove from the blood. A creatinine test helps a clinician evaluate kidney function alongside other information."),
     "protein": Passage("Protein in food", "https://medlineplus.gov/ency/article/002467.htm", "MedlinePlus",
             "Protein provides amino acids that your body uses to build and repair its cells. Beans, lentils, peas, nuts, seeds and soy foods are examples of plant protein sources. Other sources include eggs, dairy, fish and meat. A varied diet can provide protein from several foods; a supplement is not a requirement for everyone."),
     "fiber": Passage("Dietary fiber", "https://medlineplus.gov/dietaryfiber.html", "MedlinePlus",
@@ -48,9 +53,18 @@ EXTRA_BY_TOPIC = {
 }
 
 MEAL_PLAN = re.compile(r"\b(?:(?:meal|diet|food) (?:plans?|planner|planning)|plan (?:my |some |a day of )?meals|(?:breakfast|lunch|dinner) ideas)\b")
+WEEK = re.compile(r"\b(?:(?:7|seven)[ -]days?|(?:one|1)[ -]week|a week|weekly)\b")
+MEAL_REQUEST = re.compile(r"^(?:(?:please|can you|could you) )?(?:prepare|make|create|give|suggest|build|plan|design|draft)\b.{0,60}\b(?:diet|meals?|menu)\b")
 WELLNESS_PLAN = re.compile(r"\b(?:(?:mental wellness|stress|calming|self-care|grounding) (?:plans?|routine|exercise)|"
                            r"(?:manage|cope with|ease) (?:everyday |daily |my )?stress|mental wellness check-in)\b")
 DIET_URL = "https://www.who.int/news-room/fact-sheets/detail/healthy-diet"
+INDIA_DIET_GUIDE = Passage(
+    "Dietary Guidelines for Indians",
+    "https://www.nin.res.in/dietaryguidelines/pdfjs/locale/DGI24thJune2024fin.pdf",
+    "ICMR–National Institute of Nutrition",
+    "The Indian dietary guidelines recommend choosing a variety of foods across groups. "
+    "Examples include vegetables, fruits, whole grains, pulses, beans, nuts and seeds; plain curd is another option.",
+)
 STRESS_GUIDE = Passage(
     "Doing What Matters in Times of Stress",
     "https://www.who.int/publications/i/item/9789240003927",
@@ -64,8 +78,19 @@ REQUIRES_PERSONAL_DIET = re.compile(
 )
 
 
+WEEK_MENU = (
+    ("Vegetable poha and plain curd", "Moong dal, roti and bhindi", "Vegetable khichdi and cucumber raita"),
+    ("Besan chilla and guava", "Rajma, rice and cabbage", "Tofu bhurji, roti and carrots"),
+    ("Idli and sambar", "Chana, roti and cucumber", "Palak paneer or tofu and millet"),
+    ("Oats, banana and plain curd", "Masoor dal, jowar roti and lauki", "Vegetable dalia and chickpeas"),
+    ("Moong chilla and orange", "Vegetable pulao, chole and cucumber", "Mixed dal, roti and seasonal greens"),
+    ("Vegetable upma and plain curd", "Gujarati dal, roti and tindora", "Ragi dosa and vegetable sambar"),
+    ("Vegetable uttapam and sambar", "Kala chana, bajra roti and carrots", "Moong khichdi with beans and pumpkin"),
+)
+
+
 def planning_topic(question):
-    if MEAL_PLAN.search(question):
+    if MEAL_PLAN.search(question) or MEAL_REQUEST.search(question):
         return "meal"
     if WELLNESS_PLAN.search(question):
         return "stress"
@@ -78,6 +103,15 @@ def planning_note(topic, question, source):
     if topic == "meal" and source.get("url") == DIET_URL and source.get("title") == "Healthy diet":
         if REQUIRES_PERSONAL_DIET.search(question):
             return "I can explain general food groups, but I can’t tailor a plan to a medical condition, allergy, or restrictive intake target. Follow your clinician’s or registered dietitian’s guidance."
+        if WEEK.search(question):
+            days = [f"Day {i} · Breakfast: {breakfast}. Lunch: {lunch}. Dinner: {dinner}."
+                    for i, (breakfast, lunch, dinner) in enumerate(WEEK_MENU, 1)]
+            return "\n\n".join([
+                "7-day Indian vegetarian meal plan. This example uses WHO’s guidance on varied foods; it is not a WHO menu, a medical diet, or a calorie target.",
+                *days,
+                "Easy swaps: Use seasonal vegetables, any lentils you enjoy, or unsweetened fortified soy yogurt instead of curd. If you’re hungry between meals, fruit or roasted chana are simple options.",
+                "Prep tip: Cook extra dal or chana when you have time. Reuse it in a different meal so you don’t have to cook everything from scratch.",
+            ])
         return ("One-day meal plan example (plant-based): Breakfast: oats with fruit and plain fortified soy yogurt. "
                 "Lunch: dal, whole-wheat roti and seasonal vegetables. Dinner: chickpeas with brown rice and mixed vegetables. "
                 "Swap meals for familiar foods you tolerate. This is a starting point, not an individually prescribed diet or calorie target.")

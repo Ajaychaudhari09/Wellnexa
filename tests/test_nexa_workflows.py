@@ -100,3 +100,36 @@ def test_health_overview_requires_consent_and_combines_confirmed_owner_records(m
             assert private not in result["answer"]
         assert patient.put("/api/health/consent", json={"allow_ai_analysis": False, "allow_doctor_sharing": False}).status_code == 200
         assert patient.post("/api/education/chat", json=question).status_code == 403
+
+
+def test_exact_seven_day_request_has_meals_and_two_reviewed_sources(monkeypatch):
+    from backend.wellness_notes import DIET_URL, INDIA_DIET_GUIDE
+    from backend.seed import bootstrap
+    initialize()
+    bootstrap()
+    monkeypatch.setattr(education.gemini_provider, "eligible", lambda *a: pytest.fail("The plan should run locally"))
+    with connect() as db:
+        result = education.advice(db, "unused", "prepare a diet for me for 7 days", False, [])
+        restricted = education.advice(db, "unused", "prepare a diet for me for 7 days for my peanut allergy", False)
+    assert result["answer"].startswith("7-day Indian vegetarian")
+    assert all(f"Day {day} ·" in result["answer"] for day in range(1, 8))
+    assert all(result["answer"].count(label) == 7 for label in ["Breakfast:", "Lunch:", "Dinner:"])
+    assert {source["url"] for source in result["sources"]} == {DIET_URL, INDIA_DIET_GUIDE.url}
+    assert "Breakfast:" not in restricted["answer"]
+    assert education.answer_budget("explain in 3000 words") == 2500
+
+
+def test_reviewed_source_round_trip_rejects_changed_passages_and_citations(monkeypatch):
+    from backend import evidence
+    reviewed = (9, "Exact approved text.", {"title": "Reviewed", "publisher": "Test", "url": "https://example.invalid/source"})
+    changed_text = (9, "Unverified text.", reviewed[2])
+    changed_url = (9, reviewed[1], {**reviewed[2], "url": "https://example.invalid/imposter"})
+    assert evidence.backed_choices([changed_text, changed_url, reviewed], [reviewed]) == [reviewed]
+    initialize()
+    monkeypatch.setattr(education.local_model, "select_evidence",
+                        lambda labels, choices: ([changed_text, changed_url], "synthetic-model"))
+    with connect() as db:
+        result = education.advice(db, "unused", "What is diabetes?", False)
+    assert result["provider_mode"] == "deterministic_extractive"
+    assert "blood glucose" in result["answer"]
+    assert result["sources"][0]["url"] == "https://medlineplus.gov/diabetes.html"

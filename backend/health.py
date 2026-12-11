@@ -227,6 +227,8 @@ def recurring_reminders(item, states, stamp):
         if stamp_at.astimezone(timezone.utc).astimezone(tz).replace(tzinfo=None) != wall:
             continue  # skip a missing local time at the DST spring transition
         at = int(stamp_at.timestamp())
+        if at <= item.get("skip_through", -1):
+            continue  # a new repeating schedule may start today after its first time passed
         ident = f'repeat.{item["id"]}.{current}'
         if current < today and at < stamp - 3600 and (states.get(ident, {}).get("snoozed_until") or 0) < stamp - 3600:
             continue
@@ -754,15 +756,21 @@ def save_grocery_list(data: S.GroceryList, db=Depends(transaction, scope="functi
 @router.post("/health/reminders", status_code=201)
 def add_reminder(data: S.Reminder, db=Depends(transaction, scope="function"), user=Depends(patient)):
     when = timestamp(data.when)
-    if when <= now():
-        raise HTTPException(422, "Choose a future reminder time.")
+    clock = now()
     fields = {"title": data.title, "when": when, "category": data.category}
-    if data.repeat != "once":
+    if data.repeat == "once":
+        if when <= clock:
+            raise HTTPException(422, "Choose a future reminder time.")
+    else:
         try:
             local_zone = ZoneInfo(data.timezone or zone(get_profile(db, user["id"])).key)
         except (ZoneInfoNotFoundError, ValueError):
             raise HTTPException(422, "Use a valid schedule time zone.") from None
+        if datetime.fromtimestamp(when, local_zone).date() < datetime.fromtimestamp(clock, local_zone).date():
+            raise HTTPException(422, "Choose today or a future start date for a repeating reminder.")
         fields.update(repeat=data.repeat, timezone=local_zone.key)
+        if when <= clock:
+            fields["skip_through"] = clock
     return save(db, user, "reminder", fields)
 
 

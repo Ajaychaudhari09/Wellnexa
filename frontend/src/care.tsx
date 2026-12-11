@@ -31,9 +31,10 @@ export function prescriptionInput(values: any, document?: string) {
   return {medicines, instructions: values.instructions || '', ...(document ? {document} : {})};
 }
 
-function dateTime(value: string) {
+function dateTime(value: string, futureOnly = true) {
   const date = new Date(value);
-  if (!Number.isFinite(date.getTime()) || date.getTime() <= Date.now()) throw new Error('Choose a future date and time.');
+  if (!Number.isFinite(date.getTime())) throw new Error('Choose a valid date and time.');
+  if (futureOnly && date.getTime() <= Date.now()) throw new Error('Choose a future date and time.');
   const wall = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0,16);
   if (wall !== value) throw new Error('That local time does not exist. Pick another time.');
   return date.toISOString();
@@ -52,9 +53,12 @@ function useClock(active: boolean, interval: number) {
   return now;
 }
 
-function nextMinute(now: number) {
-  const value = new Date(Math.floor(now / 60000) * 60000 + 60000);
+function localMinute(value: Date) {
   return new Date(value.getTime() - value.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+
+function nextMinute(now: number) {
+  return localMinute(new Date(Math.floor(now / 60000) * 60000 + 60000));
 }
 
 function SlotPicker({ doctor, visit, version, tz }: {doctor: string; visit?: string; version: number; tz?: string}) {
@@ -130,7 +134,8 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
   const [preset, setPreset] = useState(initialPreset);
   const [tab, setTab] = useState(!reminderOnly && initial || 'appointments');
   const [modal, setModal] = useState(initialPreset ? 'reminder' : '');
-  const openReminder = () => {setPreset(null);setModal('reminder');};
+  const [reminderRepeat, setReminderRepeat] = useState('once');
+  const openReminder = () => {setPreset(null);setReminderRepeat('once');setModal('reminder');};
   const [target, setTarget] = useState<any>(null);
   const [selectedDoctor, setSelectedDoctor] = useState('');
   const section = reminderOnly ? 'reminders' : tab;
@@ -309,14 +314,18 @@ export function PatientCare({ info, change, run, version, initial, reminderOnly 
     </DialogForm>}
     {modal === 'reminder' && <DialogForm title="New reminder" close={close} label="Create reminder" onDone={change}
       onSave={(values: any) => {
-        const at = dateTime(values.when);
+        const at = dateTime(values.when, values.repeat === 'once');
         return api('/health/reminders', 'POST', {...values, when: at,
           timezone: Intl.DateTimeFormat().resolvedOptions().timeZone});
       }}>
       <Field label="Title" name="title" defaultValue={preset?.title} maxLength={200} required/>
       <Field label="Category" name="category" defaultValue={preset?.category} options={['checkup','lab','vaccination','wellness','appointment','refill','medicine','food','exercise']}/>
-      <Field label="Repeat" name="repeat" options={[['once','Once'],['daily','Every day'],['weekly','Every week']]}/>
-      <Field label="First date and time" name="when" type="datetime-local" min={nextMinute(clock)} required hint="Uses your device time zone. Repeating reminders stay at the same local time in that zone."/>
+      <Field label="Repeat" name="repeat" value={reminderRepeat} onChange={(e: any) => setReminderRepeat(e.target.value)}
+        options={[['once','Once'],['daily','Every day'],['weekly','Every week']]}/>
+      <Field label="First date and time" name="when" type="datetime-local"
+        min={reminderRepeat === 'once' ? nextMinute(clock) : localMinute(new Date(clock)).slice(0, 10) + 'T00:00'} required
+        hint={reminderRepeat === 'once' ? 'Choose a future time in your device time zone.' :
+          'Uses your device time zone. If today’s time has passed, your reminder starts at the next occurrence.'}/>
     </DialogForm>}
     {modal === 'reschedule' && <DialogForm title="Reschedule appointment" close={close} label="Save new time" onDone={change}
       onSave={async (values: any) => {

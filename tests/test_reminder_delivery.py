@@ -258,3 +258,30 @@ def test_weekly_schedule_keeps_local_time_and_skips_missing_dst_hour():
             "timezone": zone.key, "when": local(2027, 3, 7, 2, 30)}
     run = list(recurring_reminders(item, {}, local(2027, 3, 13, 9, 0)))
     assert [row["when"] for row in run] == [local(2027, 3, 21, 2, 30)]
+
+
+def test_elapsed_time_today_only_allowed_for_repeating_reminders(monkeypatch):
+    from zoneinfo import ZoneInfo
+    from backend import health
+
+    zone = ZoneInfo("Asia/Kolkata")
+    at_0729 = datetime(2027, 1, 3, 7, 29, tzinfo=zone)
+    clock = int(at_0729.replace(hour=10, minute=0).timestamp())
+    monkeypatch.setattr(health, "now", lambda: clock)
+    with TestClient(app, headers=HEAD, client=("127.0.0.76", 50000)) as client:
+        _patient(client)
+        post = lambda **payload: client.post("/api/health/reminders", json={
+            "title": "Synthetic routine", "category": "exercise", "when": at_0729.isoformat(),
+            "timezone": zone.key, **payload})
+        assert post(repeat="once").status_code == 422
+        assert post(repeat="daily", when=at(int(at_0729.timestamp()) - 86400)).status_code == 422
+        daily, weekly = post(repeat="daily"), post(repeat="weekly")
+        assert daily.status_code == weekly.status_code == 201
+        workspace = lambda: client.get("/api/health/workspace").json()["reminders"]
+        upcoming = {row["repeat"]: row for row in workspace()}
+        assert upcoming["daily"]["when"] == int(at_0729.timestamp()) + 86400
+        assert upcoming["weekly"]["when"] == int(at_0729.timestamp()) + 7 * 86400
+        assert not any(row["due"] for row in upcoming.values())
+
+        clock = upcoming["daily"]["when"] + 60
+        assert any(row["repeat"] == "daily" and row["due"] for row in workspace())

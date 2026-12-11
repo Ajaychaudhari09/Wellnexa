@@ -1,0 +1,23 @@
+.nutrition-log-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 12px;
+}
+.nutrition-log-main, .nutrition-log-tools {
+  display: grid;
+  align-content: start;
+  min-width: 0;
+  gap: 12px;
+}
+.nutrition-scan-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 6px;
+}
+.nutrition-scan-actions .button { min-height: 44px; justify-content: flex-start; }
+@media (max-width: 1000px) {
+  .nutrition-log-layout { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 680px) {
+  .nutrition-workspace .page-head .button { min-height: 44px; }
+}

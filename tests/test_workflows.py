@@ -248,7 +248,7 @@ def test_password_reset_and_clinical_admin(guest, monkeypatch):
     response = guest.post("/api/auth/forgot", json={"email":account["email"]})
     assert response.status_code == 200
     assert messages[-1][0] == account["email"]
-    assert "https://wellnexa.example/#reset=" in messages[-1][2]
+    assert "https://wellnexa.example/workspace#reset=" in messages[-1][2]
     token = re.search(r"#reset=([\w-]+)", messages[-1][2])[1]
     new_password = "Synthetic-reset-Phrase-2049!"
     assert guest.post("/api/auth/reset", json={"token":token,"password":new_password}).status_code == 200

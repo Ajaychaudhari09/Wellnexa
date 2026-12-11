@@ -71,9 +71,10 @@ def test_verification_token_belongs_to_signed_in_account_and_doctor_link_is_corr
         address = f"doctor-{uuid4().hex}@example.invalid"
         assert register(doctor, address, "doctor").status_code == 201
         assert doctor.post("/api/auth/verify-email/request").status_code == 200
-        recipient, _, body = sent[-1]
+        recipient, _, body, html = sent[-1]
+        assert "Professional profile" in html
         assert recipient == address
-        assert "https://wellnexa.example/#profile" in body
+        assert "https://wellnexa.example/workspace#profile" in body
         assert "Professional profile" in body
         token = re.search(r"Verification token: ([\w-]+)", body)[1]
         payload = {"token": token}

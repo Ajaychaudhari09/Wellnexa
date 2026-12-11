@@ -31,11 +31,20 @@ async function readSmallBody(request) {
   }
 }
 
-// Only pass trusted template strings, a validated app origin, and an ASCII token.
-function layout(title, copy, expiry, { url, label, code } = {}) {
-  const action = url ? '<p><a href="' + url + '" style="display:inline-block;background:#5636a0;color:white;padding:12px 18px;border-radius:8px;font-weight:bold;text-decoration:none">' + label + '</a></p>' : '';
-  const token = code ? '<p style="font-family:monospace;background:#f4f0fa;border-radius:8px;padding:12px;overflow-wrap:anywhere">' + code + '</p>' : '';
-  return '<!doctype html><html lang="en"><body style="margin:0;padding:20px 12px;background:#f5f2fa;font-family:Arial,sans-serif;color:#272038"><main style="max-width:540px;margin:auto;background:#fff;border:1px solid #ddd5ef;border-radius:12px;padding:24px;line-height:1.55"><p style="margin:0;color:#5636a0;font-size:18px;font-weight:bold">WellNexa</p><h1 style="font-size:24px">' + title + '</h1><p>' + copy + '</p>' + action + token + '<p>' + expiry + '</p><p style="font-size:13px;color:#5f546b">If you didn’t request this, ignore this email. Never share your code.</p></main></body></html>';
+// This layout only receives static copy, the validated origin and ASCII tokens.
+function layout(title, copy, expiry, { url, label, code, reminder = false } = {}) {
+  const action = url ? '<p style="margin:24px 0"><a href="' + url + '" style="display:inline-block;background:#155caa;color:#fff;padding:13px 20px;border-radius:8px;font-weight:bold;text-decoration:none">' + label + '</a></p>' : '';
+  const token = code ? '<p style="font-family:monospace;background:#e8f4ff;border-radius:8px;padding:14px;overflow-wrap:anywhere;word-break:break-all">' + code + '</p>' : '';
+  const footer = reminder ? 'Your reminder details stay in your account.' :
+    'If you didn’t request this, ignore this email. Never share your link, code or token.';
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>' +
+    '<body style="margin:0;padding:24px 12px;background:#f3f8fd;font-family:Arial,sans-serif;color:#102e49">' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center">' +
+    '<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border:1px solid #cdddf0;border-radius:12px"><tr>' +
+    '<td style="padding:26px;text-align:left;line-height:1.55"><p style="margin:0;color:#155caa;font-size:18px;font-weight:bold">WellNexa</p>' +
+    '<h1 style="font-size:25px;line-height:1.2">' + title + '</h1><p>' + copy + '</p>' + action + token +
+    (expiry ? '<p>' + expiry + '</p>' : '') + '<p style="font-size:14px;color:#46647b">' + footer + '</p>' +
+    '</td></tr></table></td></tr></table></body></html>';
 }
 
 export function mailTemplate(data, origin) {
@@ -51,7 +60,7 @@ export function mailTemplate(data, origin) {
     const url = origin + '/workspace#reminders';
     return { to, subject: 'WellNexa reminder',
       text: 'A reminder is now due. Sign in to WellNexa to view it: ' + url,
-      html: layout('Your WellNexa reminder', 'A reminder is now due. Sign in to view it.', '', { url, label: 'Open Reminders' }) };
+      html: layout('Your WellNexa reminder', 'A reminder is now due. Sign in to view it.', '', { url, label: 'Open reminders', reminder: true }) };
   }
   if (typeof code !== 'string' || !rawToken.test(code)) return null;
   if (kind === 'reset_link' && keys === 'code,kind,to') {
@@ -69,7 +78,7 @@ export function mailTemplate(data, origin) {
         '\n\nSign in to the account you registered and confirm. Or open ' + origin + '/workspace#' + page + ', go to ' + where +
         ', and enter this token.\n\nVerification token: ' + code +
         '\n\nThis token expires in 30 minutes and can be used once. If you did not request this, ignore this email.',
-      html: layout('Verify your email', 'Verify your address to unlock WellNexa’s health features. Sign in to your WellNexa account and confirm, or copy the token below.',
+      html: layout('Verify your email', 'Verify your address to unlock WellNexa’s health features. Sign in to your WellNexa account and confirm, or paste the token below in ' + where + '.',
         'This single-use token expires in 30 minutes.', { url, label: 'Open WellNexa to verify', code }) };
   }
   return null;

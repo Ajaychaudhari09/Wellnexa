@@ -72,3 +72,14 @@
   .pulse-glint, .pulse-smile, .pulse-lapel, .pulse-clip, .pulse-blush { stroke: CanvasText; }
   .health-loading-dots i { background: CanvasText; }
 }
+
+/* The loading mascot looks toward the hovered third of its own space.
+   Static mascots, touch devices and reduced-motion users keep a still gaze. */
+.health-loading-mascot { position: relative; flex: none; }
+.health-loading-hover { display: none; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  .health-loading-hover { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(3, 1fr); }
+  .health-loading--panel .pulse-eyes { transition: translate 140ms ease-out; }
+  .health-loading--panel:has(.health-loading-hover i:first-child:hover) .pulse-eyes { translate: -2px 0; }
+  .health-loading--panel:has(.health-loading-hover i:last-child:hover) .pulse-eyes { translate: 2px 0; }
+}

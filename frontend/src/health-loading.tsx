@@ -37,7 +37,10 @@ export function PulseMascot({animated = false, size}: {animated?: boolean; size?
 
 export function HealthLoading({message, size = 'compact'}: {message: string; size?: 'compact' | 'panel'}) {
   return <div className={'health-loading health-loading--' + size} role="status" data-health-loader>
-    <PulseMascot animated/>
+    <div className="health-loading-mascot">
+      <PulseMascot animated/>
+      {size === 'panel' && <span className="health-loading-hover" aria-hidden="true"><i/><i/><i/></span>}
+    </div>
     <div className="health-loading-caption">
       <span>{message}</span>
       <span className="health-loading-dots" aria-hidden="true"><i/><i/><i/></span>

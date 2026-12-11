@@ -5,6 +5,7 @@ import {
   HeartPulse, LockKeyhole, MessagesSquare, Pill, ShieldCheck, Utensils,
 } from "lucide-react";
 import LegacyFragment from "./legacy-fragment";
+import PublicFooter from "./public-footer";
 import s from "./landing.module.css";
 
 export const metadata: Metadata = {
@@ -83,10 +84,7 @@ export default function Page() {
           </div>
         </section>
       </main>
-      <footer className={`${s.wrap} ${s.footer}`}>
-        <Link className={s.brand} href="/"><span><HeartPulse size={20} aria-hidden="true" /></span>WellNexa</Link>
-        <p>For health management and education, not emergency care. For 24/7 emergency help in India, <a href="tel:112">call 112</a>.</p>
-      </footer>
+      <PublicFooter />
     </div>
   );
 }

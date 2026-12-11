@@ -28,6 +28,15 @@ for (const fixture of [
         fixture.motion === 'reduce' ? 'none' : 'pulse-blink');
       await expect(status.locator('.health-loading-dots i').first()).toHaveCSS('animation-name',
         fixture.motion === 'reduce' ? 'none' : 'health-loader-dot');
+      const gaze = status.locator('.health-loading-hover i');
+      if (fixture.motion === 'no-preference') {
+        await gaze.first().hover();
+        await expect(status.locator('.pulse-eyes')).toHaveCSS('translate', '-2px');
+        await gaze.last().hover();
+        await expect(status.locator('.pulse-eyes')).toHaveCSS('translate', '2px');
+      } else {
+        await expect(gaze.first()).toBeHidden();
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await page.screenshot({path:info.outputPath('mascot.png'), animations:'allow'});
     } finally {release();}

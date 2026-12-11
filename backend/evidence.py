@@ -34,7 +34,7 @@ ALIASES = {
     "tanaav": "stress", "tanav": "stress", "stressed": "stress",
     "shakkar": "glucose", "sugar": "glucose", "glycated": "hba1c",
     "bp": "pressure systolic diastolic", "a1c": "hba1c", "hb": "hemoglobin", "hgb": "hemoglobin",
-    "haemoglobin": "hemoglobin", "anaemia": "anemia",
+    "haemoglobin": "hemoglobin", "anaemia": "anemia", "diabetes": "diabetes",
     "hdl": "hdl cholesterol", "ldl": "ldl cholesterol", "triglycerides": "triglyceride cholesterol",
 }
 # Exact everyday meal queries map to general diet education, not a personal prescription.
@@ -144,3 +144,12 @@ def retrieve(question, passages, *, intent="unknown", limit=3):
     chosen = [row for row in scored if row[0] >= cutoff][:max(1, min(6, limit))]
     labels = sorted({term for _, _, _, anchors in chosen for term in anchors})
     return [(relevance, passage.summary, passage.citation()) for relevance, _, passage, _ in chosen], labels
+
+
+def backed_choices(proposed, approved, *, sentences=False):
+    """Second pass: keep only exactly attributed, unmodified reviewed text."""
+    sources = [(source, tuple(re.split(r"(?<=[.!?])\s+(?=[A-Z])", text)) + (text,) if sentences else (text,))
+               for _, text, source in approved]
+    return [choice for choice in proposed if any(
+        choice[2] == source and choice[1] in texts for source, texts in sources
+    )]

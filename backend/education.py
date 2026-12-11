@@ -13,7 +13,7 @@ from .care import patient
 from .health import get_profile, lab_status, owned, save
 from .nexa_navigation import navigation_answer
 from .store import audit, connect, entries, nexa_provider_choice, operator_policy, set_nexa_provider_choice, unpack
-from .wellness_notes import DIET_URL, EXTRA_BY_TOPIC, PRACTICAL_NOTES, STRESS_GUIDE, planning_note, planning_topic
+from .wellness_notes import DIET_URL, EXTRA_BY_TOPIC, INDIA_DIET_GUIDE, PRACTICAL_NOTES, STRESS_GUIDE, WEEK, planning_note, planning_topic
 
 router = APIRouter(prefix="/api/education", tags=["Education"])
 NOTICE = "For general education. For personal medical or nutrition advice, talk to a qualified clinician."
@@ -92,7 +92,7 @@ def ml_status(user=Depends(patient), db=Depends(transaction, scope="function")):
             "gemini_choice": nexa_provider_choice(db, user["id"]) if eligible else None,
             "chat_threads": True,
             "retrieval_version": MODEL,
-            "retrieval_method": "Ranked reviewed summaries and same-chat follow-ups with citations",
+            "retrieval_method": "Reviewed source retrieval plus exact citation and passage verification",
             "answer_method": "Cited reviewed excerpts; optional Gemini editorial planning or loopback selection"}
 
 
@@ -275,9 +275,16 @@ def advice(db, owner, question, allow_records, deferred=None, *, previous_source
             # The chat's previous answer, question and records never enter retrieval.
             reviewed = [p for p in reviewed if p.citation() == previous_source]
         elif planner:
-            reviewed = [p for p in reviewed if p.url == (DIET_URL if planner == "meal" else STRESS_GUIDE.url)]
+            approved_urls = {DIET_URL, INDIA_DIET_GUIDE.url} if planner == "meal" else {STRESS_GUIDE.url}
+            if planner == "meal" and INDIA_DIET_GUIDE.url not in urls:
+                reviewed.append(INDIA_DIET_GUIDE)
+            reviewed = [p for p in reviewed if p.url in approved_urls]
         detailed = answer_budget(question) > 500
         chosen, public_labels = evidence.retrieve(topic_question, reviewed, intent=intent_info["intent"], limit=6 if detailed else 3)
+        if planner == "meal" and any(c[2]["url"] == DIET_URL for c in chosen) and not any(c[2] == INDIA_DIET_GUIDE.citation() for c in chosen):
+            chosen.append((0, INDIA_DIET_GUIDE.summary, INDIA_DIET_GUIDE.citation()))
+        approved = [(0, p.summary, p.citation()) for p in reviewed]
+        chosen = evidence.backed_choices(chosen, approved)
         if not detailed and not planner and not allow_records and not previous_source and chosen and public_labels:
             # The optional model only receives approved public evidence and labels derived
             # from approved public titles, not the question, identifier, or saved records.
@@ -285,7 +292,12 @@ def advice(db, owner, question, allow_records, deferred=None, *, previous_source
                 if gemini_provider.eligible(public_labels, chosen):
                     deferred.append((public_labels, chosen, intent_info))
             else:
-                chosen, model = local_model.select_evidence(public_labels, chosen)
+                proposed, model = local_model.select_evidence(public_labels, chosen)
+                verified = evidence.backed_choices(proposed, chosen, sentences=True)
+                if verified:
+                    chosen = verified
+                else:
+                    model = None
     if not chosen:
         return {"answer": _no_source_text(question, previous_source),
                 "flag": None, "provider_mode": "unavailable_fallback", "sources": []}
@@ -301,8 +313,11 @@ MORE = re.compile(r"\b(?:benefits?|how can|how do|why|difference|tips?|explain|3
 
 def answer_budget(question):
     phrasing = evidence.normalized(question)
+    weekly_meals = planning_topic(phrasing) == "meal" and WEEK.search(phrasing)
     if request := REQUESTED_WORDS.search(phrasing):
-        return min(ANSWER_WORD_LIMIT, max(100, int(request[1].replace(",", ""))))
+        return min(ANSWER_WORD_LIMIT, max(500 if weekly_meals else 100, int(request[1].replace(",", ""))))
+    if weekly_meals:
+        return 500
     if re.search(r"\b(?:comprehensive|very detailed|in depth|in-depth)\b", phrasing):
         return 1500
     if FOLLOW_UP.fullmatch(phrasing):
@@ -343,7 +358,7 @@ def _answer(chosen, intent_info, model=None, layout=None, *, question=""):
         for number, source in enumerate(sources, 1):
             plan = planning_note(planner, question_terms, source)
             if plan and len(plan.split()) + 1 <= remaining:
-                parts.append(f"{plan} [{number}]")
+                parts.insert(0, f"{plan} [{number}]")
                 remaining -= len(plan.split()) + 1
                 continue
             note = PRACTICAL_NOTES.get(source.get("url"))
@@ -397,8 +412,9 @@ def chat(data: S.Question, request: Request):
     # afterward; reporting a result never restores a revoked account session.
     topics, choices, intent_info = deferred[0]
     selected, model, layout = gemini_provider.compose_evidence(topics, choices, user=user)
-    if model:
-        ranked = [*selected, *(choice for choice in choices if choice not in selected)]
+    verified = evidence.backed_choices(selected, choices) if model else []
+    if verified:
+        ranked = [*verified, *(choice for choice in choices if choice not in verified)]
         planned = _answer(ranked, intent_info, model, layout, question=data.question)
         if planned["sources"]:
             result = planned

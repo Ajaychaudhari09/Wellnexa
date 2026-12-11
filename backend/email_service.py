@@ -11,6 +11,8 @@ from email.message import EmailMessage
 
 import httpx
 
+from .email_template import email_html
+
 logger = logging.getLogger("wellnexa")
 
 
@@ -64,16 +66,27 @@ def _bridge_account_mail(to, kind, code, **extra):
 def send_account_mail(to, kind, code, origin, role=None):
     if os.getenv("EMAIL_PROVIDER", "").strip().lower() == "gmail_vercel":
         return _bridge_account_mail(to, kind, code, **({"role": role} if kind == "verify_email" else {}))
+    origin = origin.rstrip("/")
     if kind == "reset_link":
+        url = f"{origin}/workspace#reset={code}"
+        note = "If you did not request a password reset, you can ignore this email."
+        expiry = "This single-use link expires in 30 minutes."
         return send_email(to, "Reset your WellNexa password",
-                          f"Open this single-use link within 30 minutes: {origin}/#reset={code}")
+                          f"Open this single-use link within 30 minutes: {url}\n\n{note}",
+                          email_html("Reset your password", "Open WellNexa to choose a new password.",
+                                     url=url, label="Reset password", details=expiry, note=note))
     if kind == "verify_email":
         destination, where = ("profile", "Professional profile") if role == "doctor" else ("settings", "Settings → Security")
-        text = (f"Verify your email to use WellNexa’s health features: {origin}/workspace#verify-email={code}\n\n"
-                f"Sign in as the account you registered and confirm. Or visit {origin}/#{destination}, open {where}, and paste this token:\n"
-                f"Verification token: {code}\n\nThis token is single-use and expires in 30 minutes. "
-                "If you did not create a WellNexa account, ignore this email.")
-        return send_email(to, "Verify your WellNexa email", text)
+        url = f"{origin}/workspace#verify-email={code}"
+        expiry = "This token is single-use and expires in 30 minutes."
+        note = "If you did not create a WellNexa account, ignore this email. Never share your token."
+        text = (f"Verify your email to use WellNexa’s health features: {url}\n\n"
+                f"Sign in as the account you registered and confirm. Or visit {origin}/workspace#{destination}, open {where}, and paste this token:\n"
+                f"Verification token: {code}\n\n{expiry} {note}")
+        return send_email(to, "Verify your WellNexa email", text,
+                          email_html("Verify your email", "Sign in to the account you registered to verify your email.",
+                                     url=url, label="Verify email", token=code,
+                                     details=f"You can also paste the token in {where}. {expiry}", note=note))
     return False
 
 
@@ -213,15 +226,9 @@ def send_password_reset_otp(to_email: str, otp: str) -> bool:
         "This code expires in 10 minutes and can only be used once.\n"
         "If you did not request a password reset, you can safely ignore this email."
     )
-    html_body = (
-        "<div style='font-family:sans-serif;max-width:480px;margin:0 auto;padding:20px'>"
-        "<h2 style='color:#0f766e'>WellNexa AI Password Reset</h2>"
-        "<p>Use the 6-digit verification code below to reset your password:</p>"
-        f"<div style='font-size:28px;font-weight:bold;letter-spacing:6px;padding:12px 16px;"
-        f"background:#f0fdfa;border:1px solid #99f6e4;border-radius:8px;text-align:center;color:#0f172a'>{otp}</div>"
-        "<p style='color:#475569;font-size:14px;margin-top:16px'>This code expires in 10 minutes. "
-        "If you did not request this, ignore this message.</p></div>"
-    )
+    html_body = email_html("Reset your password", "Enter this code in the WellNexa password reset screen.",
+                           token=otp, details="This single-use code expires in 10 minutes.",
+                           note="If you did not request a password reset, ignore this email. Never share your code.")
     return send_email(to_email, subject, text_body, html_body)
 
 
@@ -233,6 +240,9 @@ def send_reminder(email, *, idempotency_key):
     origin = os.getenv("FRONTEND_URL", "").rstrip("/")
     if mode not in ("resend", "mailpit") or not origin:
         return False
+    url = origin + "/workspace#reminders"
     return send_email(email, "WellNexa reminder",
-                      "A reminder is now due. Sign in to WellNexa to view it: " + origin + "/workspace#reminders",
+                      "A reminder is now due. Sign in to WellNexa to view it: " + url,
+                      email_html("You have a reminder", "A reminder is now due. Sign in to view the details.",
+                                 url=url, label="Open reminders", note="Your reminder details stay in your account."),
                       idempotency_key=idempotency_key)

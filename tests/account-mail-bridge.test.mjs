@@ -29,7 +29,7 @@ test('server-authenticated requests send only WellNexa verification and reset te
   }
   assert.match(messages[0].text, /wellnexa\.example\.test\/workspace#profile/);
   assert.match(messages[0].html, /workspace#verify-email=/);
-  assert.match(messages[0].html, /unlock WellNexa/);
+  assert.match(messages[0].html, /Professional profile/);
   assert.match(messages[1].html, /123456/);
   assert.match(messages[1].text, /123456/);
   assert.match(messages[2].text, /workspace#reset=/);

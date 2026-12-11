@@ -114,10 +114,11 @@ def test_email_verification_lifecycle_and_throttling(monkeypatch):
 
         req1 = c.post("/api/auth/verify-email/request")
         assert req1.status_code == 200
-        recipient, subject, body = messages[-1]
+        recipient, subject, body, html = messages[-1]
+        assert "workspace#verify-email=" in html
         assert recipient == acc["email"]
         assert subject == "Verify your WellNexa email"
-        assert "https://wellnexa.example/#settings" in body
+        assert "https://wellnexa.example/workspace#settings" in body
         token = re.search(r"Verification token: ([\w-]+)", body)[1]
 
         conf = c.post("/api/auth/verify-email/confirm", json={"token": token})

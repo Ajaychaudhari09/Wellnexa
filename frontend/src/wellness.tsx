@@ -7,6 +7,7 @@ import { labels, metricValue, series } from './patient';
 import { FoodBarcode, FoodLabel, LoggedFoodNutrients } from './food-barcode';
 import { FoodPhoto } from './food-photo';
 import './food-catalog.css';
+import './nutrition-workspace.css';
 import { SuggestionField } from './suggestion-field';
 import { commonActivities, lifestyleLabels, journalTopics, textMatches } from './wellness-catalog.mjs';
 import './wellness-layout.css';
@@ -265,8 +266,9 @@ export function Nutrition({ info, change, version, go, initial }: any) {
     const {id,kind,created,...existing} = profile;
     return api('/health/profile','PUT',{...existing,diet:v.diet,activity:v.activity,calories:number(v.calories)});
   }
-  return <><PageHead title="Nutrition" description="See what you’ve eaten, set targets and build a daily meal plan.">
-    <button className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button><button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('barcode');}}><ScanBarcode size={18}/> Scan barcode</button><button type="button" className="button secondary" onClick={() => openLabel()}>Scan nutrition label</button><button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('food-photo');}}>Scan food photo</button><Add onClick={() => openFood()}>Log food</Add>
+  return <><div className="nutrition-workspace"><PageHead title="Nutrition" description="Log meals, review your daily totals and plan groceries.">
+    <Add onClick={() => openFood()}>Log food</Add>
+    <button type="button" className="button secondary" onClick={() => setModal('target')}>Nutrition settings</button>
   </PageHead>
   <div className="tabs">{[['log','Food log'],['plan','Meal plan & groceries']].map(([key,text]) => <button className={key===tab ? 'selected' : ''} aria-pressed={key===tab} key={key} disabled={busy} onClick={() => { if (key !== tab) {resetParse();setTab(key);} }}>{text}</button>)}</div>
   {profile.allergies?.length > 0 && <Alert>Recorded allergies: {profile.allergies.join(', ')}. Verify ingredient labels and cross-contact information.</Alert>}
@@ -275,7 +277,37 @@ export function Nutrition({ info, change, version, go, initial }: any) {
     <p role="status">Logged {scanNotice.food} for {day(scanNotice.day)}.</p>
     {scanNotice.day === info.today && <button type="button" className="text-button" onClick={() => go('overview')}>See today in Overview</button>}
   </div>}
-  {tab === 'log' && <div className="grid columns">
+  {tab === 'log' && <div className="nutrition-log-layout">
+    <div className="nutrition-log-main">
+    <Card title="Daily totals" note={day(dayFilter)} action={<Field label="Log date" type="date" max={info.today} value={dayFilter} onChange={(e: any) => e.target.value && setDay(e.target.value)}/>}>
+      <button className="button secondary small" type="button" onClick={() => go('reminders','food')}><Bell size={16} aria-hidden="true"/>Set meal reminder</button>
+      {all.length ? <><div className="chart-value top-gap"><strong>{totals.kcal === null ? 'Unknown' : count(totals.kcal)}</strong><span>kcal {target ? 'of ' + count(target) : 'logged'}</span></div>
+      {target && totals.kcal !== null && <Progress max={target} value={totals.kcal} label="Energy toward calorie target"/>}
+      <div className="macros">{[['protein','Protein'],['carbs','Carbohydrates'],['fat','Fat']].map(([key,label]) => <div key={key}><strong>{totals[key] === null ? 'Unknown' : count(totals[key]) + ' g'}</strong><small>{label}</small></div>)}</div>
+      {optionalTotals.length > 0 && <p className="muted">{optionalTotals.join(' · ')}</p>}
+      <p className="muted">Totals use only foods logged on this date.</p></> :
+        <p className="muted top-gap">No totals for {day(dayFilter)} yet. Log a food to see estimates here.</p>}
+      {info.indicators.estimated_calories && <p className="muted">Estimated adult needs: {count(info.indicators.estimated_calories)} kcal/day. This is separate from food logged.</p>}
+    </Card>
+    <Card title="Food log" note={day(dayFilter)}>
+      {all.length ? foodMeals.map(meal => {
+        const rows = all.filter((item: any) => item.meal === meal);
+        return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <div key={item.id}><Row Icon={Apple} title={item.food} note={displayAmount(item) + (item.barcode ? ' · Packaged food' : item.source === 'Reviewed package label' ? ' · Reviewed package label' : '') + ' · ' + nutrientSummary(item.nutrients)}>
+          <button className="button secondary small" onClick={() => {setSelected(item);setModal('delete');}}>Delete</button>
+        </Row>{(item.barcode || item.source === 'Reviewed package label' || ['survey_recipe', 'recipe_estimate'].includes(item.source_kind)) &&
+          <LoggedFoodNutrients barcode={item.barcode} nutrients={item.nutrients}/>}
+        {['survey_recipe', 'recipe_estimate'].includes(item.source_kind) && <CatalogSource item={item}/>}</div>)}</div> : null;
+      }) : <Empty Icon={Apple} action={<button className="button secondary" onClick={() => openFood()}>Log food</button>}>No foods were logged for this date.</Empty>}
+    </Card>
+    </div>
+    <div className="nutrition-log-tools">
+      <Card title="Scan food" note="Use a barcode or nutrition label for packaged food. A food photo suggests a catalog match only.">
+        <div className="nutrition-scan-actions">
+          <button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('barcode');}}><ScanBarcode size={18} aria-hidden="true"/>Scan barcode</button>
+          <button type="button" className="button secondary" onClick={() => openLabel()}>Scan nutrition label</button>
+          <button type="button" className="button secondary" onClick={() => {setScanNotice(null);setModal('food-photo');}}>Scan food photo</button>
+        </div>
+      </Card>
     <Card title="Describe your meal" note="Type what you ate in English or Hinglish. Check the foods and portions before saving.">
       <form className="form" onSubmit={parseMealText}>
         <SuggestionField label="What did you eat?" maxLength={500} value={nlText} disabled={busy}
@@ -318,32 +350,12 @@ export function Nutrition({ info, change, version, go, initial }: any) {
         </> : <p className="muted">No catalog foods matched. Try logging from the catalog button above.</p>}
       </div>}
     </Card>
-    <Card title="Daily totals" note={day(dayFilter)} action={<Field label="Log date" type="date" max={info.today} value={dayFilter} onChange={(e: any) => e.target.value && setDay(e.target.value)}/>}>
-      <button className="button secondary small" type="button" onClick={() => go('reminders','food')}><Bell size={16} aria-hidden="true"/>Set meal reminder</button>
-      <div className="chart-value top-gap"><strong>{totals.kcal === null ? 'Unknown' : count(totals.kcal)}</strong><span>kcal {target ? 'of ' + count(target) : 'logged'}</span></div>
-      {target && totals.kcal !== null && <Progress max={target} value={totals.kcal} label="Energy toward calorie target"/>}
-      <div className="macros">{[['protein','Protein'],['carbs','Carbohydrates'],['fat','Fat']].map(([key,label]) => <div key={key}><strong>{totals[key] === null ? 'Unknown' : count(totals[key]) + ' g'}</strong><small>{label}</small></div>)}</div>
-      {optionalTotals.length > 0 && <p className="muted">{optionalTotals.join(' · ')}</p>}
-      <p className="muted">Totals cover foods logged on this date. Values come from the bundled catalog, a confirmed barcode lookup, or a reviewed package label.</p>
-      <p className="muted">{info.indicators.estimated_calories ? 'Estimated adult needs: ' + count(info.indicators.estimated_calories) + ' kcal/day (Mifflin–St Jeor and activity level).' : 'Complete your adult profile to see an estimated target.'}</p>
-    </Card>
-  </div>}
-  {tab === 'log' && <div className="wellness-grid">
     {recent.length > 0 && <Card title="Repeat a recent food" note="Start with an editable copy for today. Nothing is logged until you confirm.">
       {recent.map(item => <Row key={item.id} Icon={Apple} title={item.food} note={displayAmount(item) + ' · ' + item.meal + ' · ' + day(item.day)}>
         <button type="button" className="button secondary small" disabled={busy} aria-label={'Repeat ' + item.food + ' (' + item.meal + ')'} onClick={() => openFood(item)}>Repeat</button>
       </Row>)}
     </Card>}
-    <Card title="Food log">
-      {all.length ? foodMeals.map(meal => {
-        const rows = all.filter((item: any) => item.meal === meal);
-        return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <div key={item.id}><Row Icon={Apple} title={item.food} note={displayAmount(item) + (item.barcode ? ' · Packaged food' : item.source === 'Reviewed package label' ? ' · Reviewed package label' : '') + ' · ' + nutrientSummary(item.nutrients)}>
-          <button className="button secondary small" onClick={() => {setSelected(item);setModal('delete');}}>Delete</button>
-        </Row>{(item.barcode || item.source === 'Reviewed package label' || ['survey_recipe', 'recipe_estimate'].includes(item.source_kind)) &&
-          <LoggedFoodNutrients barcode={item.barcode} nutrients={item.nutrients}/>}
-        {['survey_recipe', 'recipe_estimate'].includes(item.source_kind) && <CatalogSource item={item}/>}</div>)}</div> : null;
-      }) : <Empty Icon={Apple} action={<button className="button secondary" onClick={() => openFood()}>Log food</button>}>No foods were logged for this date.</Empty>}
-    </Card>
+    </div>
   </div>}
   {tab === 'plan' && <div className="grid columns">
     <Card title="Daily meal plan" note="A general wellness suggestion based on your diet, allergies and calorie target."
@@ -362,6 +374,7 @@ export function Nutrition({ info, change, version, go, initial }: any) {
         : <Empty Icon={ShoppingBasket}>Choose “Use plan as grocery list” to add a plan’s ingredients.</Empty>}
     </Card>
   </div>}
+  </div>
   {modal === 'barcode' && <FoodBarcode close={close} manual={() => openFood()} scanLabel={openLabel} today={info.today} day={dayFilter}
     onSaved={savedScan}/>}
   {modal === 'food-label' && <FoodLabel foodName={labelFoodName} close={close} manual={() => openFood()} today={info.today} day={dayFilter}
@@ -397,7 +410,9 @@ export function Nutrition({ info, change, version, go, initial }: any) {
     {repeatKey && repeatState.pending && <HealthLoading message="Loading the saved food’s catalog entry…"/>}
     {repeatKey && !repeatState.pending && !repeatFood && <p className="muted">This catalog entry is unavailable. Search for the food again or scan its label.</p>}
     <div className="form-grid"><Field label="Portion unit" options={[[ 'g', 'Grams (g)'],
-      ...Object.entries(unitOptions).map(([key, value]) => [key, key[0].toUpperCase() + key.slice(1) + ' (about ' + value + ' g)'])]}
+      ...Object.entries(unitOptions).flatMap(([key, value]) => typeof value === 'number' && measuredAmount(1, value) !== null
+        ? [[key, key[0].toUpperCase() + key.slice(1) + ' (about ' + value + ' g)']] : [])]}
+      hint={match ? 'Only portions with a known catalog weight are shown. Use a package’s barcode or label for mL.' : undefined}
       value={foodUnit} onChange={(e: any) => {setFoodUnit(e.target.value);setFoodAmount('');}}/>
     <Field label={foodUnit === 'g' ? 'Quantity (g)' : 'Quantity'} name="quantity" type="number" step="0.001" min={foodUnit === 'g' ? '0.1' : '0.001'} max={foodUnit === 'g' ? 5000 : 100} required
       value={foodAmount} onChange={(e: any) => setFoodAmount(e.target.value)}/>
@@ -573,9 +588,15 @@ function ActivityDetail({metric, value, onEdit}: {metric: string; value: string;
   </SuggestionField>;
 }
 
-const prompts = ['What felt manageable today?', 'What supported you through a difficult moment?', 'What small thing would help you tomorrow?', 'What is one thing you can set aside for now?'];
+const prompts = [
+  ['What helped', 'What felt manageable today?'],
+  ['Study or work', 'What is one thing you made progress on, even if it is unfinished?'],
+  ['Stress', 'What weighed on you today? What can wait until tomorrow?'],
+  ['Rest', 'What might make it easier to switch off tonight?'],
+  ['Self-kindness', 'What would you say to a friend who had the day you had?'],
+];
 const exercises = [
-  {name:'Gentle paced breathing', aim:'Take a quiet break', seconds:60, steps:[
+  {name:'Gentle paced breathing', aim:'Take a quiet break', seconds:60, visual:true, steps:[
     'Sit in a comfortable position and let your shoulders relax.',
     'Breathe in gently, then let the breath out without forcing it.',
     'Continue at a pace that feels comfortable. You do not have to match a count.',
@@ -599,6 +620,14 @@ const exercises = [
     'Choose one action you can take. It can be as simple as making a list or asking someone for help.',
     'Decide when you will do it, or give yourself permission to leave it for later.',
   ]},
+  {name:'Study reset', aim:'Return to one task', seconds:0, steps:[
+    'Look away from the screen and notice what is pulling your attention.',
+    'Pick one small action and start there. Set the rest aside for now.',
+  ]},
+  {name:'Quiet wind-down', aim:'Set one unfinished thought aside', seconds:0, steps:[
+    'Write a short note about where to pick up tomorrow, if it helps.',
+    'Choose one quiet thing to do next, such as putting away your phone.',
+  ]},
 ];
 
 function GuidedExercise({ exercise, close }: { exercise: typeof exercises[number]; close: () => void }) {
@@ -616,15 +645,32 @@ function GuidedExercise({ exercise, close }: { exercise: typeof exercises[number
     return () => {window.clearInterval(id);document.removeEventListener('visibilitychange', tick);};
   }, [endsAt, exercise.seconds]);
   const finish = exercise.seconds === 0 || timer === 0;
+  const running = Boolean(endsAt) && !finish;
+  function toggleTimer() {
+    if (running) {
+      setTimer(Math.max(0, Math.ceil((endsAt - Date.now()) / 1000)));
+      setEndsAt(0);
+    } else if (!finish) setEndsAt(Date.now() + timer * 1000);
+  }
+  function restart() {
+    setTimer(exercise.seconds);
+    setEndsAt(Date.now() + exercise.seconds * 1000);
+  }
   return <Modal title={exercise.name} close={close}>
     <ol className="wellness-steps">{exercise.steps.map(step => <li key={step}>{step}</li>)}</ol>
     {exercise.seconds > 0 && <div className="wellness-timer">
-      <strong className="timer" aria-live="off">{timer > 0 ? timer + 's' : <Check size={30} aria-hidden="true"/>}</strong>
+      <div className={exercise.visual ? 'wellness-breath' : undefined} data-running={running} aria-hidden="true">
+        <strong className="timer">{timer > 0 ? timer + 's' : <Check size={30}/>}</strong>
+      </div>
       <progress aria-label="Exercise time elapsed" max={exercise.seconds} value={exercise.seconds - timer}/>
     </div>}
     <p className="muted">{exercise.seconds ? 'Stop any time if you feel uncomfortable. ' : ''}Nothing in this exercise is saved.</p>
-    {exercise.seconds > 0 && <p className="muted" role="status">{finish ? 'Timer finished.' : ''}</p>}
-    <button className="button secondary" onClick={close}>{finish ? 'Done' : 'Stop exercise'}</button>
+    {exercise.seconds > 0 && <p className="muted" role="status">{finish ? 'Timer finished.' : !running ? 'Timer paused.' : ''}</p>}
+    <div className="wellness-actions">
+      {exercise.seconds > 0 && !finish && <button type="button" className="button primary" onClick={toggleTimer}>{running ? 'Pause timer' : 'Resume timer'}</button>}
+      {exercise.seconds > 0 && <button type="button" className="button secondary" onClick={restart}>Restart timer</button>}
+      <button type="button" className="button secondary" onClick={close}>{finish ? 'Done' : 'Stop exercise'}</button>
+    </div>
   </Modal>;
 }
 
@@ -634,6 +680,7 @@ export function Wellness({ info, change, version, go }: any) {
   const [target, setTarget] = useState<any>(null);
   const [exercise, setExercise] = useState<typeof exercises[number] | null>(null);
   const [crisis, setCrisis] = useState(false);
+  const [showSupport, setShowSupport] = useState(false);
   const [prompt, setPrompt] = useState(0);
   const [journalTags, setJournalTags] = useState('');
   const [exerciseSearch, setExerciseSearch] = useState('');
@@ -669,7 +716,12 @@ export function Wellness({ info, change, version, go }: any) {
     {tab === 'journal' ? <Add onClick={openJournal}>Write entry</Add> : <Add onClick={() => setModal('mood')}>Log mood</Add>}
   </PageHead>
   <div className="tabs">{[['checkin','Mood & stress'],['journal','Journal'],['exercises','Exercises']].map(([key,text]) => <button key={key} className={key===tab ? 'selected' : ''} aria-pressed={key===tab} onClick={() => setTab(key)}>{text}</button>)}</div>
-  {crisis && <Emergency crisis/>}
+  <div className="wellness-support">
+    <p className="muted">Self-care and reflection, not a diagnosis or a monitored service.</p>
+    {!crisis && <button type="button" className="text-button" aria-expanded={showSupport}
+      onClick={() => setShowSupport(!showSupport)}>{showSupport ? 'Hide support options' : 'See support options'}</button>}
+  </div>
+  {(crisis || showSupport) && <Emergency crisis/>}
   {tab === 'checkin' && <>
     <div className="wellness-grid">
       <Card title="Your private check-in" note="Last 7 days · A reflection of what you logged, not an assessment.">
@@ -678,6 +730,12 @@ export function Wellness({ info, change, version, go }: any) {
           <div><dt>Average mood</dt><dd><strong>{weekAvg('mood')} / 5</strong></dd></div>
           <div><dt>Average stress</dt><dd><strong>{weekAvg('stress')} / 5</strong></dd></div>
         </dl> : <p className="muted wellness-copy">No check-ins in the last 7 days. Start with how you feel today; there’s no right answer.</p>}
+        {week.loggedDays > 0 && <ul className="wellness-week" aria-label="Check-ins over the last 7 days" role="list">
+          {weekDays.map(date => <li key={date} data-checked={byDay.has(date)}>
+            <span aria-hidden="true">{date.slice(-2)} {byDay.has(date) ? '✓' : '·'}</span>
+            <span className="sr-only">{day(date)}: {byDay.has(date) ? 'Checked in' : 'Not logged'}</span>
+          </li>)}
+        </ul>}
         <div className="wellness-actions" role="group" aria-label="Check-in actions">
           <button type="button" className="button primary small" onClick={() => setModal('mood')}>{week.checkedToday ? 'Add another check-in' : 'Check in now'}</button>
           <button type="button" className="button secondary small" onClick={() => go('reminders','wellness')}><Bell size={16} aria-hidden="true"/>Set check-in reminder</button>
@@ -697,12 +755,16 @@ export function Wellness({ info, change, version, go }: any) {
     </Card>)}</div>}
   </>}
   {tab === 'journal' && <div className="wellness-grid">
-    <Card title="Private journal" note="Your journal entries stay in your patient portal.">
+    <Card title="Private journal" note="Journal entries aren’t sent to Nexa or shared with your doctor.">
       <State state={journal}>{(items: any[]) => items.length ? items.map(item => <Row Icon={BookOpen} key={item.id} title={day(item.day)} note={item.body}>
         {item.tags?.length > 0 && <Pill value={item.tags.join(', ')}/>}<button className="button small secondary" onClick={() => {setTarget(item);setModal('delete');}}>Delete</button></Row>) :
         <Empty Icon={BookOpen} action={<button className="button secondary" onClick={openJournal}>Write an entry</button>}>You haven’t written any entries yet.</Empty>}</State>
     </Card>
-    <Card title="A prompt for reflection"><blockquote>{prompts[prompt]}</blockquote>
+    <Card title="A prompt for reflection" note="A sentence is enough.">
+      <Field label="Reflection topic" value={String(prompt)} options={prompts.map(([topic], i) => [String(i), topic])}
+        onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setPrompt(Number(e.target.value))}/>
+      <blockquote aria-live="polite">{prompts[prompt][1]}</blockquote>
+      <button className="button primary" onClick={openJournal}>Use this prompt</button>
       <button className="button secondary" onClick={() => setPrompt((prompt+1)%prompts.length)}>Next prompt</button>
     </Card>
   </div>}
@@ -728,7 +790,7 @@ export function Wellness({ info, change, version, go }: any) {
   </DialogForm>}
   {modal === 'journal' && <DialogForm title="Write a journal entry" close={close} label="Save entry" onDone={change} onSave={async (v: any) => {
     const result = await api('/health/journal','POST',{body:v.body,day:v.day,tags:list(v.tags)});setCrisis(Boolean(result.crisis));
-  }}><Field label="Entry" name="body" area rows={7} required placeholder={prompts[prompt]}/>
+  }}><Field label="Entry" name="body" area rows={7} required placeholder={prompts[prompt][1]}/>
     <SuggestionField label="Tags" name="tags" value={journalTags} items={tagSuggestions} nameFor={tag => tag}
       onEdit={setJournalTags} onSelect={tag => setJournalTags([...tagPrefix, tag].join(', ') + ', ')}
       listLabel="Suggested journal tags" placeholder="Try rest or gratitude" hint="Optional, separated by commas. Suggestions never read your entry." maxLength={200}/><Field label="Date" name="day" type="date" defaultValue={info.today} max={info.today} required/>

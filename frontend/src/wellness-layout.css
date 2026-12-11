@@ -44,3 +44,14 @@
 .catalog-source a, .wellness-copy a { color: var(--purple-dark); text-decoration: underline; }
 
 .catalog-expanded { display: grid; gap: 10px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }
+
+.wellness-support { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 12px; font-size: .85rem; margin-block: 4px 10px; }
+.wellness-week { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; margin: 8px 0 0; }
+.wellness-week li { border: 1px solid var(--line); border-radius: 7px; padding: 3px 5px; color: var(--muted); font-size: .75rem; }
+.wellness-week li[data-checked="true"] { background: var(--tint); color: var(--purple-dark); font-weight: 700; }
+.wellness-breath { position: relative; display: grid; place-items: center; min-height: 128px; isolation: isolate; }
+.wellness-breath::before { content: ""; position: absolute; z-index: -1; width: 118px; aspect-ratio: 1; border: 2px solid var(--purple); border-radius: 50%; opacity: .58; }
+@media (prefers-reduced-motion: no-preference) {
+  .wellness-breath[data-running="true"]::before { animation: wellness-breathe 9s ease-in-out infinite; }
+  @keyframes wellness-breathe { 50% { transform: scale(1.18); opacity: .35; } }
+}
