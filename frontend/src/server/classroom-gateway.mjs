@@ -30,7 +30,22 @@ const allowPath = parts => parts?.length && supported.has(parts[0]) &&
 
 export async function admit(request, env = process.env, upstream = fetch) {
   if (!enabled(env)) return fail();
-  const ticket = new URL(request.url).searchParams.get('ticket');
+  const queryTicket = new URL(request.url).searchParams.get('ticket');
+  const jar = cookies(request.headers.get('cookie') || '');
+  const ticket = queryTicket ?? jar.get(grantCookie);
+  if (queryTicket === null) {
+    if (!validGrant(ticket, env.WELLNEXA_CLASSROOM_LINK_SECRET)) {
+      return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WellNexa exam demo</title><main style="font:1rem/1.5 system-ui;color:#102e49;max-width:34rem;margin:15vh auto;padding:1rem">
+<h1>Open your private exam link first</h1><p>Use the full WellNexa exam link in this browser once. After that, the Demo button on the live site opens Patient and Doctor demos without a code.</p>
+<p><a href="https://wellnexa-health.vercel.app/workspace">Back to WellNexa</a></p></main></html>`,
+        {status:401, headers:{...baseHeaders,'content-type':'text/html; charset=utf-8'}});
+    }
+    const gateExpiry = Number(jar.get(gateCookie)?.split('.')[0]);
+    if (gateExpiry > Math.floor(Date.now() / 1000)) {
+      return new Response(null,{status:303,headers:{...baseHeaders,location:'/workspace'}});
+    }
+  }
   const code = env.WELLNEXA_CLASSROOM_ACCESS_CODE;
   if (!validGrant(ticket, env.WELLNEXA_CLASSROOM_LINK_SECRET) || !/^[A-Za-z0-9_-]{24,128}$/.test(code || '')) return fail();
   try {
