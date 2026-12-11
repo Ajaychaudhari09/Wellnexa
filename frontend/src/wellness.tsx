@@ -28,9 +28,10 @@ function catalogPortionDetails(item: any, grams: number) {
 function CatalogSource({ item }: { item: any }) {
   if (!item) return null;
   const source = item.source_label || 'WellNexa’s bundled food catalog';
-  const sourceUrl = typeof item.source_url === 'string' && item.source_url.startsWith('https://fdc.nal.usda.gov/') ? item.source_url : null;
+  const sourceUrl = typeof item.source_url === 'string' && (item.source_url.startsWith('https://fdc.nal.usda.gov/') ||
+    /^https:\/\/getkatori\.com\/calories\/[a-z0-9-]+(?:#[a-z0-9-]+)?$/.test(item.source_url)) ? item.source_url : null;
   return <small className="catalog-source">Source: {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noreferrer">{source}</a> : source}.
-    {item.source_kind === 'survey_recipe' && ' Reference recipe estimate; your ingredients, oil and serving size may differ.'}</small>;
+    {['survey_recipe', 'recipe_estimate'].includes(item.source_kind) && ' Reference recipe estimate; your ingredients, oil and serving size may differ.'}</small>;
 }
 
 function loggedOptionalNutrients(rows: any[]) {
@@ -337,9 +338,9 @@ export function Nutrition({ info, change, version, go, initial }: any) {
         const rows = all.filter((item: any) => item.meal === meal);
         return rows.length ? <div className="subsection" key={meal}><h3>{meal}</h3>{rows.map((item: any) => <div key={item.id}><Row Icon={Apple} title={item.food} note={displayAmount(item) + (item.barcode ? ' · Packaged food' : item.source === 'Reviewed package label' ? ' · Reviewed package label' : '') + ' · ' + nutrientSummary(item.nutrients)}>
           <button className="button secondary small" onClick={() => {setSelected(item);setModal('delete');}}>Delete</button>
-        </Row>{(item.barcode || item.source === 'Reviewed package label' || item.source_kind === 'survey_recipe') &&
+        </Row>{(item.barcode || item.source === 'Reviewed package label' || ['survey_recipe', 'recipe_estimate'].includes(item.source_kind)) &&
           <LoggedFoodNutrients barcode={item.barcode} nutrients={item.nutrients}/>}
-        {item.source_kind === 'survey_recipe' && <CatalogSource item={item}/>}</div>)}</div> : null;
+        {['survey_recipe', 'recipe_estimate'].includes(item.source_kind) && <CatalogSource item={item}/>}</div>)}</div> : null;
       }) : <Empty Icon={Apple} action={<button className="button secondary" onClick={() => openFood()}>Log food</button>}>No foods were logged for this date.</Empty>}
     </Card>
   </div>}

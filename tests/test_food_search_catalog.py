@@ -29,7 +29,7 @@ def test_paged_catalog_has_bounded_categories_and_provenance(patient):
     assert response.status_code == 200, response.text
     first = response.json()
     second = patient.get(path, params={"category": "indian", "limit": 12, "offset": first["next_offset"]}).json()
-    assert len(first["items"]) == 12 and len(second["items"]) == 10 and second["next_offset"] is None
+    assert len(first["items"]) == len(second["items"]) == 12 and second["next_offset"] == 24
     assert not ({item["catalog_key"] for item in first["items"]} & {item["catalog_key"] for item in second["items"]})
     assert first["categories"][0] == {"id": "indian", "label": "Indian dishes"}
     assert len(first["categories"]) == 11
@@ -45,11 +45,11 @@ def test_paged_catalog_has_bounded_categories_and_provenance(patient):
 def test_selected_sambar_uses_exact_source_portion_and_logs_once(patient):
     path = "/api/health/foods/search"
     hit = patient.get(path, params={"q": "sambhar", "category": "indian"}).json()["items"]
-    [sambar] = hit
+    [sambar] = [item for item in hit if item["catalog_key"] == "fdc:2707430"]
     key = sambar["catalog_key"]
     assert sambar["name"] == "Sambar, vegetable stew" and sambar["portions"] == {"cup": 248}
     assert key == "fdc:2707430"
-    assert patient.get(path, params={"q": key}).json()["items"] == hit
+    assert patient.get(path, params={"q": key}).json()["items"] == [sambar]
     ws = patient.get("/api/health/workspace").json()
     assert not [row for row in ws["rows"] if row["kind"] == "food"]
     payload = {"food": key, "day": ws["today"], "meal": "Lunch", "portion": {"amount": 1, "unit": "cup"}}
@@ -80,3 +80,27 @@ def test_meal_text_uses_unique_named_dish_and_never_guesses_a_variant(patient):
     }]})
     assert saved.status_code == 201
     assert patient.get("/api/health/workspace").json()["nutrition"]["kcal"] == 107.5
+
+
+def test_katori_variants_are_separate_and_log_only_after_explicit_amount(patient):
+    path = "/api/health/foods/search"
+    rows = patient.get(path, params={"q": "chole bhature", "category": "indian"}).json()["items"]
+    recipes = {item["catalog_key"]: item for item in rows if item["source_kind"] == "recipe_estimate"}
+    home = recipes["katori:chole-bhature:home"]
+    restaurant = recipes["katori:chole-bhature:restaurant"]
+    assert home["name"] != restaurant["name"]
+    assert restaurant["kcal"] == 285 and restaurant["portions"] == {"serving": 308}
+    assert restaurant["source_url"] == "https://getkatori.com/calories/chole-bhature"
+    assert restaurant["sodium"] is None and restaurant["fiber"] is None
+    [exact] = patient.get(path, params={"q": restaurant["catalog_key"]}).json()["items"]
+    assert exact == restaurant
+    before = patient.get("/api/health/workspace").json()
+    assert not [row for row in before["rows"] if row["kind"] == "food"]
+    saved = patient.post("/api/health/foods", json={"food": restaurant["catalog_key"],
+                         "grams": 150, "meal": "Lunch", "day": before["today"]})
+    assert saved.status_code == 201, saved.text
+    after = patient.get("/api/health/workspace").json()
+    [food] = [row for row in after["rows"] if row["kind"] == "food"]
+    assert food["nutrients"]["kcal"] == 427.5 and after["nutrition"]["kcal"] == 427.5
+    assert food["nutrients"].get("sodium") is None
+    assert food["source_kind"] == "recipe_estimate" and food["source_url"] == restaurant["source_url"]

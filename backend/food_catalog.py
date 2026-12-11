@@ -1,4 +1,4 @@
-"""Offline, paged USDA survey-food lookup. Catalog rows are loaded on demand."""
+"""Offline, paged food catalog. Source estimates are loaded on demand."""
 import csv
 import gzip
 import json
@@ -15,7 +15,7 @@ CATEGORIES = {
     "drinks": "Drinks", "sauces": "Sauces and seasonings",
 }
 MACROS = ("kcal", "protein", "carbs", "fat")
-KEY = re.compile(r"fdc:[0-9]{7}")
+KEY = re.compile(r"(?:fdc:[0-9]{7}|katori:[a-z0-9-]{1,60}:(?:home|restaurant|dhaba))")
 
 
 def _text(value):
@@ -41,6 +41,11 @@ def _index():
                     "source_label": "USDA FNDDS 2021–2023 survey estimate",
                     "source_url": f"https://fdc.nal.usda.gov/food-details/{ident}/nutrients",
                 }, _text(row["name"]), _text(row["name"] + " " + row["aliases"]))
+    katori = ROOT / "data/food_search/katori-2026-11-17.json"
+    for row in json.loads(katori.read_text(encoding="utf-8")):
+        item = dict(row)
+        aliases = item.pop("aliases")
+        result[item["catalog_key"]] = (item, _text(item["name"]), _text(item["name"] + " " + aliases))
     return result
 
 

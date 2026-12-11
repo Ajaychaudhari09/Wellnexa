@@ -48,7 +48,7 @@ const normalize = text => String(text).trim().toLowerCase().replace(/[^a-z0-9]+/
 
 export function catalogMatches(kind, query, entries = [], limit = 6) {
   const term = normalize(query);
-  if (term.length < 2) return [];
+  if (term.length < 2 || (kind === 'medicine' && /[+/]|\b(?:and|with|plus)\b/i.test(String(query)))) return [];
   const aliases = kind === 'lab' ? labAliases : marketAliases;
   const values = new Map();
   for (const [label, canonical] of Object.entries(aliases)) {
@@ -58,7 +58,8 @@ export function catalogMatches(kind, query, entries = [], limit = 6) {
   }
   if (kind === 'medicine') for (const entry of entries) {
     const name = normalize(entry);
-    if (name.startsWith(term)) values.set(entry, {value: entry, label: entry, rank: name === term ? 0 : 2});
+    const key = entry.trim().toLowerCase();
+    if (name.startsWith(term) && !values.has(key)) values.set(key, {value: entry, label: entry, rank: name === term ? 0 : 2});
   }
   return Array.from(values.values()).sort((a, b) => a.rank - b.rank || a.label.localeCompare(b.label)).slice(0, limit);
 }
